@@ -39,10 +39,27 @@ files.
 
 ## Installation
 
-1. Download the self-contained plugin: `plugin/template-studio.plg`.
-2. Copy it to `/boot/`.
-3. WebGUI → **Plugins → Install Plugin** → select the local file.
+### Via URL (recommended)
+
+1. WebGUI → **Plugins → Install Plugin**.
+2. Paste this URL into the "Enter URL of remote plugin file" field:
+
+   ``` text
+   https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg
+   ```
+
+3. Click **Install**.
 4. Open **Tools → Template Studio**.
+
+### From a local file
+
+1. Download `plugin/template-studio.plg` and copy it to `/boot/`.
+2. WebGUI → **Plugins → Install Plugin** → select the local file.
+3. Open **Tools → Template Studio**.
+
+> **Note:** use the `raw.githubusercontent.com` URL above, not the GitHub
+> `.../blob/...` page URL — the `blob` URL returns an HTML page, while the
+> `raw` URL returns the plugin file itself.
 
 Uninstall removes plugin code only; your templates and backups under
 `/boot/config/plugins/template-studio/` are preserved.
