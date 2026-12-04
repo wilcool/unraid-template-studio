@@ -4,7 +4,7 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
-### Added — Phase 1 completion (review pass 2)
+### Added — Phase 1 completion
 - Malformed templates now open in the editor as raw source instead of an
   error page: `TemplateCatalog::open()` tolerates parse failures only,
   the UI flags `malformed-xml`, and Save stays available so the file can
@@ -20,8 +20,19 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
   pre-rename verifier, narrowing the overwrite race on a concurrent
   create.
 
-### Verified locally (review pass 2)
-- `php tests/run.php` — 310/310 assertions, exit 0 (PHP 8.4.1).
+### Fixed (review pass 3)
+- `AuditLog::tail()` reads the last cap-sized window instead of returning
+  nothing when rotation has left the file a single line above the cap
+  (the rotation check runs before the append). A partially read first
+  line is skipped. Both `record()` and `tail()` clear the stat cache so a
+  same-request rotation is visible.
+- Imported filenames are derived without cutting the `.xml` suffix and
+  are trimmed to the server's length/leading-character rules.
+- Create calls `reportValidity()`, so the filename `pattern`/`required`
+  rules give immediate browser feedback despite Create being a button.
+
+### Verified locally (review pass 3)
+- `php tests/run.php` — 316/316 assertions, exit 0 (PHP 8.4.1).
 - Headless Chrome: list + activity panel, malformed-source editor, import
   picker — no overlap, no notices.
 - `node --check assets/js/app.js` passes.

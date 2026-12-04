@@ -114,6 +114,27 @@ TsTest::ok('audit log records the save', str_contains($logContents, '"action":"s
 TsTest::ok('audit log contains no template values', !str_contains($logContents, 'S3CR3T-VALUE'));
 TsTest::ok('audit log contains no container path', !str_contains($logContents, '/mnt/user/appdata/w1'));
 
+TsTest::section('audit log: tail');
+
+$tail = $log->tail(5);
+TsTest::ok('tail returns the newest entry first', ($tail[0]['action'] ?? '') === 'save');
+TsTest::ok('tail repeats no template values', !str_contains(json_encode($tail), 'S3CR3T-VALUE'));
+TsTest::ok('tail carries the filename but no path', str_contains(json_encode($tail), 'w1.xml') && !str_contains(json_encode($tail), '/mnt/user/appdata'));
+
+// The rotation check runs before an append, so the file may sit just above
+// the cap. tail() must still read it instead of blanking the activity panel.
+$cappedPath = $base . '/logs/capped.jsonl';
+$capped = new AuditLog($cappedPath, 120);
+$capped->record('create', ['filename' => 'one.xml']);
+$capped->record('save', ['filename' => 'two.xml']);
+clearstatcache(); // the suite stat'ed the path during record()
+TsTest::ok('the capped log may exceed its limit by one line', is_file($cappedPath) && (int)filesize($cappedPath) > 120);
+TsTest::ok('tail reads a log that crossed the size cap', count($capped->tail(10)) >= 1);
+TsTest::ok('tail skips the partially-read first line', (function () use ($capped): bool {
+    $entries = $capped->tail(10);
+    return count($entries) === 1 && ($entries[0]['filename'] ?? '') === 'two.xml';
+})());
+
 TsTest::section('writer: restore');
 
 $restoreTarget = $saved['backup'];

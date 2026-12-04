@@ -19,7 +19,7 @@ template roots, create from a starter or an imported `.xml`, edit the XML source
 (including repairing a malformed file that opens as raw source), validate, save
 with backup and revision checks, duplicate (including system templates),
 download, delete with a recoverable backup, restore, and review recent
-operations. Backed by 310 automated assertions and an 11-action JSON API with
+operations. Backed by 316 automated assertions and an 11-action JSON API with
 CSRF.
 
 Still **not** implemented: visual field builder, ZIP import/export, diff, batch

@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.0120">
+<!ENTITY version    "2026.12.05.0124">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.0120
+### 2026.12.05.0124
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -513,14 +513,16 @@ require_once __DIR__ . '/src/bootstrap.php';
           return;
         }
         form.elements.xml.value = String(reader.result || '');
-        var suggested = String(file.name || 'imported.xml').replace(/[^A-Za-z0-9._ -]/g, '-');
-        if (!/\.xml$/i.test(suggested)) {
-          suggested += '.xml';
+        // Derive a server-valid filename: one path segment, must start with an
+        // alphanumeric, no trailing dot/space, and never cut the .xml suffix.
+        var base = String(file.name || 'imported.xml')
+          .replace(/\.xml$/i, '')
+          .replace(/[^A-Za-z0-9._ -]/g, '-');
+        base = base.replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '');
+        if (!/^[A-Za-z0-9]/.test(base)) {
+          base = 'imported' + (base ? '-' + base : '');
         }
-        if (!/^[A-Za-z0-9]/.test(suggested)) {
-          suggested = 'imported-' + suggested;
-        }
-        form.elements.filename.value = suggested.slice(0, 68);
+        form.elements.filename.value = base.slice(0, 60).replace(/[. ]+$/, '') + '.xml';
         setFlash('Loaded ' + file.name + '. Review it, then press Create.', 'ok');
       };
       reader.onerror = function () {
@@ -548,6 +550,11 @@ require_once __DIR__ . '/src/bootstrap.php';
     if (action === 'create') {
       var form = document.getElementById('ts-new');
       if (!form) {
+        return;
+      }
+      // Create is a button, not a submit, so the browser never validates the
+      // form on its own. Ask it to, for immediate feedback on the filename.
+      if (typeof form.reportValidity === 'function' && !form.reportValidity()) {
         return;
       }
       request('create', {
@@ -3321,6 +3328,7 @@ final class AuditLog
             return; // logging must never break a save
         }
 
+        clearstatcache(true, $this->path);
         $size = @filesize($this->path);
         if ($size !== false && $size >= $this->maxBytes) {
             @unlink($this->path . '.1');
@@ -3351,11 +3359,18 @@ final class AuditLog
         if ($limit <= 0 || !is_readable($this->path)) {
             return [];
         }
+        clearstatcache(true, $this->path);
         $size = @filesize($this->path);
-        if ($size === false || $size === 0 || $size > $this->maxBytes) {
+        if ($size === false || $size === 0) {
             return [];
         }
-        $bytes = @file_get_contents($this->path);
+
+        // The rotation check runs *before* an append, so the file can sit a
+        // single line above the cap. Read only the last cap-sized window
+        // instead of refusing to read at that moment; the first line may be
+        // cut mid-JSON and is skipped by the decode check below.
+        $window = min($size, $this->maxBytes);
+        $bytes  = @file_get_contents($this->path, false, null, $size - $window);
         if (!is_string($bytes) || $bytes === '') {
             return [];
         }
@@ -4129,7 +4144,7 @@ final class PageView
             . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
             . 'It is validated on the server first.</p>'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
-            . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" '
+            . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" maxlength="68" '
             . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'
             . '<p class="ts-muted">One file name ending in .xml. Use my-&lt;something&gt;.xml to match '
             . 'Unraid\'s convention for user templates.</p>'

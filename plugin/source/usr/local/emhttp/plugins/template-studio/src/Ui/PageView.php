@@ -386,7 +386,7 @@ final class PageView
             . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
             . 'It is validated on the server first.</p>'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
-            . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" '
+            . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" maxlength="68" '
             . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'
             . '<p class="ts-muted">One file name ending in .xml. Use my-&lt;something&gt;.xml to match '
             . 'Unraid\'s convention for user templates.</p>'

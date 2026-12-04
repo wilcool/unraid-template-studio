@@ -153,14 +153,16 @@
           return;
         }
         form.elements.xml.value = String(reader.result || '');
-        var suggested = String(file.name || 'imported.xml').replace(/[^A-Za-z0-9._ -]/g, '-');
-        if (!/\.xml$/i.test(suggested)) {
-          suggested += '.xml';
+        // Derive a server-valid filename: one path segment, must start with an
+        // alphanumeric, no trailing dot/space, and never cut the .xml suffix.
+        var base = String(file.name || 'imported.xml')
+          .replace(/\.xml$/i, '')
+          .replace(/[^A-Za-z0-9._ -]/g, '-');
+        base = base.replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '');
+        if (!/^[A-Za-z0-9]/.test(base)) {
+          base = 'imported' + (base ? '-' + base : '');
         }
-        if (!/^[A-Za-z0-9]/.test(suggested)) {
-          suggested = 'imported-' + suggested;
-        }
-        form.elements.filename.value = suggested.slice(0, 68);
+        form.elements.filename.value = base.slice(0, 60).replace(/[. ]+$/, '') + '.xml';
         setFlash('Loaded ' + file.name + '. Review it, then press Create.', 'ok');
       };
       reader.onerror = function () {
@@ -188,6 +190,11 @@
     if (action === 'create') {
       var form = document.getElementById('ts-new');
       if (!form) {
+        return;
+      }
+      // Create is a button, not a submit, so the browser never validates the
+      // form on its own. Ask it to, for immediate feedback on the filename.
+      if (typeof form.reportValidity === 'function' && !form.reportValidity()) {
         return;
       }
       request('create', {

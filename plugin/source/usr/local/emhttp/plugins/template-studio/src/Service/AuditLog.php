@@ -34,6 +34,7 @@ final class AuditLog
             return; // logging must never break a save
         }
 
+        clearstatcache(true, $this->path);
         $size = @filesize($this->path);
         if ($size !== false && $size >= $this->maxBytes) {
             @unlink($this->path . '.1');
@@ -64,11 +65,18 @@ final class AuditLog
         if ($limit <= 0 || !is_readable($this->path)) {
             return [];
         }
+        clearstatcache(true, $this->path);
         $size = @filesize($this->path);
-        if ($size === false || $size === 0 || $size > $this->maxBytes) {
+        if ($size === false || $size === 0) {
             return [];
         }
-        $bytes = @file_get_contents($this->path);
+
+        // The rotation check runs *before* an append, so the file can sit a
+        // single line above the cap. Read only the last cap-sized window
+        // instead of refusing to read at that moment; the first line may be
+        // cut mid-JSON and is skipped by the decode check below.
+        $window = min($size, $this->maxBytes);
+        $bytes  = @file_get_contents($this->path, false, null, $size - $window);
         if (!is_string($bytes) || $bytes === '') {
             return [];
         }
