@@ -177,3 +177,41 @@ TsTest::ok('the preview dialog ships its own form', str_contains($ui, 'data-prev
     && str_contains($ui, 'data-preview-close'));
 TsTest::ok('the shell renders an in-page dialog', str_contains($ui, 'id="ts-dialog"'));
 TsTest::ok('the dialog uses a method="dialog" form', str_contains($ui, 'method="dialog"'));
+
+TsTest::section('packaging: plugin status and duplicate');
+
+// "Not Available" in the Plugins status column came from the .plg having no
+// pluginURL: Unraid cannot compare versions (or check for updates) without a
+// URL to fetch the published PLG from.
+TsTest::ok('the plg publishes a pluginURL for update checks', (bool)preg_match('/<PLUGIN[^>]*pluginURL="https:\/\/raw\.githubusercontent\.com\/wilcool\/unraid-template-studio\/main\/plugin\/template-studio\.plg"/s', $plg));
+
+// Duplicate lets the user rename the copy's container name in an in-page
+// dialog before the request goes out (no browser prompt()).
+TsTest::ok('the shell renders a rename dialog for duplicate', str_contains($ui, 'id="ts-rename-dialog"'));
+TsTest::ok('the rename dialog carries a name input', str_contains($ui, 'id="ts-rename-name"'));
+TsTest::ok('duplicate reads the editable name and sends it', str_contains($js, 'params.name = name'));
+TsTest::ok('duplicate still works without <dialog> (fallback)', str_contains($js, "request('duplicate'"));
+
+// The WebUI field suggests the documented placeholder.
+TsTest::ok('the WebUI field shows the http://[IP]:[PORT:8080] placeholder', str_contains($ui, 'http://[IP]:[PORT:8080]'));
+
+// Source XML has no separate Validate button: Save validates before writing.
+TsTest::ok('the source editor drops the Validate button', !str_contains($ui, 'data-action="validate"'));
+
+TsTest::section('packaging: paging and display names');
+
+TsTest::ok('the page size is a fixed constant', str_contains($config, 'PAGE_SIZE'));
+TsTest::ok('the list view paginates with a pager', str_contains($ui, 'self::pagerHtml'));
+TsTest::ok('the activity panel is paged independently', str_contains($ui, "'activity'"));
+TsTest::ok('the pager renders Previous/Next links', str_contains($ui, 'Previous') && str_contains($ui, 'Next'));
+TsTest::ok('row actions never wrap to two lines', str_contains($css, '.ts-row-actions') && !preg_match('/\.ts-row-actions[^{]*\{[^}]*flex-wrap:\s*wrap/', $css));
+TsTest::ok('the status word is spaced from the warn badge', str_contains($css, '.ts-status') && str_contains($css, 'margin-right: 8px'));
+
+TsTest::section('packaging: display name drops the my- prefix');
+
+// my-mi-gpt-copy.xml should read "mi-gpt-copy", not "mi-gpt" (the stale
+// <Name> left behind by an earlier duplicate).
+TsTest::ok('the catalog derives a de-prefixed display name', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Catalog/TemplateCatalog.php'), 'displayName'));
+TsTest::ok('the list row reads the display name field', str_contains($ui, 'displayName'));
+TsTest::ok('a duplicate without an explicit name re-derives the container name', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php'), "preg_replace('/\\.xml\$/i'")
+    && str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php'), "preg_replace('/^my-/i'"));

@@ -27,6 +27,25 @@ Total: **173 assertions, 0 failures** (68 + 30 + 52 + 14 + 5 + 4). An
 earlier pass in the same day recorded 159; the extra 14 are this round's
 checks for the dialog, formatted XML, `deletebackup` and the icon.
 
+### Fourth round (list usability, duplicate rename, paging, plugin status)
+
+After the list/duplicate/paging/status changes, the full harness set was
+re-run against the freshly installed plugin and every suite stayed green
+(68 + 30 + 52 + 14 + 5 + 4 = 173, 0 failures). The only harness edit was
+`ts-devtest.php`, whose "page lists a real user template" assertion switched
+from `name` to `displayName` (the list now shows the de-prefixed filename
+stem, not the `<Container><Name>`). In-process checks on the live catalog
+confirmed the intent:
+
+- `my-mi-gpt-copy.xml` and the stray `my-mi-gpt-copy111.xml` both resolve to
+  `displayName` `mi-gpt-copy` / `mi-gpt-copy111` (previously the list showed
+  the stale `<Name>` `mi-gpt`).
+- The rendered list page contains the pager ("Previous"), an uppercase `OK`
+  status, the `ts-rename-dialog`, the WebUI `http://[IP]:[PORT:8080]`
+  placeholder, and no `data-action="validate"` button.
+- `/boot/config/plugins/template-studio.plg` now carries a `pluginURL` so the
+  Plugins status column can resolve instead of showing "not available".
+
 ### Over-the-wire check (the part harnesses cannot see)
 
 The harnesses call the router in-process; they never exercise nginx, php-fpm,

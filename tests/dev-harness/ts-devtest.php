@@ -255,7 +255,7 @@ ok('page has no PHP warning', !preg_match('/(Warning|Notice|Deprecated|Fatal err
 ok('page shows the real template count', str_contains($html, (string)count($before)));
 $anyName = null;
 foreach ($list['templates'] as $row) {
-    if (($row['origin'] ?? '') === 'user' && ($row['name'] ?? '') !== '') { $anyName = (string)$row['name']; break; }
+    if (($row['origin'] ?? '') === 'user' && ($row['displayName'] ?? '') !== '') { $anyName = (string)$row['displayName']; break; }
 }
 ok('page lists a real user template', $anyName !== null && str_contains($html, htmlspecialchars($anyName, ENT_QUOTES)));
 ok('csrf token is embedded', str_contains($html, 'CSRF-DEVICE-TEST'));

@@ -54,19 +54,14 @@ cat <<EOF
         launch="&launch;"
         icon="template-studio.png"
         support="https://github.com/wilcool/unraid-template-studio/issues"
-        project="https://github.com/wilcool/unraid-template-studio">
-
-<!--
-  Plugins -> Check for Updates needs pluginURL pointing at the published PLG.
-  Enable it only after this file is actually reachable at that URL, otherwise
-  every update check fails:
-  pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg"
--->
+        project="https://github.com/wilcool/unraid-template-studio"
+        pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
 ### $VERSION
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
+- Phase 2: field editor, apply/preview with formatted XML, backup deletion.
 - JSON API with CSRF form-field validation and size limits.
 - Diagnostics view retained for environment verification.
 </CHANGES>

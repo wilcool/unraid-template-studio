@@ -76,6 +76,43 @@
     });
   }
 
+  // Duplicate with a rename step: the copy's container name is editable in an
+  // in-page dialog before the request. The button carries the source's current
+  // display name as the default, so a plain Enter keeps the obvious name.
+  function duplicateTemplate(button) {
+    var dlg = document.getElementById('ts-rename-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      // Fall back to the old behaviour if <dialog> is unavailable.
+      request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
+        go('?view=edit&id=' + encodeURIComponent(data.id));
+      });
+      return;
+    }
+    var input = dlg.querySelector('#ts-rename-name');
+    input.value = button.getAttribute('data-name') || '';
+    dlg.returnValue = 'cancel';
+    dlg.addEventListener('close', function once() {
+      dlg.removeEventListener('close', once);
+      if (dlg.returnValue !== 'ok') {
+        return;
+      }
+      var params = { id: button.getAttribute('data-id') };
+      var name = input.value.trim();
+      if (name !== '') {
+        params.name = name;
+      }
+      request('duplicate', params, function (data) {
+        go('?view=edit&id=' + encodeURIComponent(data.id));
+      });
+    });
+    dlg.showModal();
+    // Select the existing name so typing replaces it.
+    input.focus();
+    if (typeof input.select === 'function') {
+      input.select();
+    }
+  }
+
   function request(action, params, onSuccess) {
     var body = new URLSearchParams();
     body.set('action', action);
@@ -437,41 +474,13 @@
       return;
     }
     setFlash('Saving…');
+    // Save validates before it writes (parse + validate, then backup + rename),
+    // so there is no separate Validate step: a malformed file is refused and
+    // the error surfaces in the flash next to the source buttons.
     request('save', params, function () {
       // Save leaves the source editor for the list, matching what a file-backed
       // editor does: the write is done, and the row now carries the revision.
       go('?view=list&notice=saved');
-    });
-  }
-
-  function validateEditor() {
-    var params = editorParams();
-    var target = document.getElementById('ts-validation');
-    if (!params || !target) {
-      return;
-    }
-    target.textContent = '';
-    setFlash('Validating…');
-    request('validate', { xml: params.xml }, function (data) {
-      var result = data.validation || {};
-      var summary = data.summary || {};
-      var heading = document.createElement('p');
-      heading.textContent = result.valid
-        ? 'Valid (' + result.profile + ' profile). ' + (summary.configCount || 0) + ' Config entries.'
-        : 'Invalid (' + result.profile + ' profile).';
-      heading.className = result.valid ? 'ts-status-ok' : 'ts-status-bad';
-      target.appendChild(heading);
-
-      var list = document.createElement('ul');
-      (result.errors || []).concat(result.warnings || []).forEach(function (issue) {
-        var item = document.createElement('li');
-        item.textContent = (issue.code ? issue.code + ': ' : '') + (issue.message || '');
-        list.appendChild(item);
-      });
-      if (list.childNodes.length) {
-        target.appendChild(list);
-      }
-      setFlash(result.valid ? 'Validation passed.' : 'Validation failed.', result.valid ? 'ok' : 'error');
     });
   }
 
@@ -581,10 +590,6 @@
       saveEditor();
       return;
     }
-    if (action === 'validate') {
-      validateEditor();
-      return;
-    }
     if (action === 'apply') {
       applyFields();
       return;
@@ -616,9 +621,7 @@
       return;
     }
     if (action === 'duplicate') {
-      request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
-        go('?view=edit&id=' + encodeURIComponent(data.id));
-      });
+      duplicateTemplate(button);
       return;
     }
     if (action === 'delete') {

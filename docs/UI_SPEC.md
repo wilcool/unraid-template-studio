@@ -6,8 +6,8 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore and Delete-one-version; malformed files open as raw source for repair |
+| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Duplicate/Download, backup list with Restore and Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
@@ -19,6 +19,18 @@ Successful mutations return to the list with a notice banner
 (`?view=list&notice=saved|applied|restored`) instead of reloading in place.
 The plugin installs a 128×128 PNG icon that both `.page` headers and the
 `.plg` reference, so the Plugins row and Tools card are branded.
+
+The list shows a **display name** derived from the filename: the `my-` prefix
+and `.xml` suffix are dropped, so `my-mi-gpt-copy.xml` reads "mi-gpt-copy".
+This is independent of the `<Container><Name>` inside the file (which the
+editor title still shows verbatim), so a duplicate that forgot to update its
+name is still recognisable in the list. Duplicate opens an in-page dialog
+where the copy's container name can be set before it is written; without one,
+the name is re-derived from the new filename.
+
+Source XML has no separate Validate button: Save parses and validates before
+writing, and a malformed file is refused there with the error shown next to
+the buttons.
 
 Not built: drag-and-drop ordering, undo/redo, CodeMirror-class source
 editing, ZIP export, multi-select batch actions, and the read-only form

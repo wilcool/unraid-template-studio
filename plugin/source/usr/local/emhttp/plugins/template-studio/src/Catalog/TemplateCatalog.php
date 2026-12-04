@@ -196,11 +196,19 @@ final class TemplateCatalog
 
     private function buildRow(string $origin, array $file): array
     {
+        // The list shows a display name derived from the filename, dropping
+        // Unraid's "my-" convention and the .xml suffix, so my-mi-gpt-copy.xml
+        // reads "mi-gpt-copy". This is what a duplicate produces, and it keeps
+        // the list readable even when a stale <Name> is left in the file.
+        $fileStem = preg_replace('/\.xml$/i', '', $file['filename']) ?? '';
+        $displayName = preg_replace('/^my-/i', '', $fileStem) ?? $fileStem;
+
         $row = [
             'id'               => self::idFor($origin, $file['filename']),
             'origin'           => $origin,
             'filename'         => $file['filename'],
-            'name'             => preg_replace('/\.xml$/i', '', $file['filename']),
+            'name'             => $fileStem,
+            'displayName'      => $displayName,
             'repository'       => '',
             'category'         => '',
             'network'          => '',

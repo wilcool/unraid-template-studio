@@ -72,6 +72,18 @@ TsTest::ok('list never includes template values', !str_contains(json_encode($lis
 
 TsTest::eq('search narrows the list', 1, count($router->handle('GET', 'list', ['search' => 'sys'])['templates']));
 
+// The list exposes a display name that drops the my- prefix and .xml suffix,
+// so my-alpha.xml reads "alpha" regardless of the <Name> stored inside.
+$myTpl = $router->handle('POST', 'create', ['filename' => 'my-alpha.xml', 'xml' => '<?xml version="1.0"?><Container version="2"><Name>alpha</Name><Repository>r/x</Repository><Network>bridge</Network></Container>']);
+$myRow = null;
+foreach ($router->handle('GET', 'list', [])['templates'] as $r) {
+    if ($r['filename'] === 'my-alpha.xml') {
+        $myRow = $r;
+    }
+}
+TsTest::ok('list includes a displayName field', $myRow !== null && isset($myRow['displayName']));
+TsTest::eq('displayName drops the my- prefix', 'alpha', $myRow['displayName'] ?? null);
+
 $xssXml = '<?xml version="1.0"?><Container version="2">'
     . '<Name>&lt;script&gt;alert(1)&lt;/script&gt;</Name>'
     . '<Repository>example/xss</Repository><Network>bridge</Network>'
@@ -151,6 +163,14 @@ TsTest::throwsCode(
 $dup = $router->handle('POST', 'duplicate', ['id' => $created['id'], 'name' => 'copy name']);
 TsTest::ok('duplicate creates a user template', $fs->exists('user', (string)$dup['filename']));
 TsTest::eq('duplicate applies the new name', 'copy name', $router->handle('GET', 'get', ['id' => $dup['id']])['model']['container']['name']);
+
+// A duplicate without an explicit name re-derives the container name from the
+// new filename (dropping .xml and the my- convention), so my-<x>-copy.xml no
+// longer shows the source's stale <Name>.
+$dupNoName = $router->handle('POST', 'duplicate', ['id' => $created['id']]);
+TsTest::ok('duplicate without a name still creates a file', $fs->exists('user', (string)$dupNoName['filename']));
+$dupName = $router->handle('GET', 'get', ['id' => $dupNoName['id']])['model']['container']['name'] ?? '';
+TsTest::ok('a name-less duplicate derives a fresh container name', $dupName !== '' && $dupName !== 'xss');
 
 $backups = $router->handle('GET', 'backups', ['id' => $created['id']]);
 TsTest::ok('backups endpoint lists the save snapshot', count($backups['backups']) >= 1);
@@ -248,9 +268,15 @@ foreach ($catalog->list() as $row) {
 }
 TsTest::ok('duplicated template is listed', $copyRow !== null);
 
+// The list now shows a display name derived from the filename (safe), but the
+// editor title still shows the raw <Name>, which is untrusted file content and
+// must be escaped there.
 $escapedPage = PageView::render(['view' => 'list', 'search' => 'xss-escape'], 'csrf-test', $catalog, $backup);
-TsTest::ok('template name is HTML-escaped', str_contains($escapedPage, '&lt;script&gt;alert(1)&lt;/script&gt;'));
-TsTest::ok('raw script tag is not emitted', !str_contains($escapedPage, '<script>alert(1)</script>'));
+TsTest::ok('raw script tag is not emitted in the list', !str_contains($escapedPage, '<script>alert(1)</script>'));
+
+$xssEdit = PageView::render(['view' => 'edit', 'id' => TemplateCatalog::idFor('user', 'xss-escape.xml')], 'csrf-test', $catalog, $backup);
+TsTest::ok('the editor title HTML-escapes the container name', str_contains($xssEdit, '&lt;script&gt;alert(1)&lt;/script&gt;'));
+TsTest::ok('raw script tag is not emitted in the editor', !str_contains($xssEdit, '<script>alert(1)</script>'));
 
 $edit = PageView::render(['view' => 'edit', 'id' => $created['id']], 'csrf-test', $catalog, $backup);
 TsTest::ok('edit page handled a deleted template gracefully', str_contains($edit, 'not found') || str_contains($edit, 'Error code'));
@@ -258,7 +284,10 @@ TsTest::ok('edit page handled a deleted template gracefully', str_contains($edit
 $edit = PageView::render(['view' => 'edit', 'id' => (string)$copyRow['id']], 'csrf-test', $catalog, $backup);
 TsTest::ok('edit page renders the XML textarea', str_contains($edit, 'id="ts-xml"'));
 TsTest::ok('edit page carries the revision', str_contains($edit, 'name="revision"'));
-TsTest::ok('edit page has save and validate actions', str_contains($edit, 'data-action="save"') && str_contains($edit, 'data-action="validate"'));
+// Validate was folded into Save: there is no separate Validate button any more,
+// and Save validates before it writes.
+TsTest::ok('edit page has a save action', str_contains($edit, 'data-action="save"'));
+TsTest::ok('edit page has no separate validate button', !str_contains($edit, 'data-action="validate"'));
 
 $sysEdit = PageView::render(['view' => 'edit', 'id' => $sysId], 'csrf-test', $catalog, $backup);
 TsTest::ok('system template editor is read-only', str_contains($sysEdit, 'readonly'));
@@ -295,7 +324,7 @@ TsTest::ok('malformed template keeps its raw source', str_contains($brokenPage, 
 TsTest::ok('malformed template can be repaired and saved', str_contains($brokenPage, 'data-action="save"'));
 
 $editNoCsrf = PageView::render(['view' => 'edit', 'id' => (string)$copyRow['id']], null, $catalog, $backup, $log);
-TsTest::ok('validate is disabled without a CSRF token', str_contains($editNoCsrf, 'data-action="validate" disabled'));
+TsTest::ok('save is disabled without a CSRF token', str_contains($editNoCsrf, 'data-action="save" disabled'));
 
 TsTest::section('api: activity log');
 

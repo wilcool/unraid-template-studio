@@ -171,7 +171,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 514 assertions; exit 1 on any failure
+php tests/run.php                  # 536 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
@@ -224,9 +224,9 @@ Do not commit CRLF — a CRLF shell script or PLG fails on Unraid.
 
 `make-plg.sh` derives the version from `YYYY.MM.DD.HHMMSS` (seconds, not
 minutes — see rule 4) so repeated local rebuilds are still seen as updates.
-Override with `VERSION=2026.12.05` for a release. `pluginURL` (needed for
-Plugins → Check for Updates) stays commented out until the PLG is actually
-published at that URL.
+Override with `VERSION=2026.12.05` for a release. `pluginURL` points at the
+published raw GitHub PLG so Plugins → Check for Updates and the status column
+work; without it the row shows "not available".
 
 ## CI
 

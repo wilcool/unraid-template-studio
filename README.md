@@ -16,14 +16,15 @@ real Unraid 7.4.1 server — see [docs/DEVICE_TEST_7.4.1.md](docs/DEVICE_TEST_7.
 
 Phase 1 now has an end-to-end loop behind one Tools page: list and search both
 template roots, create from a starter or an imported `.xml`, edit the XML source
-(including repairing a malformed file that opens as raw source), validate, save
-with backup and revision checks, duplicate (including system templates),
-download, delete with a recoverable backup, restore, and review recent
-operations. Deleting a template keeps its backup, and the list view offers a
-"Deleted templates" panel that puts it back. Backed by 514 automated
-assertions plus 173 run on the server itself, and a 15-action JSON API
-(including `deletebackup`) with CSRF on `api.php` (the page URL is HTML only:
-Unraid's layout wraps anything a page body echoes).
+(including repairing a malformed file that opens as raw source), save with
+backup and revision checks (validation happens in the same step), duplicate
+(including system templates, with an editable copy name), download, delete
+with a recoverable backup, restore, and review recent operations — the list
+and activity panel are both paged. Deleting a template keeps its backup, and
+the list view offers a "Deleted templates" panel that puts it back. Backed by
+536 automated assertions plus 173 run on the server itself, and a 15-action
+JSON API (including `deletebackup`) with CSRF on `api.php` (the page URL is
+HTML only: Unraid's layout wraps anything a page body echoes).
 
 Phase 2 adds a field editor beside the source editor: metadata inputs and one
 card per Config entry (Type, Target, Mode, Default, Description, Display,
@@ -32,9 +33,11 @@ appended after the last one) and remove entries, and a Preview that opens in a
 width-capped dialog with the indented XML Apply would write, without writing
 it. Apply writes that same formatted XML; a successful Save returns to the
 list with a notice. Individual backup versions can be deleted, and the plugin
-installs its own icon for the Plugins row and the Tools card. The browser
-sends a change set, never XML, so the server still edits the retained DOM and
-unknown content survives.
+installs its own icon for the Plugins row and the Tools card. The list shows a
+de-prefixed display name (`my-mi-gpt-copy.xml` → "mi-gpt-copy") and the WebUI
+field suggests `http://[IP]:[PORT:8080]`. The browser sends a change set,
+never XML, so the server still edits the retained DOM and unknown content
+survives.
 
 Still **not** implemented: drag-and-drop ordering, undo/redo, the read-only
 form preview, ZIP import/export, diff, batch operations, settings.

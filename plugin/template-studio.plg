@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.035358">
+<!ENTITY version    "2026.12.05.042240">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -11,19 +11,14 @@
         launch="&launch;"
         icon="template-studio.png"
         support="https://github.com/wilcool/unraid-template-studio/issues"
-        project="https://github.com/wilcool/unraid-template-studio">
-
-<!--
-  Plugins -> Check for Updates needs pluginURL pointing at the published PLG.
-  Enable it only after this file is actually reachable at that URL, otherwise
-  every update check fails:
-  pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg"
--->
+        project="https://github.com/wilcool/unraid-template-studio"
+        pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.035358
+### 2026.12.05.042240
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
+- Phase 2: field editor, apply/preview with formatted XML, backup deletion.
 - JSON API with CSRF form-field validation and size limits.
 - Diagnostics view retained for environment verification.
 </CHANGES>
@@ -373,12 +368,13 @@ require_once __DIR__ . '/src/bootstrap.php';
 }
 
 /* Row actions sit in a table cell; a flex row keeps their heights equal and
-   the gaps even (margins on inline-blocks drifted once a button wrapped). */
+   the gaps even (margins on inline-blocks drifted once a button wrapped).
+   No wrap: four actions must stay on one line, never break into two rows. */
 .ts-row-actions {
   display: flex;
   gap: 6px;
   justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .ts-link { color: #2f7fd1; text-decoration: none; }
@@ -444,7 +440,9 @@ require_once __DIR__ . '/src/bootstrap.php';
 .ts-badge-user { border-color: rgba(47, 158, 91, .8); }
 .ts-badge-warn { border-color: rgba(208, 139, 31, .9); }
 
-.ts-status { font-weight: 600; margin-right: 2px; }
+/* The status word and any "N warn" badge share a cell: leave clear air so
+   "OK" never touches the badge. */
+.ts-status { font-weight: 600; margin-right: 8px; }
 .ts-status-ok { color: #2e9e5b; }
 .ts-status-bad { color: #d9534f; }
 .ts-status-warn { color: #d08b1f; }
@@ -863,6 +861,23 @@ require_once __DIR__ . '/src/bootstrap.php';
   justify-content: flex-end;
 }
 
+/* Pager for the template list and the activity panel. */
+.ts-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 4px;
+  font-size: 12px;
+}
+
+.ts-pager-info { opacity: .65; }
+
+.ts-btn-disabled {
+  opacity: .4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 ]]>
 </INLINE>
 </FILE>
@@ -945,6 +960,43 @@ require_once __DIR__ . '/src/bootstrap.php';
         cancel.focus();
       }
     });
+  }
+
+  // Duplicate with a rename step: the copy's container name is editable in an
+  // in-page dialog before the request. The button carries the source's current
+  // display name as the default, so a plain Enter keeps the obvious name.
+  function duplicateTemplate(button) {
+    var dlg = document.getElementById('ts-rename-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      // Fall back to the old behaviour if <dialog> is unavailable.
+      request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
+        go('?view=edit&id=' + encodeURIComponent(data.id));
+      });
+      return;
+    }
+    var input = dlg.querySelector('#ts-rename-name');
+    input.value = button.getAttribute('data-name') || '';
+    dlg.returnValue = 'cancel';
+    dlg.addEventListener('close', function once() {
+      dlg.removeEventListener('close', once);
+      if (dlg.returnValue !== 'ok') {
+        return;
+      }
+      var params = { id: button.getAttribute('data-id') };
+      var name = input.value.trim();
+      if (name !== '') {
+        params.name = name;
+      }
+      request('duplicate', params, function (data) {
+        go('?view=edit&id=' + encodeURIComponent(data.id));
+      });
+    });
+    dlg.showModal();
+    // Select the existing name so typing replaces it.
+    input.focus();
+    if (typeof input.select === 'function') {
+      input.select();
+    }
   }
 
   function request(action, params, onSuccess) {
@@ -1308,41 +1360,13 @@ require_once __DIR__ . '/src/bootstrap.php';
       return;
     }
     setFlash('Saving…');
+    // Save validates before it writes (parse + validate, then backup + rename),
+    // so there is no separate Validate step: a malformed file is refused and
+    // the error surfaces in the flash next to the source buttons.
     request('save', params, function () {
       // Save leaves the source editor for the list, matching what a file-backed
       // editor does: the write is done, and the row now carries the revision.
       go('?view=list&notice=saved');
-    });
-  }
-
-  function validateEditor() {
-    var params = editorParams();
-    var target = document.getElementById('ts-validation');
-    if (!params || !target) {
-      return;
-    }
-    target.textContent = '';
-    setFlash('Validating…');
-    request('validate', { xml: params.xml }, function (data) {
-      var result = data.validation || {};
-      var summary = data.summary || {};
-      var heading = document.createElement('p');
-      heading.textContent = result.valid
-        ? 'Valid (' + result.profile + ' profile). ' + (summary.configCount || 0) + ' Config entries.'
-        : 'Invalid (' + result.profile + ' profile).';
-      heading.className = result.valid ? 'ts-status-ok' : 'ts-status-bad';
-      target.appendChild(heading);
-
-      var list = document.createElement('ul');
-      (result.errors || []).concat(result.warnings || []).forEach(function (issue) {
-        var item = document.createElement('li');
-        item.textContent = (issue.code ? issue.code + ': ' : '') + (issue.message || '');
-        list.appendChild(item);
-      });
-      if (list.childNodes.length) {
-        target.appendChild(list);
-      }
-      setFlash(result.valid ? 'Validation passed.' : 'Validation failed.', result.valid ? 'ok' : 'error');
     });
   }
 
@@ -1452,10 +1476,6 @@ require_once __DIR__ . '/src/bootstrap.php';
       saveEditor();
       return;
     }
-    if (action === 'validate') {
-      validateEditor();
-      return;
-    }
     if (action === 'apply') {
       applyFields();
       return;
@@ -1487,9 +1507,7 @@ require_once __DIR__ . '/src/bootstrap.php';
       return;
     }
     if (action === 'duplicate') {
-      request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
-        go('?view=edit&id=' + encodeURIComponent(data.id));
-      });
+      duplicateTemplate(button);
       return;
     }
     if (action === 'delete') {
@@ -2499,11 +2517,19 @@ final class TemplateCatalog
 
     private function buildRow(string $origin, array $file): array
     {
+        // The list shows a display name derived from the filename, dropping
+        // Unraid's "my-" convention and the .xml suffix, so my-mi-gpt-copy.xml
+        // reads "mi-gpt-copy". This is what a duplicate produces, and it keeps
+        // the list readable even when a stale <Name> is left in the file.
+        $fileStem = preg_replace('/\.xml$/i', '', $file['filename']) ?? '';
+        $displayName = preg_replace('/^my-/i', '', $fileStem) ?? $fileStem;
+
         $row = [
             'id'               => self::idFor($origin, $file['filename']),
             'origin'           => $origin,
             'filename'         => $file['filename'],
-            'name'             => preg_replace('/\.xml$/i', '', $file['filename']),
+            'name'             => $fileStem,
+            'displayName'      => $displayName,
             'repository'       => '',
             'category'         => '',
             'network'          => '',
@@ -2601,6 +2627,9 @@ final class Config
 
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
+
+    /** Rows per page for the template list and the activity panel. */
+    public const PAGE_SIZE = 20;
 
     /** Guard against a pathological directory of templates. */
     public const MAX_CATALOG_FILES = 5000;
@@ -5427,6 +5456,16 @@ final class TemplateWriter
         PathPolicy::assertSafeFilename($filename);
         $filename = $this->uniqueFilename($filename);
 
+        // A duplicate that did not ask for a specific name should not keep the
+        // source's <Name>: my-mi-gpt-copy.xml would otherwise still read
+        // "mi-gpt" in the list. Derive the new container name from the final
+        // filename (drop .xml and the my- convention) unless one was given.
+        if ($newName === null || trim($newName) === '') {
+            $derived = preg_replace('/\.xml$/i', '', $filename) ?? $filename;
+            $derived = preg_replace('/^my-/i', '', $derived) ?? $derived;
+            TemplateSerializer::setContainerField($doc, 'Name', $derived);
+        }
+
         $result = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The duplicated template is not valid.', $result);
@@ -5775,19 +5814,21 @@ final class PageView
                 . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
                 . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
+            [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
-            foreach ($rows as $row) {
+            foreach ($pageRows as $row) {
                 $html .= self::listRow($row, $csrf);
             }
             $html .= '</tbody></table></div>';
+            $html .= self::pagerHtml($pager);
         }
 
         $html .= self::recoveryPanel($backup, $catalog, $csrf);
-        $html .= self::activityPanel($log);
+        $html .= self::activityPanel($log, $get);
 
         $html .= '</section>';
         return $html;
@@ -5837,18 +5878,20 @@ final class PageView
             . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
     }
 
-    private static function activityPanel(AuditLog $log): string
+    private static function activityPanel(AuditLog $log, array $get = []): string
     {
-        $entries = $log->tail(10);
+        $entries = $log->tail(200);
         if ($entries === []) {
             return '';
         }
+
+        [$pageEntries, $pager] = self::paginate($entries, $get, Config::PAGE_SIZE, 'activity');
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
             . '<div class="ts-table-scroll"><table class="ts-table ts-activity"><thead><tr>'
             . '<th>Time</th><th>Action</th><th>Template</th><th>Details</th>'
             . '</tr></thead><tbody>';
-        foreach ($entries as $entry) {
+        foreach ($pageEntries as $entry) {
             $details = [];
             foreach (['origin', 'profile', 'backup'] as $key) {
                 if (isset($entry[$key]) && is_string($entry[$key]) && $entry[$key] !== '') {
@@ -5862,14 +5905,76 @@ final class PageView
                 . '<td class="ts-muted ts-wrap">' . self::esc(implode(' · ', $details)) . '</td>'
                 . '</tr>';
         }
-        return $html . '</tbody></table></div>';
+        return $html . '</tbody></table></div>' . self::pagerHtml($pager, 'activity');
+    }
+
+    /**
+     * Slice a list into pages and compute pager state.
+     *
+     * `page` (1-based) and `section` (to disambiguate the two paged panels on
+     * the list view) arrive from the query string; both are clamped, never
+     * trusted for paths. The pager carries the page rows plus total/current
+     * counts so pagerHtml() can render prev/next links with the right URL.
+     *
+     * @param list<array> $rows
+     * @return array{0:list<array>,1:array{page:int,pages:int,total:int,section:string,extra:array}}
+     */
+    private static function paginate(array $rows, array $get, int $size, string $section = 'list'): array
+    {
+        $total  = count($rows);
+        $pages  = max(1, (int)ceil($total / $size));
+        $raw    = (string)($get[$section === 'list' ? 'page' : $section . '_page'] ?? '1');
+        $page   = max(1, min($pages, (int)$raw));
+        $offset = ($page - 1) * $size;
+        $slice  = array_slice($rows, $offset, $size);
+
+        // Preserve the search term (and any other view params) across pages.
+        $extra = [];
+        if (($get['search'] ?? '') !== '') {
+            $extra['search'] = (string)$get['search'];
+        }
+
+        return [$slice, [
+            'page'    => $page,
+            'pages'   => $pages,
+            'total'   => $total,
+            'section' => $section,
+            'extra'   => $extra,
+        ]];
+    }
+
+    /** Prev / "page x of y" / Next, only when there is more than one page. */
+    private static function pagerHtml(array $pager, string $section = 'list'): string
+    {
+        if ($pager['pages'] <= 1) {
+            return '';
+        }
+        $pageKey = $section === 'list' ? 'page' : $section . '_page';
+        $base    = ['view' => 'list'] + $pager['extra'];
+        $html    = '<div class="ts-pager">';
+        if ($pager['page'] > 1) {
+            $html .= '<a class="ts-btn" href="' . self::esc(self::url($base + [$pageKey => $pager['page'] - 1]))
+                . '">&larr; Previous</a>';
+        } else {
+            $html .= '<span class="ts-btn ts-btn-disabled">&larr; Previous</span>';
+        }
+        $html .= '<span class="ts-pager-info">Page ' . $pager['page'] . ' of ' . $pager['pages']
+            . ' (' . $pager['total'] . ' items)</span>';
+        if ($pager['page'] < $pager['pages']) {
+            $html .= '<a class="ts-btn" href="' . self::esc(self::url($base + [$pageKey => $pager['page'] + 1]))
+                . '">Next &rarr;</a>';
+        } else {
+            $html .= '<span class="ts-btn ts-btn-disabled">Next &rarr;</span>';
+        }
+        $html .= '</div>';
+        return $html;
     }
 
     private static function listRow(array $row, ?string $csrf): string
     {
         $id       = (string)$row['id'];
         $filename = (string)$row['filename'];
-        $name     = (string)$row['name'];
+        $name     = (string)($row['displayName'] ?? $row['name'] ?? '');
         $writable = (bool)$row['writable'];
         $status   = (string)$row['validationStatus'];
 
@@ -5890,7 +5995,7 @@ final class PageView
         if ($writable) {
             $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">Edit</a>';
         }
-        $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . $disabled . '>Duplicate</button>';
+        $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc($name) . '"' . $disabled . '>Duplicate</button>';
         $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         if ($writable) {
             $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
@@ -5906,7 +6011,7 @@ final class PageView
             . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc($row['origin']) . '</span></td>'
             . '<td class="ts-mono ts-wrap">' . self::esc((string)$row['repository']) . '</td>'
             . '<td>' . (int)$row['configCount'] . '</td>'
-            . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc($status) . '</span>' . $badgeWarn . '</td>'
+            . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
             . '</tr>';
@@ -5999,8 +6104,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="validate"' . ($csrf === null ? ' disabled' : '') . '>Validate</button>';
-        $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
@@ -6121,9 +6225,11 @@ final class PageView
             ['Icon', 'Icon URL', 200],
             ['WebUI', 'Web UI', 200],
         ] as [$field, $label, $max]) {
+            $placeholder = $field === 'WebUI' ? 'http://[IP]:[PORT:8080]' : '';
             $html .= '<label class="ts-field"><span>' . self::esc($label) . '</span>'
                 . '<input class="ts-input" type="text" data-container="' . self::esc($field) . '"'
                 . ' data-original="' . self::esc($value($field)) . '"'
+                . ' placeholder="' . self::esc($placeholder) . '"'
                 . ' maxlength="' . (int)$max . '" value="' . self::esc($value($field)) . '"' . $disabled . '></label>';
         }
         $html .= '<label class="ts-field ts-field-wide"><span>Description</span>'
@@ -6339,6 +6445,7 @@ final class PageView
         $html .= $body;
         $html .= self::confirmDialog();
         $html .= self::previewDialog();
+        $html .= self::renameDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -6406,6 +6513,26 @@ final class PageView
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
             . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
+            . '</div>'
+            . '</form></dialog>';
+    }
+
+    /**
+     * Duplicate dialog: the copy's container <Name> is editable before it is
+     * written. Uses a native <dialog> so the name can be typed in-page instead
+     * of a browser prompt(); the filename still derives from the original.
+     */
+    private static function renameDialog(): string
+    {
+        return '<dialog id="ts-rename-dialog" class="ts-dialog">'
+            . '<form method="dialog" class="ts-dialog-form">'
+            . '<h3 class="ts-dialog-title">Duplicate template</h3>'
+            . '<p class="ts-dialog-body">The copy gets a new filename. Set the container name it should show in the list (and in Docker).</p>'
+            . '<label class="ts-label" for="ts-rename-name">Container name</label>'
+            . '<input id="ts-rename-name" class="ts-input" type="text" name="ts-rename-name" maxlength="200" value="" spellcheck="false">'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="cancel" data-rename-cancel>Cancel</button>'
+            . '<button class="ts-btn ts-btn-primary" value="ok" data-rename-ok>Duplicate</button>'
             . '</div>'
             . '</form></dialog>';
     }

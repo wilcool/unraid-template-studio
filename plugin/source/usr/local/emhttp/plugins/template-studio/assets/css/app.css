@@ -207,12 +207,13 @@
 }
 
 /* Row actions sit in a table cell; a flex row keeps their heights equal and
-   the gaps even (margins on inline-blocks drifted once a button wrapped). */
+   the gaps even (margins on inline-blocks drifted once a button wrapped).
+   No wrap: four actions must stay on one line, never break into two rows. */
 .ts-row-actions {
   display: flex;
   gap: 6px;
   justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .ts-link { color: #2f7fd1; text-decoration: none; }
@@ -278,7 +279,9 @@
 .ts-badge-user { border-color: rgba(47, 158, 91, .8); }
 .ts-badge-warn { border-color: rgba(208, 139, 31, .9); }
 
-.ts-status { font-weight: 600; margin-right: 2px; }
+/* The status word and any "N warn" badge share a cell: leave clear air so
+   "OK" never touches the badge. */
+.ts-status { font-weight: 600; margin-right: 8px; }
 .ts-status-ok { color: #2e9e5b; }
 .ts-status-bad { color: #d9534f; }
 .ts-status-warn { color: #d08b1f; }
@@ -695,4 +698,21 @@
 .ts-dialog .ts-actions {
   margin-top: 0;
   justify-content: flex-end;
+}
+
+/* Pager for the template list and the activity panel. */
+.ts-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 4px;
+  font-size: 12px;
+}
+
+.ts-pager-info { opacity: .65; }
+
+.ts-btn-disabled {
+  opacity: .4;
+  cursor: not-allowed;
+  pointer-events: none;
 }

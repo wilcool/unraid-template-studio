@@ -178,6 +178,16 @@ final class TemplateWriter
         PathPolicy::assertSafeFilename($filename);
         $filename = $this->uniqueFilename($filename);
 
+        // A duplicate that did not ask for a specific name should not keep the
+        // source's <Name>: my-mi-gpt-copy.xml would otherwise still read
+        // "mi-gpt" in the list. Derive the new container name from the final
+        // filename (drop .xml and the my- convention) unless one was given.
+        if ($newName === null || trim($newName) === '') {
+            $derived = preg_replace('/\.xml$/i', '', $filename) ?? $filename;
+            $derived = preg_replace('/^my-/i', '', $derived) ?? $derived;
+            TemplateSerializer::setContainerField($doc, 'Name', $derived);
+        }
+
         $result = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The duplicated template is not valid.', $result);

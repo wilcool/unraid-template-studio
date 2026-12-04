@@ -67,6 +67,11 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   not touched. The template must still exist, so the newest backup of a
   deleted template — the thing that makes it recoverable — cannot be dropped
   through this action, and the response echoes the remaining `backups`.
+- `list` rows carry a `displayName` derived from the filename (the `my-`
+  prefix and `.xml` suffix are dropped), distinct from `name`, which is the
+  `<Container><Name>` verbatim. `duplicate` accepts an optional `name`; when
+  omitted, the copy re-derives its `<Name>` from the new filename so a
+  duplicate is recognisable by name rather than inheriting the source's.
 
 Implemented: every endpoint above except ZIP export, diff and settings.
 XML import is a UI flow (file picker reads locally, then `create` validates

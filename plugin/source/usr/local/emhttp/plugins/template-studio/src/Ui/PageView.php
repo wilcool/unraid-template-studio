@@ -122,19 +122,21 @@ final class PageView
                 . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
                 . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
+            [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
-            foreach ($rows as $row) {
+            foreach ($pageRows as $row) {
                 $html .= self::listRow($row, $csrf);
             }
             $html .= '</tbody></table></div>';
+            $html .= self::pagerHtml($pager);
         }
 
         $html .= self::recoveryPanel($backup, $catalog, $csrf);
-        $html .= self::activityPanel($log);
+        $html .= self::activityPanel($log, $get);
 
         $html .= '</section>';
         return $html;
@@ -184,18 +186,20 @@ final class PageView
             . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
     }
 
-    private static function activityPanel(AuditLog $log): string
+    private static function activityPanel(AuditLog $log, array $get = []): string
     {
-        $entries = $log->tail(10);
+        $entries = $log->tail(200);
         if ($entries === []) {
             return '';
         }
+
+        [$pageEntries, $pager] = self::paginate($entries, $get, Config::PAGE_SIZE, 'activity');
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
             . '<div class="ts-table-scroll"><table class="ts-table ts-activity"><thead><tr>'
             . '<th>Time</th><th>Action</th><th>Template</th><th>Details</th>'
             . '</tr></thead><tbody>';
-        foreach ($entries as $entry) {
+        foreach ($pageEntries as $entry) {
             $details = [];
             foreach (['origin', 'profile', 'backup'] as $key) {
                 if (isset($entry[$key]) && is_string($entry[$key]) && $entry[$key] !== '') {
@@ -209,14 +213,76 @@ final class PageView
                 . '<td class="ts-muted ts-wrap">' . self::esc(implode(' · ', $details)) . '</td>'
                 . '</tr>';
         }
-        return $html . '</tbody></table></div>';
+        return $html . '</tbody></table></div>' . self::pagerHtml($pager, 'activity');
+    }
+
+    /**
+     * Slice a list into pages and compute pager state.
+     *
+     * `page` (1-based) and `section` (to disambiguate the two paged panels on
+     * the list view) arrive from the query string; both are clamped, never
+     * trusted for paths. The pager carries the page rows plus total/current
+     * counts so pagerHtml() can render prev/next links with the right URL.
+     *
+     * @param list<array> $rows
+     * @return array{0:list<array>,1:array{page:int,pages:int,total:int,section:string,extra:array}}
+     */
+    private static function paginate(array $rows, array $get, int $size, string $section = 'list'): array
+    {
+        $total  = count($rows);
+        $pages  = max(1, (int)ceil($total / $size));
+        $raw    = (string)($get[$section === 'list' ? 'page' : $section . '_page'] ?? '1');
+        $page   = max(1, min($pages, (int)$raw));
+        $offset = ($page - 1) * $size;
+        $slice  = array_slice($rows, $offset, $size);
+
+        // Preserve the search term (and any other view params) across pages.
+        $extra = [];
+        if (($get['search'] ?? '') !== '') {
+            $extra['search'] = (string)$get['search'];
+        }
+
+        return [$slice, [
+            'page'    => $page,
+            'pages'   => $pages,
+            'total'   => $total,
+            'section' => $section,
+            'extra'   => $extra,
+        ]];
+    }
+
+    /** Prev / "page x of y" / Next, only when there is more than one page. */
+    private static function pagerHtml(array $pager, string $section = 'list'): string
+    {
+        if ($pager['pages'] <= 1) {
+            return '';
+        }
+        $pageKey = $section === 'list' ? 'page' : $section . '_page';
+        $base    = ['view' => 'list'] + $pager['extra'];
+        $html    = '<div class="ts-pager">';
+        if ($pager['page'] > 1) {
+            $html .= '<a class="ts-btn" href="' . self::esc(self::url($base + [$pageKey => $pager['page'] - 1]))
+                . '">&larr; Previous</a>';
+        } else {
+            $html .= '<span class="ts-btn ts-btn-disabled">&larr; Previous</span>';
+        }
+        $html .= '<span class="ts-pager-info">Page ' . $pager['page'] . ' of ' . $pager['pages']
+            . ' (' . $pager['total'] . ' items)</span>';
+        if ($pager['page'] < $pager['pages']) {
+            $html .= '<a class="ts-btn" href="' . self::esc(self::url($base + [$pageKey => $pager['page'] + 1]))
+                . '">Next &rarr;</a>';
+        } else {
+            $html .= '<span class="ts-btn ts-btn-disabled">Next &rarr;</span>';
+        }
+        $html .= '</div>';
+        return $html;
     }
 
     private static function listRow(array $row, ?string $csrf): string
     {
         $id       = (string)$row['id'];
         $filename = (string)$row['filename'];
-        $name     = (string)$row['name'];
+        $name     = (string)($row['displayName'] ?? $row['name'] ?? '');
         $writable = (bool)$row['writable'];
         $status   = (string)$row['validationStatus'];
 
@@ -237,7 +303,7 @@ final class PageView
         if ($writable) {
             $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">Edit</a>';
         }
-        $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . $disabled . '>Duplicate</button>';
+        $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc($name) . '"' . $disabled . '>Duplicate</button>';
         $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         if ($writable) {
             $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
@@ -253,7 +319,7 @@ final class PageView
             . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc($row['origin']) . '</span></td>'
             . '<td class="ts-mono ts-wrap">' . self::esc((string)$row['repository']) . '</td>'
             . '<td>' . (int)$row['configCount'] . '</td>'
-            . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc($status) . '</span>' . $badgeWarn . '</td>'
+            . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
             . '</tr>';
@@ -346,8 +412,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="validate"' . ($csrf === null ? ' disabled' : '') . '>Validate</button>';
-        $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
@@ -468,9 +533,11 @@ final class PageView
             ['Icon', 'Icon URL', 200],
             ['WebUI', 'Web UI', 200],
         ] as [$field, $label, $max]) {
+            $placeholder = $field === 'WebUI' ? 'http://[IP]:[PORT:8080]' : '';
             $html .= '<label class="ts-field"><span>' . self::esc($label) . '</span>'
                 . '<input class="ts-input" type="text" data-container="' . self::esc($field) . '"'
                 . ' data-original="' . self::esc($value($field)) . '"'
+                . ' placeholder="' . self::esc($placeholder) . '"'
                 . ' maxlength="' . (int)$max . '" value="' . self::esc($value($field)) . '"' . $disabled . '></label>';
         }
         $html .= '<label class="ts-field ts-field-wide"><span>Description</span>'
@@ -686,6 +753,7 @@ final class PageView
         $html .= $body;
         $html .= self::confirmDialog();
         $html .= self::previewDialog();
+        $html .= self::renameDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -753,6 +821,26 @@ final class PageView
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
             . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
+            . '</div>'
+            . '</form></dialog>';
+    }
+
+    /**
+     * Duplicate dialog: the copy's container <Name> is editable before it is
+     * written. Uses a native <dialog> so the name can be typed in-page instead
+     * of a browser prompt(); the filename still derives from the original.
+     */
+    private static function renameDialog(): string
+    {
+        return '<dialog id="ts-rename-dialog" class="ts-dialog">'
+            . '<form method="dialog" class="ts-dialog-form">'
+            . '<h3 class="ts-dialog-title">Duplicate template</h3>'
+            . '<p class="ts-dialog-body">The copy gets a new filename. Set the container name it should show in the list (and in Docker).</p>'
+            . '<label class="ts-label" for="ts-rename-name">Container name</label>'
+            . '<input id="ts-rename-name" class="ts-input" type="text" name="ts-rename-name" maxlength="200" value="" spellcheck="false">'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="cancel" data-rename-cancel>Cancel</button>'
+            . '<button class="ts-btn ts-btn-primary" value="ok" data-rename-ok>Duplicate</button>'
             . '</div>'
             . '</form></dialog>';
     }

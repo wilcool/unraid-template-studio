@@ -50,6 +50,9 @@ final class Config
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
 
+    /** Rows per page for the template list and the activity panel. */
+    public const PAGE_SIZE = 20;
+
     /** Guard against a pathological directory of templates. */
     public const MAX_CATALOG_FILES = 5000;
 

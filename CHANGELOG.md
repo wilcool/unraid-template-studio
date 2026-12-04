@@ -4,6 +4,31 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Fixed — list usability and a stale plugin status
+- **Row actions no longer wrap.** Four buttons (Edit/Duplicate/Download/Delete)
+  broke onto two lines because `.ts-row-actions` wrapped; it is now a single
+  non-wrapping flex row.
+- **Status reads "OK", not "ok", and keeps its distance from the "N warn"
+  badge** — the status word is uppercased and given an 8 px gap.
+- **A duplicate's container name is now editable before it is written.** Clicking
+  Duplicate opens an in-page dialog (native `<dialog>`, no browser `prompt()`)
+  pre-filled with the current name; the chosen name is sent with the request.
+  Without an explicit name, the copy re-derives its `<Name>` from the new
+  filename, so `my-mi-gpt-copy.xml` no longer keeps the source's `mi-gpt`.
+- **The template list shows a de-prefixed display name.** `my-mi-gpt-copy.xml`
+  now reads "mi-gpt-copy" in the list (drops the `my-` convention and `.xml`),
+  independent of any stale `<Name>` left in the file.
+- **The WebUI field suggests `http://[IP]:[PORT:8080]`** as its placeholder.
+- **The Source XML "Validate" button is gone.** Save already parses and
+  validates before writing, so the separate step only invited a dead click; a
+  malformed file is refused by Save and the error surfaces next to the buttons.
+- **The template list and Recent activity are paginated.** Both panels page at
+  20 rows with Previous / "Page x of y" / Next, driven by URL parameters, so a
+  large library no longer renders one enormous page.
+- **"Not available" in the Plugins status column.** The `.plg` had no
+  `pluginURL`, so Unraid could not compare versions or check for updates. It
+  now points at the published raw GitHub PLG.
+
 ### Added — backup deletion and a plugin icon
 - A single backup version can now be deleted from the editor's backup list.
   The new `deletebackup` action is POST-only, requires `confirmed=1` and a
