@@ -45,7 +45,7 @@ capturing output. Phase 1 services never emit output and never read
 
 ### Unraid page and packaging contract (verified on 7.4.1)
 
-These four rules broke the plugin on real hardware while every service-level
+These five rules broke the plugin on real hardware while every service-level
 test passed. `tests/suites/package.php` guards them.
 
 1. A `.page` body goes through Unraid's Markdown parser before `eval` unless
@@ -61,6 +61,23 @@ test passed. `tests/suites/package.php` guards them.
 4. Build the version with seconds (`%Y.%m.%d.%H%M%S`): a minute-resolution
    version makes `plugin install` skip a same-minute rebuild with
    "not reinstalling same version".
+5. A Tools page needs **two** `.page` files to get a card.
+   `MainContent::generatePanels()` returns `''` unless
+   `$page['Type'] == 'menu'`, and it fills the grid from
+   `find_pages($page['name'])`. A single `Menu="Tools"` page therefore gets no
+   card at all: Unraid evaluates its body at the bottom of the Tools overview
+   instead, so the whole editor appears under the card grid (and an empty body
+   looks like the plugin does not exist). Split it:
+
+   | File | Header | Role |
+   | --- | --- | --- |
+   | `TemplateStudioGroup.page` | `Menu="Tools" Type="menu"` | draws the card group |
+   | `TemplateStudio.page` | `Menu="TemplateStudioGroup"` | the editor itself |
+
+   `generatePanel()` builds the href as `"/{path}/{name}"`, so the group page
+   keeps the URL at `/Tools/TemplateStudio`. The group body must stay non-empty
+   (a comment is enough): `build_pages()` drops a page whose body is empty, and
+   a dropped group renders no cards.
 
 The `source/` tree mirrors the install target one-to-one:
 `plugin/source/usr/local/emhttp/plugins/template-studio/` is copied to

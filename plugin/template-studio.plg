@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.020819">
+<!ENTITY version    "2026.12.05.022441">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.020819
+### 2026.12.05.022441
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -62,14 +62,21 @@ echo "template-studio: plugin code removed; backups and logs under /boot/config/
 <FILE Name="/usr/local/emhttp/plugins/template-studio/TemplateStudio.page">
 <INLINE>
 <![CDATA[
-Menu="Tools"
-Title="Template Studio"
+Menu="TemplateStudioGroup"
+Title="Templates"
 Icon="cog"
 Markdown="false"
 ---
 <?php
 /*
- * Unraid Template Studio — entry page (menu: Tools).
+ * Unraid Template Studio — entry page.
+ *
+ * Menu names the parent page (TemplateStudioGroup.page), not "Tools": Unraid
+ * builds the Tools card grid from the group page, and this page is the card's
+ * destination. The resulting URL is still /Tools/TemplateStudio because
+ * generatePanel() builds "/{path}/{name}" from the group page's path.
+ * Putting Menu="Tools" here instead produces no card at all, and evaluates
+ * this whole UI at the bottom of the Tools overview.
  *
  * Serves both the HTML UI and, when `format=json` is present, the JSON API.
  * Sharing one URL means the UI does not depend on PHP being executed inside
@@ -97,6 +104,43 @@ if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
 }
 
 echo \TemplateStudio\Ui\PageView::render($_GET, \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null));
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/TemplateStudioGroup.page">
+<INLINE>
+<![CDATA[
+Menu="Tools"
+Type="menu"
+Title="Template Studio"
+Icon="cog"
+Tag="fa-cog"
+Markdown="false"
+---
+<?php
+/*
+ * Unraid Template Studio — Tools group page.
+ *
+ * Unraid renders the Tools overview as a grid of cards, and a card is only
+ * produced for a page whose own header says Type="menu": MainContent calls
+ * generatePanels(), which iterates find_pages($page['name']). A plain
+ * Menu="Tools" page gets NO card — it just has its body evaluated at the
+ * bottom of the Tools overview, which is why the editor used to appear (and
+ * with an empty body, appear not to exist at all) instead of a card.
+ *
+ * So the plugin is split in two, the way Unraid's own Tools pages are:
+ *
+ *   TemplateStudioGroup.page  Menu="Tools"                 → the card group
+ *   TemplateStudio.page       Menu="TemplateStudioGroup"   → the actual UI
+ *
+ * The card links to /Tools/TemplateStudio (generatePanel builds
+ * "/{path}/{name}"), so the editor keeps the URL it always had.
+ *
+ * This body stays empty on purpose: all content lives in the child page.
+ * Do not delete the block below — build_pages() drops a page whose body is
+ * empty, and a dropped group renders no cards.
+ */
 
 ]]>
 </INLINE>

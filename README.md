@@ -21,7 +21,7 @@ with backup and revision checks, duplicate (including system templates),
 download, delete with a recoverable backup, restore, and review recent
 operations. Deleting a template keeps its backup, and the list view offers a
 "Deleted templates" panel that puts it back. Backed by 456 automated
-assertions plus 144 assertions run on the server itself, and a 14-action
+assertions plus 149 assertions run on the server itself, and a 14-action
 JSON API with CSRF.
 
 Phase 2 adds a field editor beside the source editor: metadata inputs and one

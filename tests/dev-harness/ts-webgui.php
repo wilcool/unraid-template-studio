@@ -43,11 +43,21 @@ $site = [];
 build_pages('plugins/template-studio/*.page');
 ok('the page is registered in $site', isset($site['TemplateStudio']));
 $page = $site['TemplateStudio'] ?? [];
-ok('Menu is Tools', ($page['Menu'] ?? '') === 'Tools', (string)($page['Menu'] ?? ''));
-ok('Title is Template Studio', ($page['Title'] ?? '') === 'Template Studio', (string)($page['Title'] ?? ''));
+ok('the page belongs to the group page, not Tools directly', ($page['Menu'] ?? '') === 'TemplateStudioGroup', (string)($page['Menu'] ?? ''));
+ok('Title is Templates', ($page['Title'] ?? '') === 'Templates', (string)($page['Title'] ?? ''));
 ok('Icon is set', ($page['Icon'] ?? '') === 'cog', (string)($page['Icon'] ?? ''));
 ok('the body was split off the header', str_contains((string)($page['text'] ?? ''), 'bootstrap.php'));
 ok('root points at the plugin dir', ($page['root'] ?? '') === 'plugins/template-studio', (string)($page['root'] ?? ''));
+
+// A Tools card only exists for a page with Type="menu"; the group page carries
+// it and must be registered under Menu="Tools" for generatePanels() to run.
+$group = $site['TemplateStudioGroup'] ?? [];
+ok('the group page is registered', $group !== []);
+ok('the group page is in the Tools menu', ($group['Menu'] ?? '') === 'Tools', (string)($group['Menu'] ?? ''));
+ok('the group page is a menu page', ($group['Type'] ?? '') === 'menu', (string)($group['Type'] ?? ''));
+$toolsPages = find_pages('Tools');
+ok('the group page appears in find_pages(Tools)', isset($toolsPages['TemplateStudioGroup']));
+ok('the editor page is not a Tools card of its own', !isset($toolsPages['TemplateStudio']));
 
 echo "\n=== 2. the real csrf_token from state/var.ini ===\n";
 $var = (array)@parse_ini_file('state/var.ini');

@@ -17,20 +17,31 @@ declare(strict_types=1);
  *      install is missing code that works in the working tree.
  */
 
-$pagePath = 'plugin/source/usr/local/emhttp/plugins/template-studio/TemplateStudio.page';
-$plgPath  = 'plugin/template-studio.plg';
+$pagePath  = 'plugin/source/usr/local/emhttp/plugins/template-studio/TemplateStudio.page';
+$groupPath = 'plugin/source/usr/local/emhttp/plugins/template-studio/TemplateStudioGroup.page';
+$plgPath   = 'plugin/template-studio.plg';
 
 TsTest::section('packaging: page contract');
 
 $page = (string)file_get_contents($pagePath);
 $header = strstr($page, "\n---\n", true);
+$group = (string)file_get_contents($groupPath);
+$groupHeader = strstr($group, "\n---\n", true);
 
 TsTest::ok('the page header exists', is_string($header) && $header !== '');
 TsTest::ok('the page opts out of the Markdown pass', str_contains((string)$header, 'Markdown="false"'));
-TsTest::ok('the page declares the Tools menu', str_contains((string)$header, 'Menu="Tools"'));
+TsTest::ok('the page is a child of the Tools group page', str_contains((string)$header, 'Menu="TemplateStudioGroup"'));
 TsTest::ok('the page body does not use __DIR__ (it would resolve to DefaultPageLayout)', preg_match('/__DIR__\s*\./', $page) !== 1);
 TsTest::ok('the page body resolves the plugin through $docroot', str_contains($page, '$docroot'));
 TsTest::ok('the page body mentions the format=json branch', str_contains($page, 'format'));
+
+// Unraid only draws a Tools card for a page whose header says Type="menu":
+// MainContent::generatePanels() bails out otherwise. Without the group page the
+// plugin has no card and its UI is evaluated at the bottom of the overview.
+TsTest::ok('the group page is registered in the Tools menu', str_contains((string)$groupHeader, 'Menu="Tools"'));
+TsTest::ok('the group page is a menu page (required for a card to be drawn)', str_contains((string)$groupHeader, 'Type="menu"'));
+TsTest::ok('the group page opts out of the Markdown pass', str_contains((string)$groupHeader, 'Markdown="false"'));
+TsTest::ok('the group page keeps a non-empty body', strlen(strstr($group, "\n---\n")) > 5);
 
 TsTest::section('packaging: plg');
 

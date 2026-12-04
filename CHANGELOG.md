@@ -30,12 +30,33 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 - Container inputs rendered empty in the field editor: the model keys are
   lower-case (`webui`) while the form uses XML element names.
 
+### Fixed — the plugin had no entry in Tools
+A Tools page only gets a card when its header says `Type="menu"`:
+`MainContent::generatePanels()` returns an empty string otherwise, and fills
+the grid from `find_pages($page['name'])`. A single `Menu="Tools"` page draws
+no card; Unraid instead evaluates its body at the bottom of the Tools
+overview, so the whole editor was rendered under the card grid and the menu
+looked empty.
+
+The plugin is now split the way Unraid's own Tools pages are:
+
+| File | Header | Role |
+| --- | --- | --- |
+| `TemplateStudioGroup.page` | `Menu="Tools" Type="menu"` | draws the card group |
+| `TemplateStudio.page` | `Menu="TemplateStudioGroup"` | the editor |
+
+`generatePanel()` builds the href as `"/{path}/{name}"`, so the card still
+points at `/Tools/TemplateStudio` and existing links keep working. The group
+body stays non-empty: `build_pages()` drops a page with an empty body, and a
+dropped group renders no cards.
+
 ### Verified on hardware — Unraid 7.4.1
-144 assertions executed on a real server against the installed plugin, 0
+149 assertions executed on a real server against the installed plugin, 0
 failures: install, import, list, save, stale-save rejection, restore, delete,
 recovery of a delete, hostile input, audit redaction, page rendering through
 Unraid's own pipeline, both JSON entry points, CSRF with the live token,
-uninstall, and the Phase 2 field editor (apply, preview, ordering, add). See
+uninstall, the Phase 2 field editor (apply, preview, ordering, add), and the
+Tools card group. See
 `docs/DEVICE_TEST_7.4.1.md`.
 
 ### Fixed on hardware — Phase 2

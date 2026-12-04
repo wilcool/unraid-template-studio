@@ -1,0 +1,30 @@
+Menu="Tools"
+Type="menu"
+Title="Template Studio"
+Icon="cog"
+Tag="fa-cog"
+Markdown="false"
+---
+<?php
+/*
+ * Unraid Template Studio — Tools group page.
+ *
+ * Unraid renders the Tools overview as a grid of cards, and a card is only
+ * produced for a page whose own header says Type="menu": MainContent calls
+ * generatePanels(), which iterates find_pages($page['name']). A plain
+ * Menu="Tools" page gets NO card — it just has its body evaluated at the
+ * bottom of the Tools overview, which is why the editor used to appear (and
+ * with an empty body, appear not to exist at all) instead of a card.
+ *
+ * So the plugin is split in two, the way Unraid's own Tools pages are:
+ *
+ *   TemplateStudioGroup.page  Menu="Tools"                 → the card group
+ *   TemplateStudio.page       Menu="TemplateStudioGroup"   → the actual UI
+ *
+ * The card links to /Tools/TemplateStudio (generatePanel builds
+ * "/{path}/{name}"), so the editor keeps the URL it always had.
+ *
+ * This body stays empty on purpose: all content lives in the child page.
+ * Do not delete the block below — build_pages() drops a page whose body is
+ * empty, and a dropped group renders no cards.
+ */

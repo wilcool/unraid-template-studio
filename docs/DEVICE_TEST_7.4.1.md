@@ -2,7 +2,7 @@
 
 Date: 2026-12-05
 Server: `192.168.2.6` (hostname `Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli)
-Plugin build: local `.plg`, 28 files embedded, installed with `plugin install`
+Plugin build: local `.plg`, 29 files embedded, installed with `plugin install`
 
 This document replaces the earlier "pending on-device checks" placeholders. It
 records only what was actually executed on the server, and separates it from
@@ -17,12 +17,12 @@ a working copy:
 | Harness | Scope | Result |
 | --- | --- | --- |
 | `ts-devtest.php` | services + UI render on real `/boot` paths | 68 / 68 |
-| `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline | 19 / 19 |
+| `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline, plus the Tools card group | 24 / 24 |
 | `ts-webgui-json.php` | JSON branch of the page and of `api.php` | 5 + 5 |
 | `ts-csrf.php` | `Api\Endpoint` with the real `var.ini` token | 14 / 14 |
 | `ts-phase2.php` | field editor: apply, preview, ordering, add, UI render | 33 / 33 |
 
-Total: **144 assertions, 0 failures.**
+Total: **149 assertions, 0 failures.**
 
 ### Functional coverage (`ts-devtest.php`)
 
@@ -98,6 +98,7 @@ Total: **144 assertions, 0 failures.**
 | 5 | `plugin remove` left the code directory behind: the `.plg` had no `Method="remove"` block. | Not observable without actually uninstalling. |
 | 6 | Adding a Port entry failed with `INVALID_REQUEST`: `Mode` was validated against `rw`/`ro` only, while real Port entries carry `Mode="tcp"`. Since the form sends every attribute back, this also blocked edits on any template containing a Port. | Every fixture used `rw`/`ro`; no test had a Port with a documented `tcp` mode. |
 | 7 | A `Variable`/`Device` entry with `Mode=""` (the common case) failed the same check for the same reason. | Same: fixtures only covered Path/Variable entries with an explicit mode. |
+| 8 | **The plugin had no entry in Tools.** A Tools page only gets a card when its own header says `Type="menu"` (`MainContent::generatePanels()` returns `''` otherwise), and the grid is filled from `find_pages($page['name'])`. A single `Menu="Tools"` page draws no card; instead Unraid evaluates its body at the bottom of the Tools overview, so the entire editor was rendered underneath the card grid and the menu looked empty. | `build_pages()` happily registers the page and `$site['TemplateStudio']` exists, so every page-level assertion passed. Nothing in the service layer sees the menu grid. Fixed by splitting into `TemplateStudioGroup.page` (`Menu="Tools" Type="menu"`) + `TemplateStudio.page` (`Menu="TemplateStudioGroup"`); `generatePanel()` still builds the href as `/Tools/TemplateStudio`, so the URL did not change. |
 
 Fixes: backups now encode the original filename
 (`<stamp>-<seq>-<hash>-<filename>`), `Restore` reconstructs a deleted template
