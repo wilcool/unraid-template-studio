@@ -91,6 +91,16 @@ ok('the table rendered', str_contains($html, 'ts-table'));
 ok('css is inlined, no external stylesheet needed', str_contains($html, '<style>') && !str_contains($html, 'rel="stylesheet"'));
 ok('js is inlined, no external script needed', str_contains($html, '<script>'));
 
+// Unraid's global link guard treats a query-only href as an external link and
+// calls window.open after a dialog. Every internal link must start with "/".
+ok('no query-only href reaches the browser', !preg_match('/href="\?/', $html));
+ok('internal links are absolute', str_contains($html, 'href="/Tools/TemplateStudio?view=list"'));
+
+// Confirmations and queued entries are page-level features; check they are in
+// the DOM the browser actually receives.
+ok('the in-page confirm dialog is rendered', str_contains($html, 'id="ts-dialog"'));
+ok('no browser confirm() in the shipped JS', !str_contains($html, 'window.confirm'));
+
 echo "\n=== 5. JSON entry points: covered by ts-webgui-json.php in a clean process ===\n";
 echo "\n=== summary ===\n";
 echo "PASS={$pass} FAIL={$fail}\n";

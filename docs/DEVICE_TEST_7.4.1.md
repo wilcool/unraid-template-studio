@@ -17,12 +17,12 @@ a working copy:
 | Harness | Scope | Result |
 | --- | --- | --- |
 | `ts-devtest.php` | services + UI render on real `/boot` paths | 68 / 68 |
-| `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline, plus the Tools card group | 24 / 24 |
+| `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline, plus the Tools card group | 28 / 28 |
 | `ts-webgui-json.php` | JSON branch of the page and of `api.php` | 5 + 5 |
 | `ts-csrf.php` | `Api\Endpoint` with the real `var.ini` token | 14 / 14 |
 | `ts-phase2.php` | field editor: apply, preview, ordering, add, UI render | 33 / 33 |
 
-Total: **149 assertions, 0 failures.**
+Total: **153 assertions, 0 failures.**
 
 ### Functional coverage (`ts-devtest.php`)
 
@@ -99,6 +99,10 @@ Total: **149 assertions, 0 failures.**
 | 6 | Adding a Port entry failed with `INVALID_REQUEST`: `Mode` was validated against `rw`/`ro` only, while real Port entries carry `Mode="tcp"`. Since the form sends every attribute back, this also blocked edits on any template containing a Port. | Every fixture used `rw`/`ro`; no test had a Port with a documented `tcp` mode. |
 | 7 | A `Variable`/`Device` entry with `Mode=""` (the common case) failed the same check for the same reason. | Same: fixtures only covered Path/Variable entries with an explicit mode. |
 | 8 | **The plugin had no entry in Tools.** A Tools page only gets a card when its own header says `Type="menu"` (`MainContent::generatePanels()` returns `''` otherwise), and the grid is filled from `find_pages($page['name'])`. A single `Menu="Tools"` page draws no card; instead Unraid evaluates its body at the bottom of the Tools overview, so the entire editor was rendered underneath the card grid and the menu looked empty. | `build_pages()` happily registers the page and `$site['TemplateStudio']` exists, so every page-level assertion passed. Nothing in the service layer sees the menu grid. Fixed by splitting into `TemplateStudioGroup.page` (`Menu="Tools" Type="menu"`) + `TemplateStudio.page` (`Menu="TemplateStudioGroup"`); `generatePanel()` still builds the href as `/Tools/TemplateStudio`, so the URL did not change. |
+| 9 | **Templates / Diagnostics opened a popup window.** Every internal link was query-only (`?view=list`). Unraid's global click handler (`BodyInlineJS.php`) runs `new URL(href)`; that throws for a query-only href, which then fails the `startsWith('/')` escape and is treated as a third-party link: a sweet-alert, then `window.open`. | A static HTML diff shows a perfectly ordinary `<a href="?view=list">`; the interception only exists in the WebGUI's own JS, which no PHP test loads. Fixed by emitting `Config::PAGE_PATH . '?…'` — one constant, nine call sites. |
+| 10 | **The `.plg` launch target was stale.** `<!ENTITY launch "Tools/Template Studio">` kept a space and an old path, so the Plugins page "launch" link pointed at a URL that does not exist. | Nothing parses `launch` in tests; the plugin still worked because the card link is built from the filename. |
+| 11 | **Delete/Restore used `window.confirm`.** A browser modal ignores the WebGUI theme, blocks the page, and cannot be styled. | Works correctly, so no automated check fails — a design violation, not a defect. Replaced with a native `<dialog>` in the page shell; `<form method="dialog">` supplies the result without any plumbing. |
+| 12 | **"Add an entry" could only ever add one entry, and its grid was misaligned.** The four inputs were read once at Apply time, so a second entry overwrote the first; the block also inherited the three-column Config grid while having four fields. | Both are visual/interaction properties: the API accepts an `add` array and the tests send arrays with 1–2 elements, so the server side was never wrong. |
 
 Fixes: backups now encode the original filename
 (`<stamp>-<seq>-<hash>-<filename>`), `Restore` reconstructs a deleted template

@@ -22,6 +22,18 @@ final class Config
     /** Plugin data root (settings, backups, logs). Never the runtime dir. */
     public const PLUGIN_DIR = '/boot/config/plugins/template-studio';
 
+    /**
+     * Absolute WebGUI path of this plugin's page.
+     *
+     * Every internal link must start with "/". Unraid installs a global click
+     * handler on `a` (dynamix/include/DefaultPageLayout/BodyInlineJS.php) that
+     * runs `new URL(href)`; a query-only href such as "?view=list" throws
+     * there, falls through the "internal link starts with /" escape, and is
+     * treated as an external link: sweet-alert, then window.open. Users see a
+     * "popup window" instead of an in-page navigation.
+     */
+    public const PAGE_PATH = '/Tools/TemplateStudio';
+
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
 

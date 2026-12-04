@@ -46,7 +46,7 @@ cat <<EOF
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
 <!ENTITY version    "$VERSION">
-<!ENTITY launch     "Tools/Template Studio">
+<!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;"

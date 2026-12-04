@@ -29,6 +29,22 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
   stack.
 - Container inputs rendered empty in the field editor: the model keys are
   lower-case (`webui`) while the form uses XML element names.
+- Internal links opened a popup window. Every href was query-only
+  (`?view=list`); Unraid's global click handler runs `new URL(href)`, which
+  throws for that form, so the link failed the `startsWith('/')` escape and was
+  offered as a third-party link — sweet-alert, then `window.open`. All links
+  now go through `Config::PAGE_PATH` and are absolute. The `.plg` `launch`
+  value had the same problem plus a space (`Tools/Template Studio`).
+- Delete and Restore used `window.confirm`. Replaced with a native `<dialog>`
+  in the page shell, styled by the theme and closed by `<form method="dialog">`
+  so no result plumbing is needed.
+- "Add an entry" could only add one entry: the four inputs were read once at
+  Apply time, so a second entry overwrote the first. Entries are now queued
+  ("Add to list") with a removable list, and the four fields sit on one row.
+- A working button could look dead: the only feedback target was the header
+  flash, often scrolled out of view. Field actions also paint
+  `#ts-flash-local`, next to the buttons, and Preview scrolls its panel into
+  view.
 
 ### Fixed — the plugin had no entry in Tools
 A Tools page only gets a card when its header says `Type="menu"`:
@@ -51,7 +67,7 @@ body stays non-empty: `build_pages()` drops a page with an empty body, and a
 dropped group renders no cards.
 
 ### Verified on hardware — Unraid 7.4.1
-149 assertions executed on a real server against the installed plugin, 0
+153 assertions executed on a real server against the installed plugin, 0
 failures: install, import, list, save, stale-save rejection, restore, delete,
 recovery of a delete, hostile input, audit redaction, page rendering through
 Unraid's own pipeline, both JSON entry points, CSRF with the live token,

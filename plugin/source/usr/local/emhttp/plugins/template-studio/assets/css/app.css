@@ -393,6 +393,12 @@
   border-top: 1px solid rgba(128, 128, 128, .2);
 }
 
+/* The add form has four inputs and no Description, so it fills its row
+   instead of leaving Default alone on a second line. */
+.ts-config-body.ts-add-form {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .ts-config-body .ts-field {
   flex: initial;
   min-width: 0;
@@ -467,4 +473,83 @@
 .ts-fields-form .ts-actions {
   margin-top: 10px;
   flex-basis: 100%;
+}
+
+/* Feedback next to the field buttons. The header flash is often scrolled out
+   of view, which made a working button look dead. */
+.ts-flash-local:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+/* Staged Config entries, in the order Apply will append them. */
+.ts-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.ts-add-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ts-add-list[hidden],
+.ts-add-list:empty {
+  display: none;
+}
+
+.ts-add-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+/* In-page confirmation. Canvas/CanvasText follow the OS colour scheme, so the
+   dialog stays readable in both light and dark themes without guessing which
+   variables Unraid defines. */
+.ts-dialog {
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 8px;
+  padding: 0;
+  width: min(460px, calc(100% - 32px));
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+}
+
+.ts-dialog::backdrop {
+  background: rgba(0, 0, 0, .45);
+}
+
+.ts-dialog-form {
+  margin: 0;
+  padding: 16px 18px;
+}
+
+.ts-dialog-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.ts-dialog-body {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ts-dialog .ts-actions {
+  margin-top: 0;
+  justify-content: flex-end;
 }

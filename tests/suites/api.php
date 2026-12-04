@@ -446,3 +446,13 @@ TsTest::ok('the field editor carries config ids for editing', str_contains($edit
 TsTest::ok('every container field records its original value', substr_count($editFieldsPage, 'data-original=') >= 12);
 TsTest::ok('the field editor offers ordering and preview', str_contains($editFieldsPage, 'data-move="up"')
     && str_contains($editFieldsPage, 'data-action="preview"'));
+// Entries are queued so a second one does not overwrite the first, and the
+// confirmation dialog must be in the page (a browser confirm cannot be styled
+// and blocks the WebGUI).
+TsTest::ok('the add form stages entries in a queue', str_contains($editFieldsPage, 'id="ts-add-list"')
+    && str_contains($editFieldsPage, 'data-action="add-entry"'));
+TsTest::ok('field feedback has a local flash target', str_contains($editFieldsPage, 'id="ts-flash-local"'));
+TsTest::ok('the page renders an in-page confirm dialog', str_contains($editFieldsPage, 'id="ts-dialog"'));
+// Every link must be absolute, or Unraid's link guard opens a new window.
+TsTest::ok('the edit page emits only absolute internal links', !preg_match('/href="\?/', $editFieldsPage));
+TsTest::ok('internal links carry the page path', str_contains($editFieldsPage, 'href="/Tools/TemplateStudio?view=list"'));

@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.022441">
-<!ENTITY launch     "Tools/Template Studio">
+<!ENTITY version    "2026.12.05.025311">
+<!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;"
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.022441
+### 2026.12.05.025311
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -563,6 +563,12 @@ require_once __DIR__ . '/src/bootstrap.php';
   border-top: 1px solid rgba(128, 128, 128, .2);
 }
 
+/* The add form has four inputs and no Description, so it fills its row
+   instead of leaving Default alone on a second line. */
+.ts-config-body.ts-add-form {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .ts-config-body .ts-field {
   flex: initial;
   min-width: 0;
@@ -639,6 +645,85 @@ require_once __DIR__ . '/src/bootstrap.php';
   flex-basis: 100%;
 }
 
+/* Feedback next to the field buttons. The header flash is often scrolled out
+   of view, which made a working button look dead. */
+.ts-flash-local:empty {
+  min-height: 0;
+  margin: 0;
+}
+
+/* Staged Config entries, in the order Apply will append them. */
+.ts-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.ts-add-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ts-add-list[hidden],
+.ts-add-list:empty {
+  display: none;
+}
+
+.ts-add-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+/* In-page confirmation. Canvas/CanvasText follow the OS colour scheme, so the
+   dialog stays readable in both light and dark themes without guessing which
+   variables Unraid defines. */
+.ts-dialog {
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 8px;
+  padding: 0;
+  width: min(460px, calc(100% - 32px));
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+}
+
+.ts-dialog::backdrop {
+  background: rgba(0, 0, 0, .45);
+}
+
+.ts-dialog-form {
+  margin: 0;
+  padding: 16px 18px;
+}
+
+.ts-dialog-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.ts-dialog-body {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ts-dialog .ts-actions {
+  margin-top: 0;
+  justify-content: flex-end;
+}
+
 ]]>
 </INLINE>
 </FILE>
@@ -663,13 +748,60 @@ require_once __DIR__ . '/src/bootstrap.php';
 
   var csrf = root.getAttribute('data-csrf') || '';
   var flash = document.getElementById('ts-flash');
+  var flashLocal = document.getElementById('ts-flash-local');
 
-  function setFlash(message, kind) {
-    if (!flash) {
+  // Two targets on purpose: the header flash is visible from the top of the
+  // page, the local one sits next to the field buttons. Without the local
+  // copy a click looked like it did nothing while the message appeared far
+  // above, off screen.
+  function paint(el, message, kind) {
+    if (!el) {
       return;
     }
-    flash.textContent = message || '';
-    flash.className = 'ts-flash' + (kind ? ' ts-flash-' + kind : '');
+    el.textContent = message || '';
+    el.className = (el === flashLocal ? 'ts-flash ts-flash-local' : 'ts-flash')
+      + (kind ? ' ts-flash-' + kind : '');
+  }
+
+  function setFlash(message, kind) {
+    paint(flash, message, kind);
+    paint(flashLocal, message, kind);
+  }
+
+  // All navigation goes through an absolute path. A query-only href such as
+  // "?view=list" is treated as an external link by Unraid's global handler
+  // (it cannot parse it with `new URL()`), which shows a sweet-alert and then
+  // calls window.open.
+  function go(query) {
+    window.location.href = window.location.pathname + query;
+  }
+
+  // In-page confirmation using the native <dialog> the shell renders. The
+  // browser's own confirm() blocks the page and ignores the WebGUI theme.
+  function confirmDialog(options) {
+    return new Promise(function (resolve) {
+      var dlg = document.getElementById('ts-dialog');
+      if (!dlg || typeof dlg.showModal !== 'function') {
+        resolve(true); // never block the action if <dialog> is unavailable
+        return;
+      }
+      dlg.querySelector('[data-dialog-title]').textContent = options.title || 'Confirm';
+      dlg.querySelector('[data-dialog-body]').textContent = options.body || '';
+      var ok = dlg.querySelector('[data-dialog-ok]');
+      ok.textContent = options.confirmText || 'Confirm';
+      ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger' : 'ts-btn-primary');
+      dlg.returnValue = 'cancel';
+      dlg.addEventListener('close', function once() {
+        dlg.removeEventListener('close', once);
+        resolve(dlg.returnValue === 'ok');
+      });
+      dlg.showModal();
+      // Focus Cancel, so a stray Enter never deletes anything.
+      var cancel = dlg.querySelector('[data-dialog-cancel]');
+      if (cancel) {
+        cancel.focus();
+      }
+    });
   }
 
   function request(action, params, onSuccess) {
@@ -682,7 +814,9 @@ require_once __DIR__ . '/src/bootstrap.php';
       body.set(key, params[key]);
     });
 
-    fetch('?format=json&action=' + encodeURIComponent(action), {
+    // Absolute path for the same reason as go(): the request must not be
+    // resolved against a URL the link guard may have rewritten.
+    fetch(window.location.pathname + '?format=json&action=' + encodeURIComponent(action), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
@@ -761,16 +895,12 @@ require_once __DIR__ . '/src/bootstrap.php';
       payload.remove.push(entry.getAttribute('data-config-entry'));
     });
 
-    var add = {};
-    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
-      var value = input.value;
-      if (value !== '') {
-        add[input.getAttribute('data-add')] = value;
-      }
+    // Queued entries come from the list built with "Add to list". The four
+    // inputs below are only the draft for the next entry, so adding a second
+    // one never overwrites the first.
+    payload.add = pendingAdds.map(function (entry) {
+      return { attributes: entry };
     });
-    if (add.Name && add.Target) {
-      payload.add.push({ attributes: add });
-    }
     return payload;
   }
 
@@ -786,6 +916,9 @@ require_once __DIR__ . '/src/bootstrap.php';
       fields: JSON.stringify(fieldsPayload(form))
     };
   }
+
+  // Entries staged with "Add to list", in the order they will be appended.
+  var pendingAdds = [];
 
   // The order the page was rendered with, so an untouched form is not saved.
   var originalOrder = (function () {
@@ -860,8 +993,70 @@ require_once __DIR__ . '/src/bootstrap.php';
       pre.textContent = data.xml || '';
       panel.appendChild(pre);
       panel.hidden = false;
-      setFlash('Preview ready. Nothing was written.');
+      // The panel opens below the buttons; bring it into view so the click has
+      // a visible effect even when the form is scrolled.
+      if (panel.scrollIntoView) {
+        panel.scrollIntoView({ block: 'nearest' });
+      }
+      setFlash('Preview ready. Nothing was written.', 'ok');
     });
+  }
+
+  // Queue drafting. "Add to list" stages the draft entry and clears the
+  // inputs, so a second entry no longer overwrote the first.
+  function renderAddList() {
+    var list = document.getElementById('ts-add-list');
+    if (!list) {
+      return;
+    }
+    list.textContent = '';
+    pendingAdds.forEach(function (entry, index) {
+      var item = document.createElement('li');
+      var label = document.createElement('span');
+      label.textContent = (entry.Type || 'Path') + ' \u00b7 ' + entry.Name + ' \u2192 ' + entry.Target
+        + (entry.Default ? ' (' + entry.Default + ')' : '');
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ts-btn ts-btn-icon ts-btn-danger';
+      remove.setAttribute('data-add-remove', String(index));
+      remove.title = 'Remove from the queue';
+      remove.textContent = '\u00d7';
+      item.appendChild(label);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+    list.hidden = pendingAdds.length === 0;
+  }
+
+  function addEntry() {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return;
+    }
+    var entry = {};
+    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
+      if (input.value !== '') {
+        entry[input.getAttribute('data-add')] = input.value;
+      }
+    });
+    if (!entry.Name || !entry.Target) {
+      setFlash('An entry needs a Name and a Target before it can be queued.', 'error');
+      return;
+    }
+    pendingAdds.push(entry);
+    renderAddList();
+    // Clear the draft but keep Type: adding several Variables in a row should
+    // not mean re-picking the type each time.
+    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
+      if (input.getAttribute('data-add') !== 'Type') {
+        input.value = '';
+      }
+    });
+    var name = form.querySelector('[data-add="Name"]');
+    if (name) {
+      name.focus();
+    }
+    setFlash('Queued "' + entry.Name + '". Add more, or press Apply fields.', 'ok');
   }
 
   // Reorder and remove only change the form; Apply persists them.
@@ -1008,6 +1203,16 @@ require_once __DIR__ . '/src/bootstrap.php';
       removeEntry(removeButton);
       return;
     }
+    var addRemove = event.target.closest('[data-add-remove]');
+    if (addRemove) {
+      event.preventDefault();
+      var index = parseInt(addRemove.getAttribute('data-add-remove'), 10);
+      if (!isNaN(index)) {
+        pendingAdds.splice(index, 1);
+        renderAddList();
+      }
+      return;
+    }
 
     var button = event.target.closest('[data-action]');
     if (!button) {
@@ -1031,6 +1236,10 @@ require_once __DIR__ . '/src/bootstrap.php';
       previewFields();
       return;
     }
+    if (action === 'add-entry') {
+      addEntry();
+      return;
+    }
     if (action === 'create') {
       var form = document.getElementById('ts-new');
       if (!form) {
@@ -1045,46 +1254,67 @@ require_once __DIR__ . '/src/bootstrap.php';
         filename: form.elements.filename.value,
         xml: form.elements.xml.value
       }, function (data) {
-        window.location.href = '?view=edit&id=' + encodeURIComponent(data.id);
+        go('?view=edit&id=' + encodeURIComponent(data.id));
       });
       return;
     }
     if (action === 'duplicate') {
       request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
-        window.location.href = '?view=edit&id=' + encodeURIComponent(data.id);
+        go('?view=edit&id=' + encodeURIComponent(data.id));
       });
       return;
     }
     if (action === 'delete') {
       var name = button.getAttribute('data-name') || 'this template';
-      if (!window.confirm('Delete ' + name + '?\n\nA backup is created first, so it can be restored.')) {
-        return;
-      }
-      request('delete', {
-        id: button.getAttribute('data-id'),
-        revision: button.getAttribute('data-revision'),
-        confirmed: '1'
-      }, function () {
-        window.location.href = '?view=list';
+      var target = button.getAttribute('data-id');
+      var revision = button.getAttribute('data-revision');
+      button.disabled = true;
+      confirmDialog({
+        title: 'Delete this template?',
+        body: name + ' will be removed from the template folder. A backup is written first, so it can be restored afterwards.',
+        confirmText: 'Delete',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('delete', {
+          id: target,
+          revision: revision,
+          confirmed: '1'
+        }, function () {
+          go('?view=list');
+        });
       });
       return;
     }
     if (action === 'restore') {
       var backup = button.getAttribute('data-backup') || '';
       var recovered = button.getAttribute('data-recovered') === '1';
-      if (!window.confirm(recovered
-        ? 'Put ' + (button.getAttribute('data-name') || 'this template') + ' back from ' + backup + '?'
-        : 'Restore ' + backup + '?\n\nThe current file is backed up first.')) {
-        return;
-      }
-      request('restore', {
-        id: button.getAttribute('data-id'),
-        backup: backup
-      }, function (data) {
-        setFlash(recovered
-          ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
-          : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
-        window.location.reload();
+      var restoreName = button.getAttribute('data-name') || 'this template';
+      button.disabled = true;
+      confirmDialog({
+        title: recovered ? 'Put this template back?' : 'Restore this backup?',
+        body: recovered
+          ? restoreName + ' will be recreated from ' + backup + '. If a file with that name exists again, nothing is overwritten.'
+          : backup + ' will replace the current file. The current version is backed up first.',
+        confirmText: recovered ? 'Restore' : 'Restore',
+        danger: false
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('restore', {
+          id: button.getAttribute('data-id'),
+          backup: backup
+        }, function (data) {
+          setFlash(recovered
+            ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
+            : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
+          window.location.reload();
+        });
       });
     }
   });
@@ -2028,6 +2258,18 @@ final class Config
 
     /** Plugin data root (settings, backups, logs). Never the runtime dir. */
     public const PLUGIN_DIR = '/boot/config/plugins/template-studio';
+
+    /**
+     * Absolute WebGUI path of this plugin's page.
+     *
+     * Every internal link must start with "/". Unraid installs a global click
+     * handler on `a` (dynamix/include/DefaultPageLayout/BodyInlineJS.php) that
+     * runs `new URL(href)`; a query-only href such as "?view=list" throws
+     * there, falls through the "internal link starts with /" escape, and is
+     * treated as an external link: sweet-alert, then window.open. Users see a
+     * "popup window" instead of an in-page navigation.
+     */
+    public const PAGE_PATH = '/Tools/TemplateStudio';
 
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
@@ -5020,6 +5262,7 @@ declare(strict_types=1);
 namespace TemplateStudio\Ui;
 
 use TemplateStudio\Api\Csrf;
+use TemplateStudio\Config;
 use TemplateStudio\Catalog\TemplateCatalog;
 use TemplateStudio\Domain\TemplateDocument;
 use TemplateStudio\Domain\TemplateSerializer;
@@ -5110,8 +5353,8 @@ final class PageView
             . '<input type="hidden" name="view" value="list">'
             . '<input class="ts-input" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($search !== '' ? '<a class="ts-link" href="?view=list">Clear</a>' : '')
-            . ($csrf !== null ? '<a class="ts-btn" href="?view=new">New template</a>' : '')
+            . ($search !== '' ? '<a class="ts-link" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . ($csrf !== null ? '<a class="ts-btn" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
             . '</form>';
 
         if ($counts['shadowed'] > 0) {
@@ -5298,7 +5541,7 @@ final class PageView
         $readonly = $writable ? '' : ' readonly';
 
         $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
+        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
             . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
             . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
@@ -5499,20 +5742,27 @@ final class PageView
             $html .= '</div>';
         }
 
-        // Adding an entry is the one place the form introduces a new node; the
-        // server validates Name, Target and Type before writing.
-        $html .= '<details class="ts-config ts-config-new"><summary>Add an entry</summary>'
-            . '<div class="ts-config-body">'
+        // New entries are queued in the page, not applied one at a time: the
+        // list below holds everything staged, and Apply sends the whole queue.
+        // Without this a second entry overwrote the first because both read
+        // from the same four inputs.
+        $html .= '<details class="ts-config ts-config-new"><summary>Add entries</summary>'
+            . '<div class="ts-config-body ts-add-form">'
                 . self::addSelect('Type', TemplateEditor::TYPES, 'Path', $disabled)
                 . self::addInput('Name', '', 120, $disabled)
                 . self::addInput('Target', '', 200, $disabled)
                 . self::addInput('Default', '', 500, $disabled)
             . '</div>'
-            . '<p class="ts-muted">Added when you press Apply fields. Mode defaults to rw for a Path and tcp for a Port, '
-            . 'Display to always, Required and Mask to false.</p>'
+            . '<div class="ts-add-actions">'
+                . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add to list</button>'
+                . '<span class="ts-muted">Queued entries are created when you press Apply fields; add as many as you need. '
+                . 'Mode defaults to rw for a Path and tcp for a Port, Display to always, Required and Mask to false.</span>'
+            . '</div>'
+            . '<ul id="ts-add-list" class="ts-add-list" hidden></ul>'
             . '</details>';
 
-        $html .= '<div class="ts-actions">'
+        $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
+            . '<div class="ts-actions">'
             . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
             . '<span class="ts-muted">Preview validates without writing. Apply saves through the same backup and revision checks as the XML editor.</span>'
@@ -5581,7 +5831,7 @@ final class PageView
         $disabled = $csrf === null ? ' disabled' : '';
 
         $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
+        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
         $html .= '<h2 class="ts-title">New template</h2>';
         $html .= '<p class="ts-muted">The file is written to the user template directory. Unraid\'s '
             . 'Add Container picker reads it after a refresh; nothing is started automatically.</p>';
@@ -5605,7 +5855,7 @@ final class PageView
             . '</form>';
         $html .= '<div class="ts-actions">'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="create"' . $disabled . '>Create</button>'
-            . '<a class="ts-btn" href="?view=list">Cancel</a>'
+            . '<a class="ts-btn" href="' . self::url(['view' => 'list']) . '">Cancel</a>'
             . '</div>';
         $html .= '</section>';
         return $html;
@@ -5619,7 +5869,7 @@ final class PageView
         ob_start();
         require __DIR__ . '/../DiagnosticsView.php';
         $html = (string)ob_get_clean();
-        return '<section class="ts-section"><p><a class="ts-link" href="?view=list">&larr; Back to templates</a></p>'
+        return '<section class="ts-section"><p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; Back to templates</a></p>'
             . $html . '</section>';
     }
 
@@ -5631,13 +5881,14 @@ final class PageView
         $html .= '<header class="ts-head">';
         $html .= '<h1 class="ts-h1">Template Studio</h1>';
         $html .= '<nav class="ts-nav">'
-            . '<a href="?view=list" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
-            . '<a href="?view=diagnostics" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
+            . '<a href="' . self::url(['view' => 'list']) . '" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
+            . '<a href="' . self::url(['view' => 'diagnostics']) . '" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
             . '</nav>';
         $html .= '</header>';
         $html .= '<div id="ts-flash" class="ts-flash" role="status" aria-live="polite"></div>';
         $html .= '<noscript><p class="ts-note ts-note-warn">JavaScript is disabled. The list and XML source are visible, but saving, duplicating and deleting require JavaScript.</p></noscript>';
         $html .= $body;
+        $html .= self::confirmDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -5659,7 +5910,30 @@ final class PageView
     {
         return '<section class="ts-section"><div class="ts-error"><p class="ts-error-title">'
             . self::esc($message) . '</p><p class="ts-muted">Error code: <code>' . self::esc($code) . '</code></p>'
-            . '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p></div></section>';
+            . '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p></div></section>';
+    }
+
+    /**
+     * In-page confirmation dialog.
+     *
+     * Not window.confirm(): that is a browser modal, ignores the WebGUI theme,
+     * blocks the page and cannot be styled. This is a native <dialog>, still a
+     * child of the page, so the look matches the rest of the UI.
+     *
+     * `<form method="dialog">` closes the element on click and sets
+     * `returnValue` to the button's `value`, so the handlers need no plumbing.
+     */
+    private static function confirmDialog(): string
+    {
+        return '<dialog id="ts-dialog" class="ts-dialog">'
+            . '<form method="dialog" class="ts-dialog-form">'
+            . '<h3 class="ts-dialog-title" data-dialog-title>Confirm</h3>'
+            . '<p class="ts-dialog-body" data-dialog-body></p>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="cancel" data-dialog-cancel>Cancel</button>'
+            . '<button class="ts-btn ts-btn-primary" value="ok" data-dialog-ok>Confirm</button>'
+            . '</div>'
+            . '</form></dialog>';
     }
 
     /* ---------- helpers ---------- */
@@ -5669,13 +5943,21 @@ final class PageView
         return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    /**
+     * Absolute URL for one of our own views.
+     *
+     * Never emit a query-only href ("?view=list"): Unraid's global link guard
+     * cannot parse it with `new URL()` and offers it as an external link,
+     * which opens a new window after a confirmation dialog. A leading "/"
+     * makes the guard return early and the browser navigates in place.
+     */
     private static function url(array $params): string
     {
         $pairs = [];
         foreach ($params as $key => $value) {
             $pairs[] = rawurlencode((string)$key) . '=' . rawurlencode((string)$value);
         }
-        return '?' . implode('&', $pairs);
+        return Config::PAGE_PATH . '?' . implode('&', $pairs);
     }
 
     private static function statusClass(string $status): string

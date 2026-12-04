@@ -16,13 +16,60 @@
 
   var csrf = root.getAttribute('data-csrf') || '';
   var flash = document.getElementById('ts-flash');
+  var flashLocal = document.getElementById('ts-flash-local');
 
-  function setFlash(message, kind) {
-    if (!flash) {
+  // Two targets on purpose: the header flash is visible from the top of the
+  // page, the local one sits next to the field buttons. Without the local
+  // copy a click looked like it did nothing while the message appeared far
+  // above, off screen.
+  function paint(el, message, kind) {
+    if (!el) {
       return;
     }
-    flash.textContent = message || '';
-    flash.className = 'ts-flash' + (kind ? ' ts-flash-' + kind : '');
+    el.textContent = message || '';
+    el.className = (el === flashLocal ? 'ts-flash ts-flash-local' : 'ts-flash')
+      + (kind ? ' ts-flash-' + kind : '');
+  }
+
+  function setFlash(message, kind) {
+    paint(flash, message, kind);
+    paint(flashLocal, message, kind);
+  }
+
+  // All navigation goes through an absolute path. A query-only href such as
+  // "?view=list" is treated as an external link by Unraid's global handler
+  // (it cannot parse it with `new URL()`), which shows a sweet-alert and then
+  // calls window.open.
+  function go(query) {
+    window.location.href = window.location.pathname + query;
+  }
+
+  // In-page confirmation using the native <dialog> the shell renders. The
+  // browser's own confirm() blocks the page and ignores the WebGUI theme.
+  function confirmDialog(options) {
+    return new Promise(function (resolve) {
+      var dlg = document.getElementById('ts-dialog');
+      if (!dlg || typeof dlg.showModal !== 'function') {
+        resolve(true); // never block the action if <dialog> is unavailable
+        return;
+      }
+      dlg.querySelector('[data-dialog-title]').textContent = options.title || 'Confirm';
+      dlg.querySelector('[data-dialog-body]').textContent = options.body || '';
+      var ok = dlg.querySelector('[data-dialog-ok]');
+      ok.textContent = options.confirmText || 'Confirm';
+      ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger' : 'ts-btn-primary');
+      dlg.returnValue = 'cancel';
+      dlg.addEventListener('close', function once() {
+        dlg.removeEventListener('close', once);
+        resolve(dlg.returnValue === 'ok');
+      });
+      dlg.showModal();
+      // Focus Cancel, so a stray Enter never deletes anything.
+      var cancel = dlg.querySelector('[data-dialog-cancel]');
+      if (cancel) {
+        cancel.focus();
+      }
+    });
   }
 
   function request(action, params, onSuccess) {
@@ -35,7 +82,9 @@
       body.set(key, params[key]);
     });
 
-    fetch('?format=json&action=' + encodeURIComponent(action), {
+    // Absolute path for the same reason as go(): the request must not be
+    // resolved against a URL the link guard may have rewritten.
+    fetch(window.location.pathname + '?format=json&action=' + encodeURIComponent(action), {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
@@ -114,16 +163,12 @@
       payload.remove.push(entry.getAttribute('data-config-entry'));
     });
 
-    var add = {};
-    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
-      var value = input.value;
-      if (value !== '') {
-        add[input.getAttribute('data-add')] = value;
-      }
+    // Queued entries come from the list built with "Add to list". The four
+    // inputs below are only the draft for the next entry, so adding a second
+    // one never overwrites the first.
+    payload.add = pendingAdds.map(function (entry) {
+      return { attributes: entry };
     });
-    if (add.Name && add.Target) {
-      payload.add.push({ attributes: add });
-    }
     return payload;
   }
 
@@ -139,6 +184,9 @@
       fields: JSON.stringify(fieldsPayload(form))
     };
   }
+
+  // Entries staged with "Add to list", in the order they will be appended.
+  var pendingAdds = [];
 
   // The order the page was rendered with, so an untouched form is not saved.
   var originalOrder = (function () {
@@ -213,8 +261,70 @@
       pre.textContent = data.xml || '';
       panel.appendChild(pre);
       panel.hidden = false;
-      setFlash('Preview ready. Nothing was written.');
+      // The panel opens below the buttons; bring it into view so the click has
+      // a visible effect even when the form is scrolled.
+      if (panel.scrollIntoView) {
+        panel.scrollIntoView({ block: 'nearest' });
+      }
+      setFlash('Preview ready. Nothing was written.', 'ok');
     });
+  }
+
+  // Queue drafting. "Add to list" stages the draft entry and clears the
+  // inputs, so a second entry no longer overwrote the first.
+  function renderAddList() {
+    var list = document.getElementById('ts-add-list');
+    if (!list) {
+      return;
+    }
+    list.textContent = '';
+    pendingAdds.forEach(function (entry, index) {
+      var item = document.createElement('li');
+      var label = document.createElement('span');
+      label.textContent = (entry.Type || 'Path') + ' \u00b7 ' + entry.Name + ' \u2192 ' + entry.Target
+        + (entry.Default ? ' (' + entry.Default + ')' : '');
+      var remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'ts-btn ts-btn-icon ts-btn-danger';
+      remove.setAttribute('data-add-remove', String(index));
+      remove.title = 'Remove from the queue';
+      remove.textContent = '\u00d7';
+      item.appendChild(label);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+    list.hidden = pendingAdds.length === 0;
+  }
+
+  function addEntry() {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return;
+    }
+    var entry = {};
+    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
+      if (input.value !== '') {
+        entry[input.getAttribute('data-add')] = input.value;
+      }
+    });
+    if (!entry.Name || !entry.Target) {
+      setFlash('An entry needs a Name and a Target before it can be queued.', 'error');
+      return;
+    }
+    pendingAdds.push(entry);
+    renderAddList();
+    // Clear the draft but keep Type: adding several Variables in a row should
+    // not mean re-picking the type each time.
+    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
+      if (input.getAttribute('data-add') !== 'Type') {
+        input.value = '';
+      }
+    });
+    var name = form.querySelector('[data-add="Name"]');
+    if (name) {
+      name.focus();
+    }
+    setFlash('Queued "' + entry.Name + '". Add more, or press Apply fields.', 'ok');
   }
 
   // Reorder and remove only change the form; Apply persists them.
@@ -361,6 +471,16 @@
       removeEntry(removeButton);
       return;
     }
+    var addRemove = event.target.closest('[data-add-remove]');
+    if (addRemove) {
+      event.preventDefault();
+      var index = parseInt(addRemove.getAttribute('data-add-remove'), 10);
+      if (!isNaN(index)) {
+        pendingAdds.splice(index, 1);
+        renderAddList();
+      }
+      return;
+    }
 
     var button = event.target.closest('[data-action]');
     if (!button) {
@@ -384,6 +504,10 @@
       previewFields();
       return;
     }
+    if (action === 'add-entry') {
+      addEntry();
+      return;
+    }
     if (action === 'create') {
       var form = document.getElementById('ts-new');
       if (!form) {
@@ -398,46 +522,67 @@
         filename: form.elements.filename.value,
         xml: form.elements.xml.value
       }, function (data) {
-        window.location.href = '?view=edit&id=' + encodeURIComponent(data.id);
+        go('?view=edit&id=' + encodeURIComponent(data.id));
       });
       return;
     }
     if (action === 'duplicate') {
       request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
-        window.location.href = '?view=edit&id=' + encodeURIComponent(data.id);
+        go('?view=edit&id=' + encodeURIComponent(data.id));
       });
       return;
     }
     if (action === 'delete') {
       var name = button.getAttribute('data-name') || 'this template';
-      if (!window.confirm('Delete ' + name + '?\n\nA backup is created first, so it can be restored.')) {
-        return;
-      }
-      request('delete', {
-        id: button.getAttribute('data-id'),
-        revision: button.getAttribute('data-revision'),
-        confirmed: '1'
-      }, function () {
-        window.location.href = '?view=list';
+      var target = button.getAttribute('data-id');
+      var revision = button.getAttribute('data-revision');
+      button.disabled = true;
+      confirmDialog({
+        title: 'Delete this template?',
+        body: name + ' will be removed from the template folder. A backup is written first, so it can be restored afterwards.',
+        confirmText: 'Delete',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('delete', {
+          id: target,
+          revision: revision,
+          confirmed: '1'
+        }, function () {
+          go('?view=list');
+        });
       });
       return;
     }
     if (action === 'restore') {
       var backup = button.getAttribute('data-backup') || '';
       var recovered = button.getAttribute('data-recovered') === '1';
-      if (!window.confirm(recovered
-        ? 'Put ' + (button.getAttribute('data-name') || 'this template') + ' back from ' + backup + '?'
-        : 'Restore ' + backup + '?\n\nThe current file is backed up first.')) {
-        return;
-      }
-      request('restore', {
-        id: button.getAttribute('data-id'),
-        backup: backup
-      }, function (data) {
-        setFlash(recovered
-          ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
-          : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
-        window.location.reload();
+      var restoreName = button.getAttribute('data-name') || 'this template';
+      button.disabled = true;
+      confirmDialog({
+        title: recovered ? 'Put this template back?' : 'Restore this backup?',
+        body: recovered
+          ? restoreName + ' will be recreated from ' + backup + '. If a file with that name exists again, nothing is overwritten.'
+          : backup + ' will replace the current file. The current version is backed up first.',
+        confirmText: recovered ? 'Restore' : 'Restore',
+        danger: false
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('restore', {
+          id: button.getAttribute('data-id'),
+          backup: backup
+        }, function (data) {
+          setFlash(recovered
+            ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
+            : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
+          window.location.reload();
+        });
       });
     }
   });

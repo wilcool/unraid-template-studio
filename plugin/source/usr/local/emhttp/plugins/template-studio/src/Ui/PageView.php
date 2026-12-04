@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace TemplateStudio\Ui;
 
 use TemplateStudio\Api\Csrf;
+use TemplateStudio\Config;
 use TemplateStudio\Catalog\TemplateCatalog;
 use TemplateStudio\Domain\TemplateDocument;
 use TemplateStudio\Domain\TemplateSerializer;
@@ -105,8 +106,8 @@ final class PageView
             . '<input type="hidden" name="view" value="list">'
             . '<input class="ts-input" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($search !== '' ? '<a class="ts-link" href="?view=list">Clear</a>' : '')
-            . ($csrf !== null ? '<a class="ts-btn" href="?view=new">New template</a>' : '')
+            . ($search !== '' ? '<a class="ts-link" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . ($csrf !== null ? '<a class="ts-btn" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
             . '</form>';
 
         if ($counts['shadowed'] > 0) {
@@ -293,7 +294,7 @@ final class PageView
         $readonly = $writable ? '' : ' readonly';
 
         $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
+        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
             . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
             . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
@@ -494,20 +495,27 @@ final class PageView
             $html .= '</div>';
         }
 
-        // Adding an entry is the one place the form introduces a new node; the
-        // server validates Name, Target and Type before writing.
-        $html .= '<details class="ts-config ts-config-new"><summary>Add an entry</summary>'
-            . '<div class="ts-config-body">'
+        // New entries are queued in the page, not applied one at a time: the
+        // list below holds everything staged, and Apply sends the whole queue.
+        // Without this a second entry overwrote the first because both read
+        // from the same four inputs.
+        $html .= '<details class="ts-config ts-config-new"><summary>Add entries</summary>'
+            . '<div class="ts-config-body ts-add-form">'
                 . self::addSelect('Type', TemplateEditor::TYPES, 'Path', $disabled)
                 . self::addInput('Name', '', 120, $disabled)
                 . self::addInput('Target', '', 200, $disabled)
                 . self::addInput('Default', '', 500, $disabled)
             . '</div>'
-            . '<p class="ts-muted">Added when you press Apply fields. Mode defaults to rw for a Path and tcp for a Port, '
-            . 'Display to always, Required and Mask to false.</p>'
+            . '<div class="ts-add-actions">'
+                . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add to list</button>'
+                . '<span class="ts-muted">Queued entries are created when you press Apply fields; add as many as you need. '
+                . 'Mode defaults to rw for a Path and tcp for a Port, Display to always, Required and Mask to false.</span>'
+            . '</div>'
+            . '<ul id="ts-add-list" class="ts-add-list" hidden></ul>'
             . '</details>';
 
-        $html .= '<div class="ts-actions">'
+        $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
+            . '<div class="ts-actions">'
             . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
             . '<span class="ts-muted">Preview validates without writing. Apply saves through the same backup and revision checks as the XML editor.</span>'
@@ -576,7 +584,7 @@ final class PageView
         $disabled = $csrf === null ? ' disabled' : '';
 
         $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
+        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
         $html .= '<h2 class="ts-title">New template</h2>';
         $html .= '<p class="ts-muted">The file is written to the user template directory. Unraid\'s '
             . 'Add Container picker reads it after a refresh; nothing is started automatically.</p>';
@@ -600,7 +608,7 @@ final class PageView
             . '</form>';
         $html .= '<div class="ts-actions">'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="create"' . $disabled . '>Create</button>'
-            . '<a class="ts-btn" href="?view=list">Cancel</a>'
+            . '<a class="ts-btn" href="' . self::url(['view' => 'list']) . '">Cancel</a>'
             . '</div>';
         $html .= '</section>';
         return $html;
@@ -614,7 +622,7 @@ final class PageView
         ob_start();
         require __DIR__ . '/../DiagnosticsView.php';
         $html = (string)ob_get_clean();
-        return '<section class="ts-section"><p><a class="ts-link" href="?view=list">&larr; Back to templates</a></p>'
+        return '<section class="ts-section"><p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; Back to templates</a></p>'
             . $html . '</section>';
     }
 
@@ -626,13 +634,14 @@ final class PageView
         $html .= '<header class="ts-head">';
         $html .= '<h1 class="ts-h1">Template Studio</h1>';
         $html .= '<nav class="ts-nav">'
-            . '<a href="?view=list" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
-            . '<a href="?view=diagnostics" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
+            . '<a href="' . self::url(['view' => 'list']) . '" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
+            . '<a href="' . self::url(['view' => 'diagnostics']) . '" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
             . '</nav>';
         $html .= '</header>';
         $html .= '<div id="ts-flash" class="ts-flash" role="status" aria-live="polite"></div>';
         $html .= '<noscript><p class="ts-note ts-note-warn">JavaScript is disabled. The list and XML source are visible, but saving, duplicating and deleting require JavaScript.</p></noscript>';
         $html .= $body;
+        $html .= self::confirmDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -654,7 +663,30 @@ final class PageView
     {
         return '<section class="ts-section"><div class="ts-error"><p class="ts-error-title">'
             . self::esc($message) . '</p><p class="ts-muted">Error code: <code>' . self::esc($code) . '</code></p>'
-            . '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p></div></section>';
+            . '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p></div></section>';
+    }
+
+    /**
+     * In-page confirmation dialog.
+     *
+     * Not window.confirm(): that is a browser modal, ignores the WebGUI theme,
+     * blocks the page and cannot be styled. This is a native <dialog>, still a
+     * child of the page, so the look matches the rest of the UI.
+     *
+     * `<form method="dialog">` closes the element on click and sets
+     * `returnValue` to the button's `value`, so the handlers need no plumbing.
+     */
+    private static function confirmDialog(): string
+    {
+        return '<dialog id="ts-dialog" class="ts-dialog">'
+            . '<form method="dialog" class="ts-dialog-form">'
+            . '<h3 class="ts-dialog-title" data-dialog-title>Confirm</h3>'
+            . '<p class="ts-dialog-body" data-dialog-body></p>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="cancel" data-dialog-cancel>Cancel</button>'
+            . '<button class="ts-btn ts-btn-primary" value="ok" data-dialog-ok>Confirm</button>'
+            . '</div>'
+            . '</form></dialog>';
     }
 
     /* ---------- helpers ---------- */
@@ -664,13 +696,21 @@ final class PageView
         return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    /**
+     * Absolute URL for one of our own views.
+     *
+     * Never emit a query-only href ("?view=list"): Unraid's global link guard
+     * cannot parse it with `new URL()` and offers it as an external link,
+     * which opens a new window after a confirmation dialog. A leading "/"
+     * makes the guard return early and the browser navigates in place.
+     */
     private static function url(array $params): string
     {
         $pairs = [];
         foreach ($params as $key => $value) {
             $pairs[] = rawurlencode((string)$key) . '=' . rawurlencode((string)$value);
         }
-        return '?' . implode('&', $pairs);
+        return Config::PAGE_PATH . '?' . implode('&', $pairs);
     }
 
     private static function statusClass(string $status): string

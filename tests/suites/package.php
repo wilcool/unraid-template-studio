@@ -71,3 +71,36 @@ foreach (glob('plugin/source/usr/local/emhttp/plugins/template-studio/src/*/*.ph
         !preg_match('/[A-Za-z]:\\\\\\\\Workspace/', (string)file_get_contents($file))
     );
 }
+
+/*
+ * Internal links must be absolute.
+ *
+ * Unraid installs a global click handler on `a`
+ * (dynamix/include/DefaultPageLayout/BodyInlineJS.php) that runs
+ * `new URL(href)`. A query-only href such as "?view=list" throws there, fails
+ * the "internal links start with /" escape, and is treated as an external
+ * link: a sweet-alert, then window.open. Users see a popup window instead of
+ * in-page navigation. Verified on hardware.
+ */
+TsTest::section('packaging: internal links are absolute');
+
+$uiPath = 'plugin/source/usr/local/emhttp/plugins/template-studio/src/Ui/PageView.php';
+$ui = (string)file_get_contents($uiPath);
+$js = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
+
+TsTest::ok('no query-only href is emitted', !preg_match('/href="\?/', $ui));
+TsTest::ok('the URL helper prefixes the page path', str_contains($ui, 'Config::PAGE_PATH'));
+TsTest::ok('JS navigation uses an absolute path', !preg_match("/location\\.href\\s*=\\s*'\\?/", $js));
+TsTest::ok('the page path starts with a slash', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Config.php'), "PAGE_PATH = '/"));
+
+// The plg "launch" attribute must point at the same URL the card uses, and
+// must not contain a space: it lands in an href unescaped.
+$launch = [];
+preg_match('/<!ENTITY launch\s+"([^"]*)">/', $plg, $launch);
+TsTest::eq('the plg launch target is the page path without a space', 'Tools/TemplateStudio', $launch[1] ?? '');
+
+TsTest::section('packaging: confirmations stay in the page');
+
+TsTest::ok('no browser confirm() is used', !str_contains($js, 'window.confirm'));
+TsTest::ok('the shell renders an in-page dialog', str_contains($ui, 'id="ts-dialog"'));
+TsTest::ok('the dialog uses a method="dialog" form', str_contains($ui, 'method="dialog"'));

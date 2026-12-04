@@ -45,7 +45,7 @@ capturing output. Phase 1 services never emit output and never read
 
 ### Unraid page and packaging contract (verified on 7.4.1)
 
-These five rules broke the plugin on real hardware while every service-level
+These six rules broke the plugin on real hardware while every service-level
 test passed. `tests/suites/package.php` guards them.
 
 1. A `.page` body goes through Unraid's Markdown parser before `eval` unless
@@ -78,6 +78,27 @@ test passed. `tests/suites/package.php` guards them.
    keeps the URL at `/Tools/TemplateStudio`. The group body must stay non-empty
    (a comment is enough): `build_pages()` drops a page whose body is empty, and
    a dropped group renders no cards.
+6. Every internal link must be **absolute**. Unraid installs a global click
+   handler on `a` in `dynamix/include/DefaultPageLayout/BodyInlineJS.php`:
+
+   ```js
+   var dom = isValidURL(href);       // new URL(href)
+   if (dom == false) {
+     if (href.startsWith('/')) return;                        // internal, leave it
+     if (gui_pages_available.includes(href.split('/')[0])) return;
+   }
+   e.preventDefault(); swal({title: "External Link", ...}, function (ok) {
+     if (ok) window.open(href, target);                       // new window
+   });
+   ```
+
+   A query-only href such as `?view=list` throws inside `new URL()`, does not
+   start with `/`, and is not a known GUI page, so the guard treats it as a
+   third-party link: a sweet-alert, then `window.open`. Users see a popup
+   window instead of in-page navigation. Emit `Config::PAGE_PATH . '?…'`
+   (`/Tools/TemplateStudio?view=list`) and the guard returns early. The same
+   applies to the `.plg` `<ENTITY launch>` value, which must not contain a
+   space.
 
 The `source/` tree mirrors the install target one-to-one:
 `plugin/source/usr/local/emhttp/plugins/template-studio/` is copied to
@@ -112,7 +133,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 456 assertions; exit 1 on any failure
+php tests/run.php                  # 473 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz

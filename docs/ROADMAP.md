@@ -58,7 +58,7 @@ checks. Verified on Unraid 7.4.1 (`tests/dev-harness/ts-phase2.php`).
 | Feature | Status |
 | --- | --- |
 | Basic metadata form (Name, Repository, Network, Icon, WebUI, Description) | done |
-| Path, Port, Variable and Device entries: add, remove, edit | done |
+| Path, Port, Variable and Device entries: add (queued, repeatable), remove, edit | done |
 | Field ordering (up/down, order persisted) | done |
 | Display, Required, Mask, Mode, Type properties | done |
 | Preview (dry run of the change set, with validation) | done (file preview, not the Unraid form) |
