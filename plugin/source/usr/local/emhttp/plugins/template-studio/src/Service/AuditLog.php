@@ -50,6 +50,45 @@ final class AuditLog
         @file_put_contents($this->path, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 
+    /**
+     * Newest-first slice of the log for the UI.
+     *
+     * Only the current file is read: the rotated `.1` file is an archive, not
+     * part of "recent activity". Lines are parsed defensively so a truncated
+     * or hand-edited log cannot break the page.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function tail(int $limit = 20): array
+    {
+        if ($limit <= 0 || !is_readable($this->path)) {
+            return [];
+        }
+        $size = @filesize($this->path);
+        if ($size === false || $size === 0 || $size > $this->maxBytes) {
+            return [];
+        }
+        $bytes = @file_get_contents($this->path);
+        if (!is_string($bytes) || $bytes === '') {
+            return [];
+        }
+
+        $out = [];
+        foreach (array_reverse(preg_split('/\R/', trim($bytes)) ?: []) as $line) {
+            if (count($out) >= $limit) {
+                break;
+            }
+            if ($line === '') {
+                continue;
+            }
+            $decoded = json_decode($line, true);
+            if (is_array($decoded)) {
+                $out[] = $decoded;
+            }
+        }
+        return $out;
+    }
+
     private function sanitise(array $context): array
     {
         $safe = [];

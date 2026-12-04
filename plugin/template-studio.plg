@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.0114">
+<!ENTITY version    "2026.12.05.0120">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.0114
+### 2026.12.05.0120
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -179,6 +179,17 @@ require_once __DIR__ . '/src/bootstrap.php';
   background: transparent;
   color: inherit;
 }
+
+/* File picker: keep the native control but constrain it like other inputs. */
+.ts-file {
+  display: block;
+  margin: 2px 0 8px;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+.ts-activity td { font-size: 12px; }
+.ts-activity th { font-size: 12px; }
 
 .ts-btn {
   display: inline-block;
@@ -478,6 +489,44 @@ require_once __DIR__ . '/src/bootstrap.php';
       if (createButton) {
         createButton.click();
       }
+    });
+  }
+
+  // Import: read the picked .xml locally and put it in the editor. Nothing is
+  // uploaded here; Create validates and writes it server-side.
+  var importInput = document.getElementById('ts-import');
+  if (importInput) {
+    importInput.addEventListener('change', function () {
+      var file = importInput.files && importInput.files[0];
+      if (!file) {
+        return;
+      }
+      if (file.size > 2097152) {
+        setFlash('That file is larger than the 2 MiB limit.', 'error');
+        importInput.value = '';
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var form = document.getElementById('ts-new');
+        if (!form) {
+          return;
+        }
+        form.elements.xml.value = String(reader.result || '');
+        var suggested = String(file.name || 'imported.xml').replace(/[^A-Za-z0-9._ -]/g, '-');
+        if (!/\.xml$/i.test(suggested)) {
+          suggested += '.xml';
+        }
+        if (!/^[A-Za-z0-9]/.test(suggested)) {
+          suggested = 'imported-' + suggested;
+        }
+        form.elements.filename.value = suggested.slice(0, 68);
+        setFlash('Loaded ' + file.name + '. Review it, then press Create.', 'ok');
+      };
+      reader.onerror = function () {
+        setFlash('That file could not be read.', 'error');
+      };
+      reader.readAsText(file);
     });
   }
 
@@ -796,6 +845,7 @@ use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
+use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
@@ -803,7 +853,7 @@ final class Router
     public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'validate', 'backups',
+        'list', 'get', 'export', 'validate', 'backups', 'activity',
         'create', 'save', 'duplicate', 'delete', 'restore',
     ];
 
@@ -817,6 +867,7 @@ final class Router
         private readonly TemplateParser $parser,
         private readonly TemplateValidator $validator,
         private readonly BackupManager $backup,
+        private readonly AuditLog $log,
     ) {}
 
     public function handle(string $method, string $action, array $input): array
@@ -835,6 +886,7 @@ final class Router
             'export'    => $this->exportTemplate($input),
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
+            'activity'  => $this->activity($input),
             'create'    => $this->create($input),
             'save'      => $this->save($input),
             'duplicate' => $this->duplicate($input),
@@ -877,13 +929,66 @@ final class Router
         $id      = $this->requireId($input);
         $profile = $this->profile($input);
         $entry   = $this->catalog->get($id);
-        $doc     = $this->catalog->document($id);
+        $opened  = $this->catalog->open($id);
+        $doc     = $opened['document'];
 
-        return [
+        // A malformed file still has metadata and raw bytes; the editor needs
+        // that to offer a repair path instead of a hard 404/422.
+        $data = [
             'template'   => $entry,
-            'model'      => $doc->toModel(),
-            'validation' => $this->validator->validate($doc, $profile),
+            'model'      => $doc === null ? null : $doc->toModel(),
+            'validation' => $doc === null
+                ? $this->malformedResult($opened['error'], $profile)
+                : $this->validator->validate($doc, $profile),
             'backups'    => $this->backup->list($id),
+        ];
+        if ($doc === null) {
+            $data['parseError'] = [
+                'code'    => 'malformed-xml',
+                'message' => $opened['error'] !== null ? $opened['error']->getMessage() : '',
+            ];
+        }
+        return $data;
+    }
+
+    /** @return array{entries:list<array<string,mixed>>} */
+    private function activity(array $input): array
+    {
+        $limit = 20;
+        $raw   = $this->optionalString($input, 'limit');
+        if ($raw !== null && preg_match('/^[0-9]{1,3}$/', $raw) === 1) {
+            $limit = max(1, min(100, (int)$raw));
+        }
+
+        $entries = [];
+        foreach ($this->log->tail($limit) as $entry) {
+            // Re-whitelist on read: the file is on flash and could have been
+            // edited outside the plugin. Only these keys are ever returned.
+            $safe = [];
+            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision'] as $key) {
+                if (isset($entry[$key]) && (is_string($entry[$key]) || is_int($entry[$key]))) {
+                    $safe[$key] = is_string($entry[$key]) ? substr($entry[$key], 0, 200) : $entry[$key];
+                }
+            }
+            if ($safe !== []) {
+                $entries[] = $safe;
+            }
+        }
+        return ['entries' => $entries];
+    }
+
+    private function malformedResult(?TemplateStudioException $error, string $profile): array
+    {
+        return [
+            'valid'    => false,
+            'profile'  => $profile,
+            'errors'   => [[
+                'code'    => 'malformed-xml',
+                'message' => $error !== null ? $error->getMessage() : 'The file could not be parsed.',
+                'field'   => 'xml',
+            ]],
+            'warnings' => [],
+            'policy'   => '',
         ];
     }
 
@@ -1188,11 +1293,44 @@ final class TemplateCatalog
         return null;
     }
 
-    public function document(string $id): TemplateDocument
+    /** Raw bytes of one template, without parsing (byte-exact export / recovery). */
+    public function raw(string $id): array
     {
         $row = $this->get($id);
-        $read = $this->fs->read($row['origin'], $row['filename']);
-        return $this->parser->parseString($read['bytes'], $row['filename']);
+        return $this->fs->read($row['origin'], $row['filename']);
+    }
+
+    public function document(string $id): TemplateDocument
+    {
+        return $this->parse($this->raw($id), $this->get($id));
+    }
+
+    /**
+     * Open a template for editing without failing on malformed XML.
+     *
+     * A template that does not parse is exactly the one a user needs to repair,
+     * so the editor must still show its bytes. Only parse failures are
+     * tolerated here; unreadable or oversized files still surface as errors.
+     *
+     * @return array{document:?TemplateDocument, raw:array, error:?TemplateStudioException}
+     */
+    public function open(string $id): array
+    {
+        $row = $this->get($id);
+        $raw = $this->fs->read($row['origin'], $row['filename']);
+        try {
+            return ['document' => $this->parse($raw, $row), 'raw' => $raw, 'error' => null];
+        } catch (TemplateStudioException $e) {
+            if ($e->errorCode !== 'VALIDATION_FAILED') {
+                throw $e;
+            }
+            return ['document' => null, 'raw' => $raw, 'error' => $e];
+        }
+    }
+
+    private function parse(array $raw, array $row): TemplateDocument
+    {
+        return $this->parser->parseString((string)$raw['bytes'], (string)$row['filename']);
     }
 
     private function buildRow(string $origin, array $file): array
@@ -2571,7 +2709,8 @@ final class Factory
             self::writer(),
             self::parser(),
             self::validator(),
-            self::backup()
+            self::backup(),
+            self::log()
         );
     }
 }
@@ -3198,6 +3337,45 @@ final class AuditLog
         @file_put_contents($this->path, $line . "\n", FILE_APPEND | LOCK_EX);
     }
 
+    /**
+     * Newest-first slice of the log for the UI.
+     *
+     * Only the current file is read: the rotated `.1` file is an archive, not
+     * part of "recent activity". Lines are parsed defensively so a truncated
+     * or hand-edited log cannot break the page.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function tail(int $limit = 20): array
+    {
+        if ($limit <= 0 || !is_readable($this->path)) {
+            return [];
+        }
+        $size = @filesize($this->path);
+        if ($size === false || $size === 0 || $size > $this->maxBytes) {
+            return [];
+        }
+        $bytes = @file_get_contents($this->path);
+        if (!is_string($bytes) || $bytes === '') {
+            return [];
+        }
+
+        $out = [];
+        foreach (array_reverse(preg_split('/\R/', trim($bytes)) ?: []) as $line) {
+            if (count($out) >= $limit) {
+                break;
+            }
+            if ($line === '') {
+                continue;
+            }
+            $decoded = json_decode($line, true);
+            if (is_array($decoded)) {
+                $out[] = $decoded;
+            }
+        }
+        return $out;
+    }
+
     private function sanitise(array $context): array
     {
         $safe = [];
@@ -3284,7 +3462,7 @@ final class TemplateWriter
             Config::ORIGIN_USER,
             $filename,
             TemplateSerializer::toXml($doc),
-            $this->verifier($profile)
+            $this->verifier($profile, Config::ORIGIN_USER, $filename, null, true)
         );
 
         $this->catalog->refresh();
@@ -3414,7 +3592,7 @@ final class TemplateWriter
             Config::ORIGIN_USER,
             $filename,
             TemplateSerializer::toXml($doc),
-            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY, Config::ORIGIN_USER, $filename, null, true)
         );
 
         $this->catalog->refresh();
@@ -3488,24 +3666,35 @@ final class TemplateWriter
      * here as well: the check in save() happened before parsing and before the
      * backup, so this second check closes the window between that check and
      * the rename (security acceptance test: concurrent stale save rejected).
+     *
+     * $mustNotExist covers create/duplicate: their uniqueness check also ran
+     * earlier, so it is repeated here. FAT32 offers no atomic create-exclusive
+     * rename, so this narrows the race rather than eliminating it; the window
+     * is two syscalls on a single-user flash mount.
      */
     private function verifier(
         string $profile,
         ?string $origin = null,
         ?string $filename = null,
-        ?string $expectedRevision = null
+        ?string $expectedRevision = null,
+        bool $mustNotExist = false
     ): callable {
-        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision): bool {
+        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision, $mustNotExist): bool {
             $doc = $this->parser->parseFile($tempPath);
             $result = $this->validator->validate($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
             }
 
-            if ($origin !== null && $filename !== null && $expectedRevision !== null) {
-                $current = $this->fs->read($origin, $filename);
-                if (!hash_equals($current['revision'], $expectedRevision)) {
-                    throw TemplateStudioException::revisionConflict();
+            if ($origin !== null && $filename !== null) {
+                if ($mustNotExist && $this->fs->exists($origin, $filename)) {
+                    throw new TemplateStudioException('INVALID_REQUEST', 'A template with that filename already exists.', ['reason' => 'exists']);
+                }
+                if ($expectedRevision !== null) {
+                    $current = $this->fs->read($origin, $filename);
+                    if (!hash_equals($current['revision'], $expectedRevision)) {
+                        throw TemplateStudioException::revisionConflict();
+                    }
                 }
             }
             return true;
@@ -3575,6 +3764,7 @@ use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Service\AuditLog;
 
 final class PageView
 {
@@ -3582,10 +3772,12 @@ final class PageView
         array $get,
         ?string $csrf,
         ?TemplateCatalog $catalog = null,
-        ?BackupManager $backup = null
+        ?BackupManager $backup = null,
+        ?AuditLog $log = null
     ): string {
         $catalog ??= Factory::catalog();
         $backup  ??= Factory::backup();
+        $log     ??= Factory::log();
 
         $view = (string)($get['view'] ?? 'list');
 
@@ -3594,7 +3786,7 @@ final class PageView
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
                 'diagnostics' => self::diagnosticsView(),
-                default       => self::listView($get, $catalog, $csrf),
+                default       => self::listView($get, $catalog, $csrf, $log),
             };
         } catch (TemplateStudioException $e) {
             $body = self::errorPanel($e->errorCode, $e->getMessage());
@@ -3620,7 +3812,7 @@ final class PageView
 
     /* ---------- views ---------- */
 
-    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf): string
+    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf, AuditLog $log): string
     {
         $search = trim((string)($get['search'] ?? ''));
         $rows   = $catalog->list($search !== '' ? $search : null);
@@ -3678,8 +3870,43 @@ final class PageView
             $html .= '</tbody></table>';
         }
 
+        $html .= self::activityPanel($log);
+
         $html .= '</section>';
         return $html;
+    }
+
+    /**
+     * Recent operations from the audit log. The log never stores Config
+     * values, and only a fixed set of context keys is rendered, so this panel
+     * cannot leak a template's contents (SECURITY.md §7).
+     */
+    private static function activityPanel(AuditLog $log): string
+    {
+        $entries = $log->tail(10);
+        if ($entries === []) {
+            return '';
+        }
+
+        $html = '<h3 class="ts-subtitle">Recent activity</h3>'
+            . '<table class="ts-table ts-activity"><thead><tr>'
+            . '<th>Time (UTC)</th><th>Action</th><th>Template</th><th>Details</th>'
+            . '</tr></thead><tbody>';
+        foreach ($entries as $entry) {
+            $details = [];
+            foreach (['origin', 'profile', 'backup'] as $key) {
+                if (isset($entry[$key]) && is_string($entry[$key]) && $entry[$key] !== '') {
+                    $details[] = $key . ': ' . $entry[$key];
+                }
+            }
+            $html .= '<tr>'
+                . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)($entry['ts'] ?? ''))) . '</td>'
+                . '<td><span class="ts-badge">' . self::esc((string)($entry['action'] ?? 'unknown')) . '</span></td>'
+                . '<td class="ts-mono ts-wrap">' . self::esc((string)($entry['filename'] ?? $entry['from_filename'] ?? '')) . '</td>'
+                . '<td class="ts-muted ts-wrap">' . self::esc(implode(' · ', $details)) . '</td>'
+                . '</tr>';
+        }
+        return $html . '</tbody></table>';
     }
 
     private static function listRow(array $row, ?string $csrf): string
@@ -3737,9 +3964,28 @@ final class PageView
         }
 
         $entry = $catalog->get($id);
-        $doc   = $catalog->document($id);
-        $xml   = TemplateSerializer::toXml($doc);
-        $validation = (new TemplateValidator())->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $opened = $catalog->open($id);
+        $doc    = $opened['document'];
+        $raw    = $opened['raw'];
+        $parseError = $opened['error'];
+
+        // A malformed file is shown as raw source so it can be repaired. The
+        // DOM model and summary are omitted: there is nothing trustworthy to
+        // summarise, and pretending otherwise would hide the problem.
+        $xml = $doc !== null ? TemplateSerializer::toXml($doc) : (string)$raw['bytes'];
+        $validation = $doc !== null
+            ? Factory::validator()->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY)
+            : [
+                'valid'    => false,
+                'profile'  => TemplateValidator::PROFILE_COMPATIBILITY,
+                'errors'   => [[
+                    'code'    => 'malformed-xml',
+                    'message' => $parseError !== null ? $parseError->getMessage() : 'The file could not be parsed.',
+                    'field'   => 'xml',
+                ]],
+                'warnings' => [],
+                'policy'   => '',
+            ];
 
         $writable = (bool)$entry['writable'];
         $backups  = $backup->list($id);
@@ -3750,7 +3996,8 @@ final class PageView
         $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
             . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
-            . ($doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
+            . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
+            . ($doc === null ? ' <span class="ts-badge ts-badge-warn">invalid XML</span>' : '')
             . '</h2>';
         $html .= '<p class="ts-muted ts-mono">' . self::esc((string)$entry['filename'])
             . ' &middot; revision ' . self::esc(substr((string)$entry['revision'], 0, 12)) . '&hellip;'
@@ -3764,7 +4011,14 @@ final class PageView
             $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so modifying actions are disabled on this page.</p>';
         }
 
-        $html .= self::summaryTable($entry, $doc);
+        if ($doc === null) {
+            $html .= '<p class="ts-note ts-note-warn">This file is not well-formed XML. It is shown as raw source '
+                . 'so you can repair it; saving is blocked until it parses and validates again.</p>';
+        }
+
+        if ($doc !== null) {
+            $html .= self::summaryTable($entry, $doc);
+        }
 
         if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
             $html .= self::issueList($validation['errors'], $validation['warnings']);
@@ -3783,7 +4037,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="validate">Validate</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="validate"' . ($csrf === null ? ' disabled' : '') . '>Validate</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
         $html .= '</div>';
@@ -3870,6 +4124,10 @@ final class PageView
         }
 
         $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
+            . '<label class="ts-label" for="ts-import">Import an existing .xml (optional)</label>'
+            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'
+            . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
+            . 'It is validated on the server first.</p>'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
             . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" '
             . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'

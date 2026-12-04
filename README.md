@@ -15,12 +15,14 @@ built. On-device install/uninstall verification is still pending — see
 [docs/PHASE0_REPORT.md](docs/PHASE0_REPORT.md).
 
 Phase 1 now has an end-to-end loop behind one Tools page: list and search both
-template roots, create from a starter, edit the XML source, validate, save with
-backup and revision checks, duplicate (including system templates), download,
-delete with a recoverable backup, and restore. Backed by 289 automated
-assertions and a 10-action JSON API with CSRF.
+template roots, create from a starter or an imported `.xml`, edit the XML source
+(including repairing a malformed file that opens as raw source), validate, save
+with backup and revision checks, duplicate (including system templates),
+download, delete with a recoverable backup, restore, and review recent
+operations. Backed by 310 automated assertions and an 11-action JSON API with
+CSRF.
 
-Still **not** implemented: visual field builder, XML/ZIP import, diff, batch
+Still **not** implemented: visual field builder, ZIP import/export, diff, batch
 operations, settings. Everything above is verified off-device; on-device
 behaviour (CSRF, inline-script CSP, install/uninstall) remains unverified.
 
@@ -30,7 +32,7 @@ behaviour (CSRF, inline-script CSP, install/uninstall) remains unverified.
 docs/                     product and engineering specifications
 tests/run.php             test entry point (runs every suite)
 tests/support.php         dependency-free assertion harness
-tests/suites/             phase0 / filesystem / parser / catalog / writer
+tests/suites/             phase0 / filesystem / parser / catalog / writer / api
 tests/fixtures/xml/       XML test corpus (synthetic + real-world)
 plugin/template-studio.plg    generated self-contained package
 plugin/source/            install tree (mirrors /usr/local/emhttp/plugins/template-studio)

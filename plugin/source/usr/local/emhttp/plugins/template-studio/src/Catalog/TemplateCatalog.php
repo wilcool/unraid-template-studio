@@ -135,11 +135,44 @@ final class TemplateCatalog
         return null;
     }
 
-    public function document(string $id): TemplateDocument
+    /** Raw bytes of one template, without parsing (byte-exact export / recovery). */
+    public function raw(string $id): array
     {
         $row = $this->get($id);
-        $read = $this->fs->read($row['origin'], $row['filename']);
-        return $this->parser->parseString($read['bytes'], $row['filename']);
+        return $this->fs->read($row['origin'], $row['filename']);
+    }
+
+    public function document(string $id): TemplateDocument
+    {
+        return $this->parse($this->raw($id), $this->get($id));
+    }
+
+    /**
+     * Open a template for editing without failing on malformed XML.
+     *
+     * A template that does not parse is exactly the one a user needs to repair,
+     * so the editor must still show its bytes. Only parse failures are
+     * tolerated here; unreadable or oversized files still surface as errors.
+     *
+     * @return array{document:?TemplateDocument, raw:array, error:?TemplateStudioException}
+     */
+    public function open(string $id): array
+    {
+        $row = $this->get($id);
+        $raw = $this->fs->read($row['origin'], $row['filename']);
+        try {
+            return ['document' => $this->parse($raw, $row), 'raw' => $raw, 'error' => null];
+        } catch (TemplateStudioException $e) {
+            if ($e->errorCode !== 'VALIDATION_FAILED') {
+                throw $e;
+            }
+            return ['document' => null, 'raw' => $raw, 'error' => $e];
+        }
+    }
+
+    private function parse(array $raw, array $row): TemplateDocument
+    {
+        return $this->parser->parseString((string)$raw['bytes'], (string)$row['filename']);
     }
 
     private function buildRow(string $origin, array $file): array

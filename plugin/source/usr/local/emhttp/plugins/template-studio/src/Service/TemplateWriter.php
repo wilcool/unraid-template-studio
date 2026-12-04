@@ -57,7 +57,7 @@ final class TemplateWriter
             Config::ORIGIN_USER,
             $filename,
             TemplateSerializer::toXml($doc),
-            $this->verifier($profile)
+            $this->verifier($profile, Config::ORIGIN_USER, $filename, null, true)
         );
 
         $this->catalog->refresh();
@@ -187,7 +187,7 @@ final class TemplateWriter
             Config::ORIGIN_USER,
             $filename,
             TemplateSerializer::toXml($doc),
-            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY, Config::ORIGIN_USER, $filename, null, true)
         );
 
         $this->catalog->refresh();
@@ -261,24 +261,35 @@ final class TemplateWriter
      * here as well: the check in save() happened before parsing and before the
      * backup, so this second check closes the window between that check and
      * the rename (security acceptance test: concurrent stale save rejected).
+     *
+     * $mustNotExist covers create/duplicate: their uniqueness check also ran
+     * earlier, so it is repeated here. FAT32 offers no atomic create-exclusive
+     * rename, so this narrows the race rather than eliminating it; the window
+     * is two syscalls on a single-user flash mount.
      */
     private function verifier(
         string $profile,
         ?string $origin = null,
         ?string $filename = null,
-        ?string $expectedRevision = null
+        ?string $expectedRevision = null,
+        bool $mustNotExist = false
     ): callable {
-        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision): bool {
+        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision, $mustNotExist): bool {
             $doc = $this->parser->parseFile($tempPath);
             $result = $this->validator->validate($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
             }
 
-            if ($origin !== null && $filename !== null && $expectedRevision !== null) {
-                $current = $this->fs->read($origin, $filename);
-                if (!hash_equals($current['revision'], $expectedRevision)) {
-                    throw TemplateStudioException::revisionConflict();
+            if ($origin !== null && $filename !== null) {
+                if ($mustNotExist && $this->fs->exists($origin, $filename)) {
+                    throw new TemplateStudioException('INVALID_REQUEST', 'A template with that filename already exists.', ['reason' => 'exists']);
+                }
+                if ($expectedRevision !== null) {
+                    $current = $this->fs->read($origin, $filename);
+                    if (!hash_equals($current['revision'], $expectedRevision)) {
+                        throw TemplateStudioException::revisionConflict();
+                    }
                 }
             }
             return true;

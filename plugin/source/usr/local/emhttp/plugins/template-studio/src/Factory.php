@@ -75,7 +75,8 @@ final class Factory
             self::writer(),
             self::parser(),
             self::validator(),
-            self::backup()
+            self::backup(),
+            self::log()
         );
     }
 }

@@ -6,15 +6,15 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore |
-| New template | `?view=new` | filename + starter XML, Create |
+| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore; malformed files open as raw source for repair |
+| New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
-Progressive enhancement: list, summary and XML render without JavaScript;
-save, create, duplicate, delete and restore require it (and CSRF).
+Progressive enhancement: list, summary, activity and XML render without
+JavaScript; save, create, duplicate, delete and restore require it (and CSRF).
 
-Not built: visual builder (Phase 2), field-level forms, import, ZIP export,
+Not built: visual builder (Phase 2), field-level forms, ZIP export,
 undo/redo, multi-select batch actions. Sections 4+ describe the target design.
 
 ## 1. Design principles

@@ -21,6 +21,7 @@ use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
+use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
@@ -28,7 +29,7 @@ final class Router
     public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'validate', 'backups',
+        'list', 'get', 'export', 'validate', 'backups', 'activity',
         'create', 'save', 'duplicate', 'delete', 'restore',
     ];
 
@@ -42,6 +43,7 @@ final class Router
         private readonly TemplateParser $parser,
         private readonly TemplateValidator $validator,
         private readonly BackupManager $backup,
+        private readonly AuditLog $log,
     ) {}
 
     public function handle(string $method, string $action, array $input): array
@@ -60,6 +62,7 @@ final class Router
             'export'    => $this->exportTemplate($input),
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
+            'activity'  => $this->activity($input),
             'create'    => $this->create($input),
             'save'      => $this->save($input),
             'duplicate' => $this->duplicate($input),
@@ -102,13 +105,66 @@ final class Router
         $id      = $this->requireId($input);
         $profile = $this->profile($input);
         $entry   = $this->catalog->get($id);
-        $doc     = $this->catalog->document($id);
+        $opened  = $this->catalog->open($id);
+        $doc     = $opened['document'];
 
-        return [
+        // A malformed file still has metadata and raw bytes; the editor needs
+        // that to offer a repair path instead of a hard 404/422.
+        $data = [
             'template'   => $entry,
-            'model'      => $doc->toModel(),
-            'validation' => $this->validator->validate($doc, $profile),
+            'model'      => $doc === null ? null : $doc->toModel(),
+            'validation' => $doc === null
+                ? $this->malformedResult($opened['error'], $profile)
+                : $this->validator->validate($doc, $profile),
             'backups'    => $this->backup->list($id),
+        ];
+        if ($doc === null) {
+            $data['parseError'] = [
+                'code'    => 'malformed-xml',
+                'message' => $opened['error'] !== null ? $opened['error']->getMessage() : '',
+            ];
+        }
+        return $data;
+    }
+
+    /** @return array{entries:list<array<string,mixed>>} */
+    private function activity(array $input): array
+    {
+        $limit = 20;
+        $raw   = $this->optionalString($input, 'limit');
+        if ($raw !== null && preg_match('/^[0-9]{1,3}$/', $raw) === 1) {
+            $limit = max(1, min(100, (int)$raw));
+        }
+
+        $entries = [];
+        foreach ($this->log->tail($limit) as $entry) {
+            // Re-whitelist on read: the file is on flash and could have been
+            // edited outside the plugin. Only these keys are ever returned.
+            $safe = [];
+            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision'] as $key) {
+                if (isset($entry[$key]) && (is_string($entry[$key]) || is_int($entry[$key]))) {
+                    $safe[$key] = is_string($entry[$key]) ? substr($entry[$key], 0, 200) : $entry[$key];
+                }
+            }
+            if ($safe !== []) {
+                $entries[] = $safe;
+            }
+        }
+        return ['entries' => $entries];
+    }
+
+    private function malformedResult(?TemplateStudioException $error, string $profile): array
+    {
+        return [
+            'valid'    => false,
+            'profile'  => $profile,
+            'errors'   => [[
+                'code'    => 'malformed-xml',
+                'message' => $error !== null ? $error->getMessage() : 'The file could not be parsed.',
+                'field'   => 'xml',
+            ]],
+            'warnings' => [],
+            'policy'   => '',
         ];
     }
 

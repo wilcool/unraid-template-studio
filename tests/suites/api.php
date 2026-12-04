@@ -61,8 +61,9 @@ $fs      = new FilesystemAdapter(['user' => $user, 'system' => $system]);
 $parser  = new TemplateParser();
 $catalog = new TemplateCatalog($fs, $parser);
 $backup  = new BackupManager($bkRoot);
-$writer  = new TemplateWriter($fs, $catalog, $parser, new TemplateValidator(), $backup, new AuditLog($logPath));
-$router  = new Router($fs, $catalog, $writer, $parser, new TemplateValidator(), $backup);
+$log     = new AuditLog($logPath);
+$writer  = new TemplateWriter($fs, $catalog, $parser, new TemplateValidator(), $backup, $log);
+$router  = new Router($fs, $catalog, $writer, $parser, new TemplateValidator(), $backup, $log);
 
 $list = $router->handle('GET', 'list', []);
 TsTest::eq('list counts the two roots', 2, $list['counts']['total']);
@@ -239,6 +240,51 @@ TsTest::ok('diagnostics view still renders', str_contains($diagnostics, 'Phase 0
 $newPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup);
 TsTest::ok('new view has a filename field', str_contains($newPage, 'name="filename"'));
 TsTest::ok('new view ships a valid starter XML', str_contains($newPage, 'my-container.xml') && str_contains($newPage, 'data-action="create"'));
+TsTest::ok('new view offers an .xml import picker', str_contains($newPage, 'id="ts-import"') && str_contains($newPage, 'type="file"'));
 
 $createdFromStarter = $router->handle('POST', 'create', ['filename' => 'starter.xml', 'xml' => PageView::STARTER_XML]);
 TsTest::eq('starter XML passes the compatibility profile', 'my-container', $router->handle('GET', 'get', ['id' => $createdFromStarter['id']])['model']['container']['name']);
+
+TsTest::section('api: malformed template recovery');
+
+$brokenId  = TemplateCatalog::idFor('user', 'broken.xml');
+$brokenGet = $router->handle('GET', 'get', ['id' => $brokenId]);
+TsTest::eq('get returns a null model for malformed XML', null, $brokenGet['model']);
+TsTest::eq('get reports malformed-xml', 'malformed-xml', $brokenGet['validation']['errors'][0]['code']);
+TsTest::ok('get still returns template metadata', $brokenGet['template']['filename'] === 'broken.xml');
+TsTest::ok('get exposes a parse error message', isset($brokenGet['parseError']['message']));
+
+$brokenPage = PageView::render(['view' => 'edit', 'id' => $brokenId], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('malformed template still opens in the editor', str_contains($brokenPage, 'id="ts-xml"'));
+TsTest::ok('malformed template is flagged in the UI', str_contains($brokenPage, 'malformed-xml'));
+TsTest::ok('malformed template keeps its raw source', str_contains($brokenPage, '&lt;Container'));
+TsTest::ok('malformed template can be repaired and saved', str_contains($brokenPage, 'data-action="save"'));
+
+$editNoCsrf = PageView::render(['view' => 'edit', 'id' => (string)$copyRow['id']], null, $catalog, $backup, $log);
+TsTest::ok('validate is disabled without a CSRF token', str_contains($editNoCsrf, 'data-action="validate" disabled'));
+
+TsTest::section('api: activity log');
+
+$activity = $router->handle('GET', 'activity', []);
+TsTest::ok('activity lists operations', count($activity['entries']) >= 3);
+$actions = array_column($activity['entries'], 'action');
+TsTest::ok('activity records create', in_array('create', $actions, true));
+TsTest::ok('activity records save', in_array('save', $actions, true));
+TsTest::ok('activity records delete', in_array('delete', $actions, true));
+TsTest::ok('activity is newest first', ($activity['entries'][0]['action'] ?? '') === 'create');
+TsTest::ok('activity names the template file', str_contains(json_encode($activity['entries']), 'xss.xml'));
+TsTest::ok('activity never contains Config values', !str_contains(json_encode($activity), '/mnt/user/x'));
+$allowedKeys = ['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision'];
+$keysOk = true;
+foreach ($activity['entries'] as $entry) {
+    if (array_diff(array_keys($entry), $allowedKeys) !== []) {
+        $keysOk = false;
+    }
+}
+TsTest::ok('activity entries expose only whitelisted keys', $keysOk);
+
+TsTest::eq('activity limit is clamped to a minimum of 1', 1, count($router->handle('GET', 'activity', ['limit' => '0'])['entries']));
+
+$activityPage = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('list page shows recent activity', str_contains($activityPage, 'Recent activity'));
+TsTest::ok('activity panel shows the action', str_contains($activityPage, 'ts-activity'));

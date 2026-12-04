@@ -81,6 +81,17 @@
   color: inherit;
 }
 
+/* File picker: keep the native control but constrain it like other inputs. */
+.ts-file {
+  display: block;
+  margin: 2px 0 8px;
+  max-width: 100%;
+  font-size: 12px;
+}
+
+.ts-activity td { font-size: 12px; }
+.ts-activity th { font-size: 12px; }
+
 .ts-btn {
   display: inline-block;
   padding: 3px 9px;

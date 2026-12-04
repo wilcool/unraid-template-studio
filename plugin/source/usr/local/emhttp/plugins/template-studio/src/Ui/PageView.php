@@ -21,6 +21,7 @@ use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Service\AuditLog;
 
 final class PageView
 {
@@ -28,10 +29,12 @@ final class PageView
         array $get,
         ?string $csrf,
         ?TemplateCatalog $catalog = null,
-        ?BackupManager $backup = null
+        ?BackupManager $backup = null,
+        ?AuditLog $log = null
     ): string {
         $catalog ??= Factory::catalog();
         $backup  ??= Factory::backup();
+        $log     ??= Factory::log();
 
         $view = (string)($get['view'] ?? 'list');
 
@@ -40,7 +43,7 @@ final class PageView
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
                 'diagnostics' => self::diagnosticsView(),
-                default       => self::listView($get, $catalog, $csrf),
+                default       => self::listView($get, $catalog, $csrf, $log),
             };
         } catch (TemplateStudioException $e) {
             $body = self::errorPanel($e->errorCode, $e->getMessage());
@@ -66,7 +69,7 @@ final class PageView
 
     /* ---------- views ---------- */
 
-    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf): string
+    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf, AuditLog $log): string
     {
         $search = trim((string)($get['search'] ?? ''));
         $rows   = $catalog->list($search !== '' ? $search : null);
@@ -124,8 +127,43 @@ final class PageView
             $html .= '</tbody></table>';
         }
 
+        $html .= self::activityPanel($log);
+
         $html .= '</section>';
         return $html;
+    }
+
+    /**
+     * Recent operations from the audit log. The log never stores Config
+     * values, and only a fixed set of context keys is rendered, so this panel
+     * cannot leak a template's contents (SECURITY.md §7).
+     */
+    private static function activityPanel(AuditLog $log): string
+    {
+        $entries = $log->tail(10);
+        if ($entries === []) {
+            return '';
+        }
+
+        $html = '<h3 class="ts-subtitle">Recent activity</h3>'
+            . '<table class="ts-table ts-activity"><thead><tr>'
+            . '<th>Time (UTC)</th><th>Action</th><th>Template</th><th>Details</th>'
+            . '</tr></thead><tbody>';
+        foreach ($entries as $entry) {
+            $details = [];
+            foreach (['origin', 'profile', 'backup'] as $key) {
+                if (isset($entry[$key]) && is_string($entry[$key]) && $entry[$key] !== '') {
+                    $details[] = $key . ': ' . $entry[$key];
+                }
+            }
+            $html .= '<tr>'
+                . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)($entry['ts'] ?? ''))) . '</td>'
+                . '<td><span class="ts-badge">' . self::esc((string)($entry['action'] ?? 'unknown')) . '</span></td>'
+                . '<td class="ts-mono ts-wrap">' . self::esc((string)($entry['filename'] ?? $entry['from_filename'] ?? '')) . '</td>'
+                . '<td class="ts-muted ts-wrap">' . self::esc(implode(' · ', $details)) . '</td>'
+                . '</tr>';
+        }
+        return $html . '</tbody></table>';
     }
 
     private static function listRow(array $row, ?string $csrf): string
@@ -183,9 +221,28 @@ final class PageView
         }
 
         $entry = $catalog->get($id);
-        $doc   = $catalog->document($id);
-        $xml   = TemplateSerializer::toXml($doc);
-        $validation = (new TemplateValidator())->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $opened = $catalog->open($id);
+        $doc    = $opened['document'];
+        $raw    = $opened['raw'];
+        $parseError = $opened['error'];
+
+        // A malformed file is shown as raw source so it can be repaired. The
+        // DOM model and summary are omitted: there is nothing trustworthy to
+        // summarise, and pretending otherwise would hide the problem.
+        $xml = $doc !== null ? TemplateSerializer::toXml($doc) : (string)$raw['bytes'];
+        $validation = $doc !== null
+            ? Factory::validator()->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY)
+            : [
+                'valid'    => false,
+                'profile'  => TemplateValidator::PROFILE_COMPATIBILITY,
+                'errors'   => [[
+                    'code'    => 'malformed-xml',
+                    'message' => $parseError !== null ? $parseError->getMessage() : 'The file could not be parsed.',
+                    'field'   => 'xml',
+                ]],
+                'warnings' => [],
+                'policy'   => '',
+            ];
 
         $writable = (bool)$entry['writable'];
         $backups  = $backup->list($id);
@@ -196,7 +253,8 @@ final class PageView
         $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
             . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
-            . ($doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
+            . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
+            . ($doc === null ? ' <span class="ts-badge ts-badge-warn">invalid XML</span>' : '')
             . '</h2>';
         $html .= '<p class="ts-muted ts-mono">' . self::esc((string)$entry['filename'])
             . ' &middot; revision ' . self::esc(substr((string)$entry['revision'], 0, 12)) . '&hellip;'
@@ -210,7 +268,14 @@ final class PageView
             $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so modifying actions are disabled on this page.</p>';
         }
 
-        $html .= self::summaryTable($entry, $doc);
+        if ($doc === null) {
+            $html .= '<p class="ts-note ts-note-warn">This file is not well-formed XML. It is shown as raw source '
+                . 'so you can repair it; saving is blocked until it parses and validates again.</p>';
+        }
+
+        if ($doc !== null) {
+            $html .= self::summaryTable($entry, $doc);
+        }
 
         if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
             $html .= self::issueList($validation['errors'], $validation['warnings']);
@@ -229,7 +294,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="validate">Validate</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="validate"' . ($csrf === null ? ' disabled' : '') . '>Validate</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
         $html .= '</div>';
@@ -316,6 +381,10 @@ final class PageView
         }
 
         $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
+            . '<label class="ts-label" for="ts-import">Import an existing .xml (optional)</label>'
+            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'
+            . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
+            . 'It is validated on the server first.</p>'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
             . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" '
             . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'

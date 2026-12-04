@@ -132,6 +132,44 @@
     });
   }
 
+  // Import: read the picked .xml locally and put it in the editor. Nothing is
+  // uploaded here; Create validates and writes it server-side.
+  var importInput = document.getElementById('ts-import');
+  if (importInput) {
+    importInput.addEventListener('change', function () {
+      var file = importInput.files && importInput.files[0];
+      if (!file) {
+        return;
+      }
+      if (file.size > 2097152) {
+        setFlash('That file is larger than the 2 MiB limit.', 'error');
+        importInput.value = '';
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var form = document.getElementById('ts-new');
+        if (!form) {
+          return;
+        }
+        form.elements.xml.value = String(reader.result || '');
+        var suggested = String(file.name || 'imported.xml').replace(/[^A-Za-z0-9._ -]/g, '-');
+        if (!/\.xml$/i.test(suggested)) {
+          suggested += '.xml';
+        }
+        if (!/^[A-Za-z0-9]/.test(suggested)) {
+          suggested = 'imported-' + suggested;
+        }
+        form.elements.filename.value = suggested.slice(0, 68);
+        setFlash('Loaded ' + file.name + '. Review it, then press Create.', 'ok');
+      };
+      reader.onerror = function () {
+        setFlash('That file could not be read.', 'error');
+      };
+      reader.readAsText(file);
+    });
+  }
+
   root.addEventListener('click', function (event) {
     var button = event.target.closest('[data-action]');
     if (!button) {

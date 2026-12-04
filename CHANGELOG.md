@@ -4,6 +4,28 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Added — Phase 1 completion (review pass 2)
+- Malformed templates now open in the editor as raw source instead of an
+  error page: `TemplateCatalog::open()` tolerates parse failures only,
+  the UI flags `malformed-xml`, and Save stays available so the file can
+  be repaired. `get` returns `model: null` plus `parseError`.
+- `activity` API action (`AuditLog::tail()`) and a "Recent activity" panel
+  on the list view. Entries are re-whitelisted on read; Config values are
+  never written to the log.
+- New-template view accepts an `.xml` file picker. The browser reads the
+  file into the editor, and `create` validates and writes it — no upload
+  endpoint, no temporary server file.
+- Validate is disabled when no CSRF token is available (it is a POST).
+- `create`/`duplicate` repeat the filename-uniqueness check inside the
+  pre-rename verifier, narrowing the overwrite race on a concurrent
+  create.
+
+### Verified locally (review pass 2)
+- `php tests/run.php` — 310/310 assertions, exit 0 (PHP 8.4.1).
+- Headless Chrome: list + activity panel, malformed-source editor, import
+  picker — no overlap, no notices.
+- `node --check assets/js/app.js` passes.
+
 ### Added — Phase 1 API and UI
 - `src/Api/Router.php` — 10 actions: `list`, `get`, `export`, `validate`,
   `backups`, `create`, `save`, `duplicate`, `delete`, `restore`. Plain

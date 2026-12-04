@@ -8,14 +8,23 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 
 - Transport: `TemplateStudio.page?format=json&action=…` (always works) or
   `api.php?format=json&action=…` (direct). Both are form-encoded.
-- Reads: `list`, `get`, `export`, `backups` (`GET` or `POST`).
+- Reads: `list`, `get`, `export`, `backups`, `activity` (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore` (`POST` only).
 - Extra: `validate` (`POST`, returns validation instead of saving).
 - Every mutation requires a valid `csrf_token`; failures return
   `401 UNAUTHORIZED` and change nothing.
+- `get` on a malformed file returns `model: null`, a `malformed-xml`
+  validation error and a `parseError` message instead of failing, so the
+  editor can offer a repair path. `export` remains byte-exact.
+- `activity` returns the newest audit-log entries, re-whitelisted on read
+  (`ts`, `action`, `origin`, `filename`, `from_filename`, `profile`,
+  `backup`, `revision`). Config values are never logged in the first place.
 
-Implemented: all endpoints above except ZIP export/import and settings.
-Not implemented: `POST /import/xml`, `POST /export/zip`, `GET/PUT /settings`,
+Implemented: every endpoint above except ZIP export, diff and settings.
+XML import is a UI flow (file picker reads locally, then `create` validates
+and writes); no separate upload endpoint exists, so no file ever lands in a
+temporary server directory.
+Not implemented: `POST /export/zip`, `GET/PUT /settings`,
 `GET /templates/{id}/diff/{backupId}`.
 
 ## 1. General

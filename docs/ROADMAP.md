@@ -13,7 +13,8 @@ User-template directory is correctly identified and permission-tested.
 
 ## Phase 1 --- MVP Template Manager
 
-Status (2026-12-05): backend service layer done, UI and endpoints pending.
+Status (2026-12-05): Phase 1 is implemented end to end; on-device
+verification of the page, CSRF token and install/uninstall is still pending.
 
 | Feature | Status |
 | --- | --- |
@@ -21,13 +22,14 @@ Status (2026-12-05): backend service layer done, UI and endpoints pending.
 | Catalog: list, search, origin tagging, stable ID, revision | done (service) |
 | Parser / serializer with unknown-node preservation | done |
 | Syntax + semantic validation (basic/compatibility/strict) | done |
-| Automatic/manual backup, retention, restore | done (service) |
+| Automatic/manual backup, retention, restore | done (service + UI) |
 | Create / edit / duplicate / delete with revision checks | done (service + UI) |
-| Operation log with secret redaction | done |
+| Operation log with secret redaction | done (service + recent-activity panel) |
 | Dashboard counts, list UI, search | done (basic) |
-| Source-mode editor with validate/save | done |
-| JSON API (list/get/export/validate/create/save/duplicate/delete/backups/restore) | done |
-| Visual builder, XML import, ZIP export, diff, batch ops | not built |
+| Source-mode editor with validate/save, malformed-file recovery | done |
+| JSON API (list/get/export/validate/backups/activity/create/save/duplicate/delete/restore) | done |
+| XML import (file picker → create) and single-file export | done |
+| Visual builder, ZIP export, diff, batch ops | not built |
 
 Features: - Dashboard (counts, recent changes, quick actions) - List and
 search templates - Read-only listing of system templates with origin
