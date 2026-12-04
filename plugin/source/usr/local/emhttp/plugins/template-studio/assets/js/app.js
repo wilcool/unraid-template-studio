@@ -1,9 +1,15 @@
 /*
  * Template Studio — UI actions.
  *
- * Everything goes through the page URL with `format=json`, so it works even
- * if the WebGUI does not execute PHP inside the plugin directory directly.
- * All mutations send the CSRF token as a form field, as Unraid requires.
+ * Every request goes to api.php, never to the page URL. Unraid routes
+ * "/Tools/..." through webGui/template.php, which writes the whole page layout
+ * before evaluating the page body, so a JSON envelope produced there arrives
+ * wrapped in an HTML document; reading it as JSON failed on every call and the
+ * UI could only report "Network or server error". A .php file is served by
+ * php-fpm on its own, with no layout around it.
+ *
+ * Mutations send the CSRF token twice: as the form field Unraid's prepend
+ * requires (and then removes), and as X-TS-CSRF, which the plugin re-verifies.
  * No dependencies; all user-supplied text is inserted via textContent.
  */
 (function () {
@@ -15,25 +21,23 @@
   }
 
   var csrf = root.getAttribute('data-csrf') || '';
-  var flash = document.getElementById('ts-flash');
-  var flashLocal = document.getElementById('ts-flash-local');
+  var api = root.getAttribute('data-api') || '/plugins/template-studio/api.php';
 
-  // Two targets on purpose: the header flash is visible from the top of the
-  // page, the local one sits next to the field buttons. Without the local
-  // copy a click looked like it did nothing while the message appeared far
-  // above, off screen.
-  function paint(el, message, kind) {
-    if (!el) {
-      return;
-    }
-    el.textContent = message || '';
-    el.className = (el === flashLocal ? 'ts-flash ts-flash-local' : 'ts-flash')
-      + (kind ? ' ts-flash-' + kind : '');
-  }
+  // Two kinds of target on purpose: the header flash is visible from the top of
+  // the page, the local ones sit next to the field buttons and next to the
+  // source buttons. Without the local copies a click looked like it did
+  // nothing while the message appeared far above, off screen.
+  var flashes = Array.prototype.map.call(root.querySelectorAll('.ts-flash'), function (el) {
+    return { el: el, local: el.classList.contains('ts-flash-local') };
+  });
 
   function setFlash(message, kind) {
-    paint(flash, message, kind);
-    paint(flashLocal, message, kind);
+    flashes.forEach(function (target) {
+      var el = target.el;
+      el.textContent = message || '';
+      el.className = (target.local ? 'ts-flash ts-flash-local' : 'ts-flash')
+        + (kind ? ' ts-flash-' + kind : '');
+    });
   }
 
   // All navigation goes through an absolute path. A query-only href such as
@@ -82,27 +86,47 @@
       body.set(key, params[key]);
     });
 
-    // Absolute path for the same reason as go(): the request must not be
-    // resolved against a URL the link guard may have rewritten.
-    fetch(window.location.pathname + '?format=json&action=' + encodeURIComponent(action), {
+    var headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+    if (csrf) {
+      // Unraid's prepend validates csrf_token on every POST and then unsets it,
+      // so the endpoint has nothing left to compare; this header is its copy.
+      headers['X-TS-CSRF'] = csrf;
+    }
+
+    fetch(api + '?action=' + encodeURIComponent(action), {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      headers: headers,
       body: body.toString()
     }).then(function (response) {
-      return response.json().then(function (json) {
+      // Read the body as text first: an expired session redirects to the login
+      // page and a PHP failure returns HTML, which response.json() would only
+      // report as a syntax error.
+      return response.text().then(function (text) {
+        var json = null;
+        try {
+          json = JSON.parse(text);
+        } catch (e) {
+          json = null;
+        }
         return { response: response, json: json };
       });
     }).then(function (result) {
-      if (!result.json || result.json.ok !== true) {
-        var error = (result.json && result.json.error) || {};
+      if (!result.json) {
+        setFlash('The server answered with HTTP ' + result.response.status
+          + ' and no JSON. If this page has been open a while, reload it '
+          + '(the session may have expired); otherwise check the Unraid log.', 'error');
+        return;
+      }
+      if (result.json.ok !== true) {
+        var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
         return;
       }
       onSuccess(result.json.data || {});
     }).catch(function () {
-      setFlash('Network or server error. Check the Unraid log.', 'error');
+      setFlash('Network error: the request could not be sent. Check the Unraid log.', 'error');
     });
   }
 
@@ -155,6 +179,8 @@
       byConfig[id].attributes[attribute] = input.value;
     });
 
+    // Only entries that already exist have an id in the document. A card added
+    // in the browser is not part of the order list: the server appends it.
     Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
       payload.order.push(entry.getAttribute('data-config-entry'));
     });
@@ -163,30 +189,46 @@
       payload.remove.push(entry.getAttribute('data-config-entry'));
     });
 
-    // Queued entries come from the list built with "Add to list". The four
-    // inputs below are only the draft for the next entry, so adding a second
-    // one never overwrites the first.
-    payload.add = pendingAdds.map(function (entry) {
-      return { attributes: entry };
-    });
+    payload.add = newEntries(form);
     return payload;
   }
 
-  function fieldsRequest(action) {
-    var form = document.getElementById('ts-fields');
-    if (!form) {
-      return null;
-    }
-    var revisionInput = document.querySelector('#ts-editor [name="revision"]');
-    return {
-      id: form.getAttribute('data-id') || '',
-      revision: revisionInput ? revisionInput.value : '',
-      fields: JSON.stringify(fieldsPayload(form))
-    };
+  /** Config cards added in the browser, in the order they appear. */
+  function newEntries(form) {
+    var entries = [];
+    Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), function (card) {
+      var entry = {};
+      Array.prototype.forEach.call(card.querySelectorAll('[data-new]'), function (input) {
+        if (input.value !== '') {
+          entry[input.getAttribute('data-new')] = input.value;
+        }
+      });
+      entries.push(entry);
+    });
+    return entries;
   }
 
-  // Entries staged with "Add to list", in the order they will be appended.
-  var pendingAdds = [];
+  // A new card needs the two attributes the server refuses to invent. Checking
+  // here means the rest of the form is never sent as part of a change set that
+  // would be refused anyway.
+  function newEntriesValid(form) {
+    var cards = form.querySelectorAll('[data-new-entry]');
+    for (var i = 0; i < cards.length; i++) {
+      var name = cards[i].querySelector('[data-new="Name"]');
+      var target = cards[i].querySelector('[data-new="Target"]');
+      if (!name || name.value.trim() === '' || !target || target.value.trim() === '') {
+        if (cards[i].open === false) {
+          cards[i].open = true;
+        }
+        if (name) {
+          name.focus();
+        }
+        setFlash('A new entry needs a Name and a Target.', 'error');
+        return false;
+      }
+    }
+    return true;
+  }
 
   // The order the page was rendered with, so an untouched form is not saved.
   var originalOrder = (function () {
@@ -207,10 +249,26 @@
       && payload.add.length === 0;
   }
 
+  function fieldsRequest(action) {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return null;
+    }
+    var revisionInput = document.querySelector('#ts-editor [name="revision"]');
+    return {
+      id: form.getAttribute('data-id') || '',
+      revision: revisionInput ? revisionInput.value : '',
+      fields: JSON.stringify(fieldsPayload(form))
+    };
+  }
+
   function applyFields() {
     var form = document.getElementById('ts-fields');
     var params = fieldsRequest('apply');
     if (!params || !form) {
+      return;
+    }
+    if (!newEntriesValid(form)) {
       return;
     }
     if (nothingChanged(fieldsPayload(form))) {
@@ -225,8 +283,12 @@
 
   // Dry run: no backup, no write. Shows the XML that Apply would produce.
   function previewFields() {
+    var form = document.getElementById('ts-fields');
     var params = fieldsRequest('preview');
-    if (!params) {
+    if (!form || !params) {
+      return;
+    }
+    if (!newEntriesValid(form)) {
       return;
     }
     var panel = document.getElementById('ts-preview');
@@ -270,61 +332,64 @@
     });
   }
 
-  // Queue drafting. "Add to list" stages the draft entry and clears the
-  // inputs, so a second entry no longer overwrote the first.
-  function renderAddList() {
-    var list = document.getElementById('ts-add-list');
-    if (!list) {
+  /* ---------- config entries: add, reorder, remove ---------- */
+
+  function updateConfigCount() {
+    var list = document.getElementById('ts-config-list');
+    var counter = root.querySelector('[data-config-count]');
+    if (!list || !counter) {
       return;
     }
-    list.textContent = '';
-    pendingAdds.forEach(function (entry, index) {
-      var item = document.createElement('li');
-      var label = document.createElement('span');
-      label.textContent = (entry.Type || 'Path') + ' \u00b7 ' + entry.Name + ' \u2192 ' + entry.Target
-        + (entry.Default ? ' (' + entry.Default + ')' : '');
-      var remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'ts-btn ts-btn-icon ts-btn-danger';
-      remove.setAttribute('data-add-remove', String(index));
-      remove.title = 'Remove from the queue';
-      remove.textContent = '\u00d7';
-      item.appendChild(label);
-      item.appendChild(remove);
-      list.appendChild(item);
-    });
-    list.hidden = pendingAdds.length === 0;
+    counter.textContent = '(' + list.children.length + ')';
+  }
+
+  // Keep the collapsed row readable while the card is being filled in.
+  function syncNewCard(card) {
+    var name = card.querySelector('[data-new="Name"]');
+    var target = card.querySelector('[data-new="Target"]');
+    var label = card.querySelector('.ts-config-name');
+    var shown = card.querySelector('[data-new-target]');
+    if (label) {
+      label.textContent = name && name.value.trim() !== '' ? name.value : '(new entry)';
+    }
+    if (shown) {
+      shown.textContent = target ? target.value : '';
+    }
   }
 
   function addEntry() {
-    var form = document.getElementById('ts-fields');
-    if (!form) {
+    var list = document.getElementById('ts-config-list');
+    var template = document.getElementById('ts-add-template');
+    if (!list || !template || !('content' in template) || !template.content.firstElementChild) {
       return;
     }
-    var entry = {};
-    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
-      if (input.value !== '') {
-        entry[input.getAttribute('data-add')] = input.value;
-      }
-    });
-    if (!entry.Name || !entry.Target) {
-      setFlash('An entry needs a Name and a Target before it can be queued.', 'error');
-      return;
+    var card = template.content.firstElementChild.cloneNode(true);
+    var mode = card.querySelector('[data-new="Mode"]');
+    // The template's Type starts at Path, whose documented Mode is rw.
+    if (mode) {
+      mode.value = 'rw';
     }
-    pendingAdds.push(entry);
-    renderAddList();
-    // Clear the draft but keep Type: adding several Variables in a row should
-    // not mean re-picking the type each time.
-    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
-      if (input.getAttribute('data-add') !== 'Type') {
-        input.value = '';
-      }
-    });
-    var name = form.querySelector('[data-add="Name"]');
+    list.appendChild(card);
+    card.open = true;
+    updateConfigCount();
+    var name = card.querySelector('[data-new="Name"]');
     if (name) {
       name.focus();
     }
-    setFlash('Queued "' + entry.Name + '". Add more, or press Apply fields.', 'ok');
+    if (card.scrollIntoView) {
+      card.scrollIntoView({ block: 'nearest' });
+    }
+    setFlash('Entry added after the last one. Fill it in, then press Apply fields.', 'ok');
+  }
+
+  function dropNewEntry(button) {
+    var card = button.closest('[data-new-entry]');
+    if (!card || !card.parentNode) {
+      return;
+    }
+    card.parentNode.removeChild(card);
+    updateConfigCount();
+    setFlash('New entry discarded. Nothing was written.');
   }
 
   // Reorder and remove only change the form; Apply persists them.
@@ -353,6 +418,7 @@
     var name = entry.querySelector('.ts-config-name');
     setFlash('"' + (name ? name.textContent : 'entry') + '" will be removed when you Apply.');
   }
+
   function saveEditor() {
     var params = editorParams();
     if (!params) {
@@ -382,6 +448,7 @@
       return;
     }
     target.textContent = '';
+    setFlash('Validating…');
     request('validate', { xml: params.xml }, function (data) {
       var result = data.validation || {};
       var summary = data.summary || {};
@@ -401,6 +468,7 @@
       if (list.childNodes.length) {
         target.appendChild(list);
       }
+      setFlash(result.valid ? 'Validation passed.' : 'Validation failed.', result.valid ? 'ok' : 'error');
     });
   }
 
@@ -456,6 +524,28 @@
     });
   }
 
+  // Live summary for a new card, and the Mode default that follows its Type.
+  root.addEventListener('input', function (event) {
+    var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
+    if (card) {
+      syncNewCard(card);
+    }
+  });
+  root.addEventListener('change', function (event) {
+    var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
+    if (!card) {
+      return;
+    }
+    if (event.target.getAttribute('data-new') === 'Type') {
+      var mode = card.querySelector('[data-new="Mode"]');
+      if (mode) {
+        mode.value = event.target.value === 'Path' ? 'rw'
+          : (event.target.value === 'Port' ? 'tcp' : '');
+      }
+    }
+    syncNewCard(card);
+  });
+
   root.addEventListener('click', function (event) {
     // Reorder and remove live inside <summary>; without this a click would
     // also toggle the entry open.
@@ -471,14 +561,10 @@
       removeEntry(removeButton);
       return;
     }
-    var addRemove = event.target.closest('[data-add-remove]');
-    if (addRemove) {
+    var dropButton = event.target.closest('[data-drop-new]');
+    if (dropButton) {
       event.preventDefault();
-      var index = parseInt(addRemove.getAttribute('data-add-remove'), 10);
-      if (!isNaN(index)) {
-        pendingAdds.splice(index, 1);
-        renderAddList();
-      }
+      dropNewEntry(dropButton);
       return;
     }
 

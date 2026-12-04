@@ -16,8 +16,8 @@ plugin/
   make-plg.sh                   regenerate the PLG from plugin/source
   build.sh                      build plugin/archive/template-studio.txz (real xz)
   source/usr/local/emhttp/plugins/template-studio/
-    TemplateStudio.page         entry page + JSON endpoint (format=json)
-    api.php                     direct JSON endpoint (same dispatcher)
+    TemplateStudio.page         entry page (HTML only)
+    api.php                     JSON + XML-download endpoint (same dispatcher)
     src/bootstrap.php           explicit require list (no autoloader)
     src/Config.php              fixed roots and limits
     src/Error/                  single exception type + API error codes
@@ -45,9 +45,8 @@ capturing output. Phase 1 services never emit output and never read
 
 ### Unraid page and packaging contract (verified on 7.4.1)
 
-These six rules broke the plugin on real hardware while every service-level
-test passed. `tests/suites/package.php` guards them.
-
+These rules broke the plugin on real hardware while every service-level test
+passed. `tests/suites/package.php` guards them.
 1. A `.page` body goes through Unraid's Markdown parser before `eval` unless
    the header sets `Markdown="false"`. A body that opens with `<?php` and
    never closes `?>` gets its opening tag HTML-escaped, so the browser
@@ -99,6 +98,31 @@ test passed. `tests/suites/package.php` guards them.
    (`/Tools/TemplateStudio?view=list`) and the guard returns early. The same
    applies to the `.plg` `<ENTITY launch>` value, which must not contain a
    space.
+7. The JSON API cannot live on the page URL. nginx routes every `/[A-Z]…`
+   request through `try_files $uri /webGui/template.php$is_args$args`, and
+   `template.php` includes `DefaultPageLayout.php`, which writes the page
+   chrome and only then evals the body. Anything the body echoes is therefore
+   embedded in an HTML document: `GET /Tools/TemplateStudio?format=json&action=list`
+   answered `200 text/html` with 213 KB of layout, so `response.json()` threw
+   and every button reported "Network or server error". Use
+   `Config::API_PATH` (`/plugins/template-studio/api.php`); nginx hands a real
+   `.php` file straight to php-fpm and the envelope is the whole body. This
+   also applies to `export`: a download link on the page URL cannot set
+   `Content-Disposition` at all, because the headers are already sent.
+8. A POST needs the CSRF token **twice**. `webGui/include/local_prepend.php`
+   validates `csrf_token` (form field or `X-CSRF-Token`) on every POST and then
+   `unset()`s both, so the plugin's own re-verification always saw nothing and
+   answered `401 UNAUTHORIZED` — while CLI harnesses, which never go through
+   the prepend, passed. Send the field (Unraid requires it) plus `X-TS-CSRF`
+   (the plugin's copy, read by `Csrf::provided()`).
+9. Store timestamps as UTC ISO-8601 (audit log, revisions) and **render** them
+   with `date()`. Unraid's prepend calls
+   `date_default_timezone_set(substr(readlink('/etc/localtime'), 20))`, so
+   `date()` is already the timezone set in Settings → Date and Time. Printing
+   the stored string with a literal " UTC" suffix showed the wrong clock on
+   every server that is not on UTC.
+
+Ten rules in total; `tests/suites/package.php` guards all of them.
 
 The `source/` tree mirrors the install target one-to-one:
 `plugin/source/usr/local/emhttp/plugins/template-studio/` is copied to

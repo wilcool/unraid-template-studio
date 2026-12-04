@@ -15,11 +15,27 @@ final class Csrf
 {
     public const FIELD = 'csrf_token';
 
+    /**
+     * Second copy of the token, in a header Unraid's prepend does not touch.
+     *
+     * webGui/include/local_prepend.php validates `csrf_token` on every POST and
+     * then *unsets* both the form field and X-CSRF-Token before the plugin runs,
+     * so re-verifying here always failed with a bare form field (401 on every
+     * mutation over real HTTP, while CLI tests passed because they never go
+     * through the prepend). The UI therefore sends the token in this header as
+     * well: Unraid consumes the standard one, this one is ours to check.
+     */
+    public const HEADER = 'X-TS-CSRF';
+
     private const VAR_INI = '/var/local/emhttp/var.ini';
 
     /** @param array<string,mixed> $post */
     public static function provided(array $post): ?string
     {
+        $header = $_SERVER['HTTP_X_TS_CSRF'] ?? null;
+        if (is_string($header) && $header !== '') {
+            return $header;
+        }
         $token = $post[self::FIELD] ?? null;
         return is_string($token) && $token !== '' ? $token : null;
     }

@@ -93,7 +93,19 @@ ok('all documented attributes are exposed', str_contains($page, 'data-attribute=
     && str_contains($page, 'data-attribute="Display"')
     && str_contains($page, 'data-attribute="Mask"')
     && str_contains($page, 'data-attribute="Mode"'));
-ok('the page offers adding an entry', str_contains($page, 'data-add="Name"'));
+ok('the page offers adding an entry', str_contains($page, 'data-action="add-entry"'));
+// A new entry is cloned from a <template> that is already an ordinary Config
+// card, so it cannot be sized differently from the entries around it and it
+// lands after the last one instead of in a separate "add" panel.
+ok('the new-entry skeleton is a Config card', str_contains($page, 'id="ts-add-template"')
+    && str_contains($page, 'class="ts-config ts-config-added"'));
+ok('the skeleton carries the addable attributes', str_contains($page, 'data-new="Name"')
+    && str_contains($page, 'data-new="Target"'));
+ok('the separate add-form grid is gone', !str_contains($page, 'ts-add-form'));
+ok('the script is told where the API lives', str_contains($page, 'data-api="/plugins/template-studio/api.php"'));
+ok('the download link is not the page URL', str_contains($page, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
+ok('the source buttons have a local flash target', str_contains($page, 'id="ts-flash-editor"'));
+ok('timestamps are not labelled UTC', !str_contains($page, '(UTC)'));
 ok('no PHP warning on the page', !preg_match('/(Warning|Notice|Deprecated|Fatal error)\b/', $page));
 
 /* preview: a dry run must not write or back up */

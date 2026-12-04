@@ -191,7 +191,7 @@ final class PageView
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
             . '<table class="ts-table ts-activity"><thead><tr>'
-            . '<th>Time (UTC)</th><th>Action</th><th>Template</th><th>Details</th>'
+            . '<th>Time</th><th>Action</th><th>Template</th><th>Details</th>'
             . '</tr></thead><tbody>';
         foreach ($entries as $entry) {
             $details = [];
@@ -236,7 +236,7 @@ final class PageView
             $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">Edit</a>';
         }
         $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . $disabled . '>Duplicate</button>';
-        $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
+        $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         if ($writable) {
             $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
                 . ' data-id="' . self::esc($id) . '"'
@@ -335,13 +335,17 @@ final class PageView
             . self::esc($xml) . '</textarea>'
             . '</form>';
 
+        // Feedback next to the source buttons as well: the header flash sits at
+        // the top of the page, so a click on Save/Validate while scrolled to the
+        // source looked like a dead button.
+        $html .= '<div id="ts-flash-editor" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>';
         $html .= '<div class="ts-actions">';
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
         $html .= '<button class="ts-btn" type="button" data-action="validate"' . ($csrf === null ? ' disabled' : '') . '>Validate</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
-        $html .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
+        $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
 
@@ -349,11 +353,11 @@ final class PageView
         if ($backups === []) {
             $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
         } else {
-            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created (UTC)</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
             foreach ($backups as $item) {
                 $html .= '<tr><td class="ts-mono">' . self::esc((string)$item['name']) . '</td>'
                     . '<td>' . self::esc(self::bytes((int)$item['size'])) . '</td>'
-                    . '<td class="ts-nowrap">' . self::esc(gmdate('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
+                    . '<td class="ts-nowrap">' . self::esc(date('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
                     . '<td class="ts-actions-col"><button class="ts-btn" type="button" data-action="restore"'
                     . ' data-id="' . self::esc($id) . '"'
                     . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button></td></tr>';
@@ -463,56 +467,48 @@ final class PageView
             . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
 
         $configs = $doc->configs();
-        if ($configs !== []) {
-            $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted">(' . count($configs) . ')</span></h4>'
-                . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
-                . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
-                . '<div class="ts-config-list">';
-            foreach ($configs as $config) {
-                $cid = self::esc($config->id);
-                $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
-                    . '<summary>'
-                        . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
-                        . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
-                        . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
-                        . '<span class="ts-config-tools">'
-                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
-                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
-                            . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
-                        . '</span>'
-                    . '</summary>'
-                    . '<div class="ts-config-body">'
-                        . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
-                        . self::configInput('Target', $cid, $config->target, 200, $disabled)
-                        . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
-                        . self::configInput('Default', $cid, $config->default, 500, $disabled)
-                        . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
-                        . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
-                        . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
-                        . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
-                    . '</div></details>';
-            }
-            $html .= '</div>';
+        $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted" data-config-count>(' . count($configs) . ')</span></h4>'
+            . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
+            . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
+            // Always rendered, even with zero entries: new entries are appended
+            // here, so a template without Configs must still have the container.
+            . '<div class="ts-config-list" id="ts-config-list">';
+        foreach ($configs as $config) {
+            $cid = self::esc($config->id);
+            $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
+                . '<summary>'
+                    . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
+                    . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
+                    . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
+                    . '<span class="ts-config-tools">'
+                        . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
+                    . '</span>'
+                . '</summary>'
+                . '<div class="ts-config-body">'
+                    . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
+                    . self::configInput('Target', $cid, $config->target, 200, $disabled)
+                    . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
+                    . self::configInput('Default', $cid, $config->default, 500, $disabled)
+                    . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
+                    . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                    . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                    . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
+                . '</div></details>';
         }
+        $html .= '</div>';
 
-        // New entries are queued in the page, not applied one at a time: the
-        // list below holds everything staged, and Apply sends the whole queue.
-        // Without this a second entry overwrote the first because both read
-        // from the same four inputs.
-        $html .= '<details class="ts-config ts-config-new"><summary>Add entries</summary>'
-            . '<div class="ts-config-body ts-add-form">'
-                . self::addSelect('Type', TemplateEditor::TYPES, 'Path', $disabled)
-                . self::addInput('Name', '', 120, $disabled)
-                . self::addInput('Target', '', 200, $disabled)
-                . self::addInput('Default', '', 500, $disabled)
-            . '</div>'
-            . '<div class="ts-add-actions">'
-                . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add to list</button>'
-                . '<span class="ts-muted">Queued entries are created when you press Apply fields; add as many as you need. '
-                . 'Mode defaults to rw for a Path and tcp for a Port, Display to always, Required and Mask to false.</span>'
-            . '</div>'
-            . '<ul id="ts-add-list" class="ts-add-list" hidden></ul>'
-            . '</details>';
+        // A new entry is not a separate "add" form: pressing the button clones
+        // the template below into the list above, after the last existing
+        // entry. It is an ordinary card, same markup and same width, and Apply
+        // sends every card that carries data-new-entry.
+        $html .= '<div class="ts-actions ts-add-actions">'
+            . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add an entry</button>'
+            . '<span class="ts-muted">The new entry is added after the last one and written when you press Apply fields. '
+            . 'Mode defaults to rw for a Path and tcp for a Port.</span>'
+            . '</div>';
+        $html .= self::newEntryTemplate($disabled);
 
         $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
             . '<div class="ts-actions">'
@@ -562,22 +558,58 @@ final class PageView
             . $options . '</select></label>';
     }
 
-    private static function addInput(string $field, string $value, int $max, string $disabled): string
+    /**
+     * Skeleton for one new Config entry, cloned into the list by app.js.
+     *
+     * It reuses the same `<details class="ts-config">` card as an existing
+     * entry, so a new row cannot look different from the ones around it, and it
+     * carries `data-new="<Attribute>"` instead of `data-config` so the change
+     * set can tell an added entry from an edited one. Name is editable here
+     * (an existing entry keeps its Name in the summary because the parser
+     * derives the id from Name + Target).
+     *
+     * Inside <template> the markup is inert: nothing renders, nothing is
+     * submitted, and the ids/names are not registered in the document.
+     */
+    private static function newEntryTemplate(string $disabled): string
     {
-        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
-            . '<input class="ts-input" type="text" data-add="' . self::esc($field) . '" maxlength="' . $max . '"'
-            . ' value="' . self::esc($value) . '"' . $disabled . '></label>';
-    }
+        $input = static function (string $attribute, int $max, bool $wide = false) use ($disabled): string {
+            return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"><span>' . self::esc($attribute) . '</span>'
+                . '<input class="ts-input" type="text" data-new="' . self::esc($attribute) . '"'
+                . ' maxlength="' . $max . '" value=""' . $disabled . '></label>';
+        };
+        $select = static function (string $attribute, array $allowed, string $current) use ($disabled): string {
+            $options = '';
+            foreach ($allowed as $value) {
+                $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+                    . self::esc($value) . '</option>';
+            }
+            return '<label class="ts-field"><span>' . self::esc($attribute) . '</span>'
+                . '<select class="ts-input" data-new="' . self::esc($attribute) . '"' . $disabled . '>'
+                . $options . '</select></label>';
+        };
 
-    private static function addSelect(string $field, array $allowed, string $current, string $disabled): string
-    {
-        $options = '';
-        foreach ($allowed as $value) {
-            $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
-                . self::esc($value) . '</option>';
-        }
-        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
-            . '<select class="ts-input" data-add="' . self::esc($field) . '"' . $disabled . '>' . $options . '</select></label>';
+        return '<template id="ts-add-template">'
+            . '<details class="ts-config ts-config-added" data-new-entry="1" open>'
+            . '<summary>'
+                . '<span class="ts-config-name">(new entry)</span>'
+                . '<span class="ts-badge ts-badge-user">new</span>'
+                . '<span class="ts-mono ts-muted" data-new-target></span>'
+                . '<span class="ts-config-tools">'
+                    . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-drop-new title="Remove this new entry"' . $disabled . '>&times;</button>'
+                . '</span>'
+            . '</summary>'
+            . '<div class="ts-config-body">'
+                . $input('Name', 120)
+                . $select('Type', TemplateEditor::TYPES, 'Path')
+                . $input('Target', 200)
+                . $input('Mode', 20)
+                . $input('Default', 500)
+                . $select('Display', TemplateEditor::DISPLAYS, 'always')
+                . $select('Required', TemplateEditor::BOOLEANS, 'false')
+                . $select('Mask', TemplateEditor::BOOLEANS, 'false')
+                . $input('Description', 200, true)
+            . '</div></details></template>';
     }
     private static function newView(?string $csrf): string
     {
@@ -630,7 +662,7 @@ final class PageView
 
     private static function shell(string $body, ?string $csrf, string $view): string
     {
-        $html  = '<div id="ts-app" class="ts" data-csrf="' . self::esc($csrf ?? '') . '">';
+        $html  = '<div id="ts-app" class="ts" data-csrf="' . self::esc($csrf ?? '') . '" data-api="' . self::esc(Config::API_PATH) . '">';
         $html .= '<header class="ts-head">';
         $html .= '<h1 class="ts-h1">Template Studio</h1>';
         $html .= '<nav class="ts-nav">'
@@ -713,6 +745,18 @@ final class PageView
         return Config::PAGE_PATH . '?' . implode('&', $pairs);
     }
 
+    /**
+     * Download URL for the byte-exact source of one template.
+     *
+     * Must not point at the page: that URL is rendered through template.php and
+     * the browser would receive an HTML page instead of the file, and
+     * Content-Disposition could not be set at all (headers already sent).
+     */
+    private static function exportUrl(string $id): string
+    {
+        return Config::API_PATH . '?action=export&id=' . rawurlencode($id);
+    }
+
     private static function statusClass(string $status): string
     {
         return match ($status) {
@@ -722,12 +766,20 @@ final class PageView
         };
     }
 
+    /**
+     * Timestamps are stored as UTC ISO-8601 (audit log, file mtimes) and shown
+     * in the server's own timezone: Unraid's prepend calls
+     * date_default_timezone_set() from /etc/localtime, so date() already speaks
+     * the timezone Settings → Date and Time shows. Labelling the output "UTC"
+     * while the server is set to anything else made every time look wrong.
+     */
     private static function formatIso(string $iso): string
     {
         if ($iso === '') {
             return '';
         }
-        return str_replace('T', ' ', substr($iso, 0, 16)) . ' UTC';
+        $stamp = strtotime($iso);
+        return $stamp === false ? $iso : date('Y-m-d H:i', $stamp);
     }
 
     private static function bytes(int $bytes): string

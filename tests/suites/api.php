@@ -446,12 +446,23 @@ TsTest::ok('the field editor carries config ids for editing', str_contains($edit
 TsTest::ok('every container field records its original value', substr_count($editFieldsPage, 'data-original=') >= 12);
 TsTest::ok('the field editor offers ordering and preview', str_contains($editFieldsPage, 'data-move="up"')
     && str_contains($editFieldsPage, 'data-action="preview"'));
-// Entries are queued so a second one does not overwrite the first, and the
-// confirmation dialog must be in the page (a browser confirm cannot be styled
-// and blocks the WebGUI).
-TsTest::ok('the add form stages entries in a queue', str_contains($editFieldsPage, 'id="ts-add-list"')
-    && str_contains($editFieldsPage, 'data-action="add-entry"'));
+// A new entry is not a separate "add" form any more: pressing the button
+// clones a full Config card (from <template>) into the list, so it looks and
+// measures exactly like the entries around it and appears after the last one.
+TsTest::ok('the add action targets the entry list, not a separate form', str_contains($editFieldsPage, 'data-action="add-entry"')
+    && str_contains($editFieldsPage, 'id="ts-config-list"'));
+TsTest::ok('the new-entry skeleton is a Config card, not a second grid', str_contains($editFieldsPage, 'id="ts-add-template"')
+    && str_contains($editFieldsPage, 'class="ts-config ts-config-added"')
+    && !str_contains($editFieldsPage, 'ts-add-form'));
+TsTest::ok('the skeleton carries every editable attribute', substr_count($editFieldsPage, 'data-new="') >= 9);
+TsTest::ok('the skeleton is not part of the submitted document', !preg_match('/data-new-entry="[^"]*"\s+data-config-entry=/', $editFieldsPage));
 TsTest::ok('field feedback has a local flash target', str_contains($editFieldsPage, 'id="ts-flash-local"'));
+TsTest::ok('the source buttons have their own flash target', str_contains($editFieldsPage, 'id="ts-flash-editor"'));
+// The API cannot live on the page URL: nginx routes /Tools/... through
+// webGui/template.php, which writes the page layout before the body is
+// evaluated, so a JSON envelope arrives inside an HTML document.
+TsTest::ok('the page exposes the API path to the script', str_contains($editFieldsPage, 'data-api="/plugins/template-studio/api.php"'));
+TsTest::ok('the download link points at the API, not the page', str_contains($editFieldsPage, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
 TsTest::ok('the page renders an in-page confirm dialog', str_contains($editFieldsPage, 'id="ts-dialog"'));
 // Every link must be absolute, or Unraid's link guard opens a new window.
 TsTest::ok('the edit page emits only absolute internal links', !preg_match('/href="\?/', $editFieldsPage));

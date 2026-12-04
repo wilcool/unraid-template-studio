@@ -14,10 +14,10 @@ Markdown="false"
  * Putting Menu="Tools" here instead produces no card at all, and evaluates
  * this whole UI at the bottom of the Tools overview.
  *
- * Serves both the HTML UI and, when `format=json` is present, the JSON API.
- * Sharing one URL means the UI does not depend on PHP being executed inside
- * the plugin directory by the WebGUI (an on-device assumption we cannot
- * verify off-device). `api.php` remains available for direct calls.
+ * Renders the HTML UI only. The JSON API and the XML download live on
+ * api.php: nginx sends "/Tools/..." to webGui/template.php, which writes the
+ * page layout before evaluating this body, so any response produced here is
+ * wrapped in HTML. A direct .php request has no layout around it.
  *
  * Page files stay at the plugin root because Unraid's menu scanner looks for
  * *.page at the top level. All logic lives under src/.
@@ -33,10 +33,5 @@ Markdown="false"
  */
 $tsRoot = rtrim((string)($docroot ?? '/usr/local/emhttp'), '/') . '/plugins/template-studio';
 require_once $tsRoot . '/src/bootstrap.php';
-
-if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
-    \TemplateStudio\Api\Endpoint::run();
-    return;
-}
 
 echo \TemplateStudio\Ui\PageView::render($_GET, \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null));

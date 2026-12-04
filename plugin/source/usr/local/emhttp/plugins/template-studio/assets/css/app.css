@@ -92,15 +92,23 @@
 .ts-activity td { font-size: 12px; }
 .ts-activity th { font-size: 12px; }
 
+/* Buttons and button-shaped links must look identical: Download, Edit and
+   Cancel are <a class="ts-btn">, and the browser's own anchor box (inline,
+   content-box, baseline-aligned) did not match a <button>'s. inline-flex +
+   box-sizing + a fixed min-height makes both the same object. */
 .ts-btn {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 28px;
   padding: 3px 9px;
   border: 1px solid rgba(128, 128, 128, .5);
   border-radius: 4px;
   background: transparent;
   color: inherit;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -219,7 +227,7 @@
 
 .ts-textarea[readonly] { opacity: .8; }
 
-.ts-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.ts-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 
 .ts-issues {
   border: 1px solid rgba(208, 139, 31, .5);
@@ -372,6 +380,7 @@
 
 .ts-btn-icon {
   min-width: 26px;
+  min-height: 24px;
   height: 24px;
   padding: 0 6px;
   font-size: 12px;
@@ -393,10 +402,17 @@
   border-top: 1px solid rgba(128, 128, 128, .2);
 }
 
-/* The add form has four inputs and no Description, so it fills its row
-   instead of leaving Default alone on a second line. */
-.ts-config-body.ts-add-form {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+/* A new entry is the same card as an existing one, cloned from <template>.
+   The accent is drawn with an inset shadow, not a thicker border: a 3px
+   border would make the inner grid 2px narrower than every other card's, which
+   is exactly the misalignment a new row must not have. */
+.ts-config-added {
+  box-shadow: inset 3px 0 0 rgba(47, 127, 209, .7);
+}
+
+.ts-add-actions {
+  flex-basis: 100%;
+  margin-top: 8px;
 }
 
 .ts-config-body .ts-field {
@@ -425,8 +441,10 @@
   text-decoration: line-through;
 }
 
-.ts-config-new > summary {
-  font-weight: 600;
+/* A not-yet-saved entry: the row reads "new entry" until a Name is typed. */
+.ts-config-added > summary .ts-config-name {
+  font-style: italic;
+  opacity: .75;
 }
 
 /* Preview: the XML Apply would write, plus the issues it would report. */
@@ -480,40 +498,6 @@
 .ts-flash-local:empty {
   min-height: 0;
   margin: 0;
-}
-
-/* Staged Config entries, in the order Apply will append them. */
-.ts-add-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 10px;
-}
-
-.ts-add-list {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.ts-add-list[hidden],
-.ts-add-list:empty {
-  display: none;
-}
-
-.ts-add-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 4px 8px;
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 4px;
-  font-size: 12px;
 }
 
 /* In-page confirmation. Canvas/CanvasText follow the OS colour scheme, so the

@@ -34,6 +34,19 @@ final class Config
      */
     public const PAGE_PATH = '/Tools/TemplateStudio';
 
+    /**
+     * Absolute WebGUI path of the JSON/export endpoint.
+     *
+     * The page URL cannot carry the API. nginx routes every "/Xxx/..." request
+     * to webGui/template.php (`try_files $uri /webGui/template.php`), and that
+     * script emits the whole page layout before the body is evaluated, so a
+     * JSON envelope would arrive wrapped in an HTML document and
+     * `response.json()` would fail on every call. A real .php file is handed
+     * straight to php-fpm with no layout, so the envelope is the entire body.
+     * Verified on 7.4.1.
+     */
+    public const API_PATH = '/plugins/template-studio/api.php';
+
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
 

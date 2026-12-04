@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.025311">
+<!ENTITY version    "2026.12.05.031937">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.025311
+### 2026.12.05.031937
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -78,10 +78,10 @@ Markdown="false"
  * Putting Menu="Tools" here instead produces no card at all, and evaluates
  * this whole UI at the bottom of the Tools overview.
  *
- * Serves both the HTML UI and, when `format=json` is present, the JSON API.
- * Sharing one URL means the UI does not depend on PHP being executed inside
- * the plugin directory by the WebGUI (an on-device assumption we cannot
- * verify off-device). `api.php` remains available for direct calls.
+ * Renders the HTML UI only. The JSON API and the XML download live on
+ * api.php: nginx sends "/Tools/..." to webGui/template.php, which writes the
+ * page layout before evaluating this body, so any response produced here is
+ * wrapped in HTML. A direct .php request has no layout around it.
  *
  * Page files stay at the plugin root because Unraid's menu scanner looks for
  * *.page at the top level. All logic lives under src/.
@@ -97,11 +97,6 @@ Markdown="false"
  */
 $tsRoot = rtrim((string)($docroot ?? '/usr/local/emhttp'), '/') . '/plugins/template-studio';
 require_once $tsRoot . '/src/bootstrap.php';
-
-if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
-    \TemplateStudio\Api\Endpoint::run();
-    return;
-}
 
 echo \TemplateStudio\Ui\PageView::render($_GET, \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null));
 
@@ -262,15 +257,23 @@ require_once __DIR__ . '/src/bootstrap.php';
 .ts-activity td { font-size: 12px; }
 .ts-activity th { font-size: 12px; }
 
+/* Buttons and button-shaped links must look identical: Download, Edit and
+   Cancel are <a class="ts-btn">, and the browser's own anchor box (inline,
+   content-box, baseline-aligned) did not match a <button>'s. inline-flex +
+   box-sizing + a fixed min-height makes both the same object. */
 .ts-btn {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 28px;
   padding: 3px 9px;
   border: 1px solid rgba(128, 128, 128, .5);
   border-radius: 4px;
   background: transparent;
   color: inherit;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -389,7 +392,7 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-textarea[readonly] { opacity: .8; }
 
-.ts-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.ts-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 
 .ts-issues {
   border: 1px solid rgba(208, 139, 31, .5);
@@ -542,6 +545,7 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-btn-icon {
   min-width: 26px;
+  min-height: 24px;
   height: 24px;
   padding: 0 6px;
   font-size: 12px;
@@ -563,10 +567,17 @@ require_once __DIR__ . '/src/bootstrap.php';
   border-top: 1px solid rgba(128, 128, 128, .2);
 }
 
-/* The add form has four inputs and no Description, so it fills its row
-   instead of leaving Default alone on a second line. */
-.ts-config-body.ts-add-form {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+/* A new entry is the same card as an existing one, cloned from <template>.
+   The accent is drawn with an inset shadow, not a thicker border: a 3px
+   border would make the inner grid 2px narrower than every other card's, which
+   is exactly the misalignment a new row must not have. */
+.ts-config-added {
+  box-shadow: inset 3px 0 0 rgba(47, 127, 209, .7);
+}
+
+.ts-add-actions {
+  flex-basis: 100%;
+  margin-top: 8px;
 }
 
 .ts-config-body .ts-field {
@@ -595,8 +606,10 @@ require_once __DIR__ . '/src/bootstrap.php';
   text-decoration: line-through;
 }
 
-.ts-config-new > summary {
-  font-weight: 600;
+/* A not-yet-saved entry: the row reads "new entry" until a Name is typed. */
+.ts-config-added > summary .ts-config-name {
+  font-style: italic;
+  opacity: .75;
 }
 
 /* Preview: the XML Apply would write, plus the issues it would report. */
@@ -652,40 +665,6 @@ require_once __DIR__ . '/src/bootstrap.php';
   margin: 0;
 }
 
-/* Staged Config entries, in the order Apply will append them. */
-.ts-add-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 10px;
-}
-
-.ts-add-list {
-  list-style: none;
-  margin: 8px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.ts-add-list[hidden],
-.ts-add-list:empty {
-  display: none;
-}
-
-.ts-add-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 4px 8px;
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 4px;
-  font-size: 12px;
-}
-
 /* In-page confirmation. Canvas/CanvasText follow the OS colour scheme, so the
    dialog stays readable in both light and dark themes without guessing which
    variables Unraid defines. */
@@ -733,9 +712,15 @@ require_once __DIR__ . '/src/bootstrap.php';
 /*
  * Template Studio — UI actions.
  *
- * Everything goes through the page URL with `format=json`, so it works even
- * if the WebGUI does not execute PHP inside the plugin directory directly.
- * All mutations send the CSRF token as a form field, as Unraid requires.
+ * Every request goes to api.php, never to the page URL. Unraid routes
+ * "/Tools/..." through webGui/template.php, which writes the whole page layout
+ * before evaluating the page body, so a JSON envelope produced there arrives
+ * wrapped in an HTML document; reading it as JSON failed on every call and the
+ * UI could only report "Network or server error". A .php file is served by
+ * php-fpm on its own, with no layout around it.
+ *
+ * Mutations send the CSRF token twice: as the form field Unraid's prepend
+ * requires (and then removes), and as X-TS-CSRF, which the plugin re-verifies.
  * No dependencies; all user-supplied text is inserted via textContent.
  */
 (function () {
@@ -747,25 +732,23 @@ require_once __DIR__ . '/src/bootstrap.php';
   }
 
   var csrf = root.getAttribute('data-csrf') || '';
-  var flash = document.getElementById('ts-flash');
-  var flashLocal = document.getElementById('ts-flash-local');
+  var api = root.getAttribute('data-api') || '/plugins/template-studio/api.php';
 
-  // Two targets on purpose: the header flash is visible from the top of the
-  // page, the local one sits next to the field buttons. Without the local
-  // copy a click looked like it did nothing while the message appeared far
-  // above, off screen.
-  function paint(el, message, kind) {
-    if (!el) {
-      return;
-    }
-    el.textContent = message || '';
-    el.className = (el === flashLocal ? 'ts-flash ts-flash-local' : 'ts-flash')
-      + (kind ? ' ts-flash-' + kind : '');
-  }
+  // Two kinds of target on purpose: the header flash is visible from the top of
+  // the page, the local ones sit next to the field buttons and next to the
+  // source buttons. Without the local copies a click looked like it did
+  // nothing while the message appeared far above, off screen.
+  var flashes = Array.prototype.map.call(root.querySelectorAll('.ts-flash'), function (el) {
+    return { el: el, local: el.classList.contains('ts-flash-local') };
+  });
 
   function setFlash(message, kind) {
-    paint(flash, message, kind);
-    paint(flashLocal, message, kind);
+    flashes.forEach(function (target) {
+      var el = target.el;
+      el.textContent = message || '';
+      el.className = (target.local ? 'ts-flash ts-flash-local' : 'ts-flash')
+        + (kind ? ' ts-flash-' + kind : '');
+    });
   }
 
   // All navigation goes through an absolute path. A query-only href such as
@@ -814,27 +797,47 @@ require_once __DIR__ . '/src/bootstrap.php';
       body.set(key, params[key]);
     });
 
-    // Absolute path for the same reason as go(): the request must not be
-    // resolved against a URL the link guard may have rewritten.
-    fetch(window.location.pathname + '?format=json&action=' + encodeURIComponent(action), {
+    var headers = { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' };
+    if (csrf) {
+      // Unraid's prepend validates csrf_token on every POST and then unsets it,
+      // so the endpoint has nothing left to compare; this header is its copy.
+      headers['X-TS-CSRF'] = csrf;
+    }
+
+    fetch(api + '?action=' + encodeURIComponent(action), {
       method: 'POST',
       credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      headers: headers,
       body: body.toString()
     }).then(function (response) {
-      return response.json().then(function (json) {
+      // Read the body as text first: an expired session redirects to the login
+      // page and a PHP failure returns HTML, which response.json() would only
+      // report as a syntax error.
+      return response.text().then(function (text) {
+        var json = null;
+        try {
+          json = JSON.parse(text);
+        } catch (e) {
+          json = null;
+        }
         return { response: response, json: json };
       });
     }).then(function (result) {
-      if (!result.json || result.json.ok !== true) {
-        var error = (result.json && result.json.error) || {};
+      if (!result.json) {
+        setFlash('The server answered with HTTP ' + result.response.status
+          + ' and no JSON. If this page has been open a while, reload it '
+          + '(the session may have expired); otherwise check the Unraid log.', 'error');
+        return;
+      }
+      if (result.json.ok !== true) {
+        var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
         return;
       }
       onSuccess(result.json.data || {});
     }).catch(function () {
-      setFlash('Network or server error. Check the Unraid log.', 'error');
+      setFlash('Network error: the request could not be sent. Check the Unraid log.', 'error');
     });
   }
 
@@ -887,6 +890,8 @@ require_once __DIR__ . '/src/bootstrap.php';
       byConfig[id].attributes[attribute] = input.value;
     });
 
+    // Only entries that already exist have an id in the document. A card added
+    // in the browser is not part of the order list: the server appends it.
     Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
       payload.order.push(entry.getAttribute('data-config-entry'));
     });
@@ -895,30 +900,46 @@ require_once __DIR__ . '/src/bootstrap.php';
       payload.remove.push(entry.getAttribute('data-config-entry'));
     });
 
-    // Queued entries come from the list built with "Add to list". The four
-    // inputs below are only the draft for the next entry, so adding a second
-    // one never overwrites the first.
-    payload.add = pendingAdds.map(function (entry) {
-      return { attributes: entry };
-    });
+    payload.add = newEntries(form);
     return payload;
   }
 
-  function fieldsRequest(action) {
-    var form = document.getElementById('ts-fields');
-    if (!form) {
-      return null;
-    }
-    var revisionInput = document.querySelector('#ts-editor [name="revision"]');
-    return {
-      id: form.getAttribute('data-id') || '',
-      revision: revisionInput ? revisionInput.value : '',
-      fields: JSON.stringify(fieldsPayload(form))
-    };
+  /** Config cards added in the browser, in the order they appear. */
+  function newEntries(form) {
+    var entries = [];
+    Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), function (card) {
+      var entry = {};
+      Array.prototype.forEach.call(card.querySelectorAll('[data-new]'), function (input) {
+        if (input.value !== '') {
+          entry[input.getAttribute('data-new')] = input.value;
+        }
+      });
+      entries.push(entry);
+    });
+    return entries;
   }
 
-  // Entries staged with "Add to list", in the order they will be appended.
-  var pendingAdds = [];
+  // A new card needs the two attributes the server refuses to invent. Checking
+  // here means the rest of the form is never sent as part of a change set that
+  // would be refused anyway.
+  function newEntriesValid(form) {
+    var cards = form.querySelectorAll('[data-new-entry]');
+    for (var i = 0; i < cards.length; i++) {
+      var name = cards[i].querySelector('[data-new="Name"]');
+      var target = cards[i].querySelector('[data-new="Target"]');
+      if (!name || name.value.trim() === '' || !target || target.value.trim() === '') {
+        if (cards[i].open === false) {
+          cards[i].open = true;
+        }
+        if (name) {
+          name.focus();
+        }
+        setFlash('A new entry needs a Name and a Target.', 'error');
+        return false;
+      }
+    }
+    return true;
+  }
 
   // The order the page was rendered with, so an untouched form is not saved.
   var originalOrder = (function () {
@@ -939,10 +960,26 @@ require_once __DIR__ . '/src/bootstrap.php';
       && payload.add.length === 0;
   }
 
+  function fieldsRequest(action) {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return null;
+    }
+    var revisionInput = document.querySelector('#ts-editor [name="revision"]');
+    return {
+      id: form.getAttribute('data-id') || '',
+      revision: revisionInput ? revisionInput.value : '',
+      fields: JSON.stringify(fieldsPayload(form))
+    };
+  }
+
   function applyFields() {
     var form = document.getElementById('ts-fields');
     var params = fieldsRequest('apply');
     if (!params || !form) {
+      return;
+    }
+    if (!newEntriesValid(form)) {
       return;
     }
     if (nothingChanged(fieldsPayload(form))) {
@@ -957,8 +994,12 @@ require_once __DIR__ . '/src/bootstrap.php';
 
   // Dry run: no backup, no write. Shows the XML that Apply would produce.
   function previewFields() {
+    var form = document.getElementById('ts-fields');
     var params = fieldsRequest('preview');
-    if (!params) {
+    if (!form || !params) {
+      return;
+    }
+    if (!newEntriesValid(form)) {
       return;
     }
     var panel = document.getElementById('ts-preview');
@@ -1002,61 +1043,64 @@ require_once __DIR__ . '/src/bootstrap.php';
     });
   }
 
-  // Queue drafting. "Add to list" stages the draft entry and clears the
-  // inputs, so a second entry no longer overwrote the first.
-  function renderAddList() {
-    var list = document.getElementById('ts-add-list');
-    if (!list) {
+  /* ---------- config entries: add, reorder, remove ---------- */
+
+  function updateConfigCount() {
+    var list = document.getElementById('ts-config-list');
+    var counter = root.querySelector('[data-config-count]');
+    if (!list || !counter) {
       return;
     }
-    list.textContent = '';
-    pendingAdds.forEach(function (entry, index) {
-      var item = document.createElement('li');
-      var label = document.createElement('span');
-      label.textContent = (entry.Type || 'Path') + ' \u00b7 ' + entry.Name + ' \u2192 ' + entry.Target
-        + (entry.Default ? ' (' + entry.Default + ')' : '');
-      var remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'ts-btn ts-btn-icon ts-btn-danger';
-      remove.setAttribute('data-add-remove', String(index));
-      remove.title = 'Remove from the queue';
-      remove.textContent = '\u00d7';
-      item.appendChild(label);
-      item.appendChild(remove);
-      list.appendChild(item);
-    });
-    list.hidden = pendingAdds.length === 0;
+    counter.textContent = '(' + list.children.length + ')';
+  }
+
+  // Keep the collapsed row readable while the card is being filled in.
+  function syncNewCard(card) {
+    var name = card.querySelector('[data-new="Name"]');
+    var target = card.querySelector('[data-new="Target"]');
+    var label = card.querySelector('.ts-config-name');
+    var shown = card.querySelector('[data-new-target]');
+    if (label) {
+      label.textContent = name && name.value.trim() !== '' ? name.value : '(new entry)';
+    }
+    if (shown) {
+      shown.textContent = target ? target.value : '';
+    }
   }
 
   function addEntry() {
-    var form = document.getElementById('ts-fields');
-    if (!form) {
+    var list = document.getElementById('ts-config-list');
+    var template = document.getElementById('ts-add-template');
+    if (!list || !template || !('content' in template) || !template.content.firstElementChild) {
       return;
     }
-    var entry = {};
-    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
-      if (input.value !== '') {
-        entry[input.getAttribute('data-add')] = input.value;
-      }
-    });
-    if (!entry.Name || !entry.Target) {
-      setFlash('An entry needs a Name and a Target before it can be queued.', 'error');
-      return;
+    var card = template.content.firstElementChild.cloneNode(true);
+    var mode = card.querySelector('[data-new="Mode"]');
+    // The template's Type starts at Path, whose documented Mode is rw.
+    if (mode) {
+      mode.value = 'rw';
     }
-    pendingAdds.push(entry);
-    renderAddList();
-    // Clear the draft but keep Type: adding several Variables in a row should
-    // not mean re-picking the type each time.
-    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
-      if (input.getAttribute('data-add') !== 'Type') {
-        input.value = '';
-      }
-    });
-    var name = form.querySelector('[data-add="Name"]');
+    list.appendChild(card);
+    card.open = true;
+    updateConfigCount();
+    var name = card.querySelector('[data-new="Name"]');
     if (name) {
       name.focus();
     }
-    setFlash('Queued "' + entry.Name + '". Add more, or press Apply fields.', 'ok');
+    if (card.scrollIntoView) {
+      card.scrollIntoView({ block: 'nearest' });
+    }
+    setFlash('Entry added after the last one. Fill it in, then press Apply fields.', 'ok');
+  }
+
+  function dropNewEntry(button) {
+    var card = button.closest('[data-new-entry]');
+    if (!card || !card.parentNode) {
+      return;
+    }
+    card.parentNode.removeChild(card);
+    updateConfigCount();
+    setFlash('New entry discarded. Nothing was written.');
   }
 
   // Reorder and remove only change the form; Apply persists them.
@@ -1085,6 +1129,7 @@ require_once __DIR__ . '/src/bootstrap.php';
     var name = entry.querySelector('.ts-config-name');
     setFlash('"' + (name ? name.textContent : 'entry') + '" will be removed when you Apply.');
   }
+
   function saveEditor() {
     var params = editorParams();
     if (!params) {
@@ -1114,6 +1159,7 @@ require_once __DIR__ . '/src/bootstrap.php';
       return;
     }
     target.textContent = '';
+    setFlash('Validating…');
     request('validate', { xml: params.xml }, function (data) {
       var result = data.validation || {};
       var summary = data.summary || {};
@@ -1133,6 +1179,7 @@ require_once __DIR__ . '/src/bootstrap.php';
       if (list.childNodes.length) {
         target.appendChild(list);
       }
+      setFlash(result.valid ? 'Validation passed.' : 'Validation failed.', result.valid ? 'ok' : 'error');
     });
   }
 
@@ -1188,6 +1235,28 @@ require_once __DIR__ . '/src/bootstrap.php';
     });
   }
 
+  // Live summary for a new card, and the Mode default that follows its Type.
+  root.addEventListener('input', function (event) {
+    var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
+    if (card) {
+      syncNewCard(card);
+    }
+  });
+  root.addEventListener('change', function (event) {
+    var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
+    if (!card) {
+      return;
+    }
+    if (event.target.getAttribute('data-new') === 'Type') {
+      var mode = card.querySelector('[data-new="Mode"]');
+      if (mode) {
+        mode.value = event.target.value === 'Path' ? 'rw'
+          : (event.target.value === 'Port' ? 'tcp' : '');
+      }
+    }
+    syncNewCard(card);
+  });
+
   root.addEventListener('click', function (event) {
     // Reorder and remove live inside <summary>; without this a click would
     // also toggle the entry open.
@@ -1203,14 +1272,10 @@ require_once __DIR__ . '/src/bootstrap.php';
       removeEntry(removeButton);
       return;
     }
-    var addRemove = event.target.closest('[data-add-remove]');
-    if (addRemove) {
+    var dropButton = event.target.closest('[data-drop-new]');
+    if (dropButton) {
       event.preventDefault();
-      var index = parseInt(addRemove.getAttribute('data-add-remove'), 10);
-      if (!isNaN(index)) {
-        pendingAdds.splice(index, 1);
-        renderAddList();
-      }
+      dropNewEntry(dropButton);
       return;
     }
 
@@ -1343,11 +1408,27 @@ final class Csrf
 {
     public const FIELD = 'csrf_token';
 
+    /**
+     * Second copy of the token, in a header Unraid's prepend does not touch.
+     *
+     * webGui/include/local_prepend.php validates `csrf_token` on every POST and
+     * then *unsets* both the form field and X-CSRF-Token before the plugin runs,
+     * so re-verifying here always failed with a bare form field (401 on every
+     * mutation over real HTTP, while CLI tests passed because they never go
+     * through the prepend). The UI therefore sends the token in this header as
+     * well: Unraid consumes the standard one, this one is ours to check.
+     */
+    public const HEADER = 'X-TS-CSRF';
+
     private const VAR_INI = '/var/local/emhttp/var.ini';
 
     /** @param array<string,mixed> $post */
     public static function provided(array $post): ?string
     {
+        $header = $_SERVER['HTTP_X_TS_CSRF'] ?? null;
+        if (is_string($header) && $header !== '') {
+            return $header;
+        }
         $token = $post[self::FIELD] ?? null;
         return is_string($token) && $token !== '' ? $token : null;
     }
@@ -2270,6 +2351,19 @@ final class Config
      * "popup window" instead of an in-page navigation.
      */
     public const PAGE_PATH = '/Tools/TemplateStudio';
+
+    /**
+     * Absolute WebGUI path of the JSON/export endpoint.
+     *
+     * The page URL cannot carry the API. nginx routes every "/Xxx/..." request
+     * to webGui/template.php (`try_files $uri /webGui/template.php`), and that
+     * script emits the whole page layout before the body is evaluated, so a
+     * JSON envelope would arrive wrapped in an HTML document and
+     * `response.json()` would fail on every call. A real .php file is handed
+     * straight to php-fpm with no layout, so the envelope is the entire body.
+     * Verified on 7.4.1.
+     */
+    public const API_PATH = '/plugins/template-studio/api.php';
 
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
@@ -5438,7 +5532,7 @@ final class PageView
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
             . '<table class="ts-table ts-activity"><thead><tr>'
-            . '<th>Time (UTC)</th><th>Action</th><th>Template</th><th>Details</th>'
+            . '<th>Time</th><th>Action</th><th>Template</th><th>Details</th>'
             . '</tr></thead><tbody>';
         foreach ($entries as $entry) {
             $details = [];
@@ -5483,7 +5577,7 @@ final class PageView
             $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">Edit</a>';
         }
         $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . $disabled . '>Duplicate</button>';
-        $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
+        $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         if ($writable) {
             $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
                 . ' data-id="' . self::esc($id) . '"'
@@ -5582,13 +5676,17 @@ final class PageView
             . self::esc($xml) . '</textarea>'
             . '</form>';
 
+        // Feedback next to the source buttons as well: the header flash sits at
+        // the top of the page, so a click on Save/Validate while scrolled to the
+        // source looked like a dead button.
+        $html .= '<div id="ts-flash-editor" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>';
         $html .= '<div class="ts-actions">';
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
         $html .= '<button class="ts-btn" type="button" data-action="validate"' . ($csrf === null ? ' disabled' : '') . '>Validate</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
-        $html .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
+        $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
 
@@ -5596,11 +5694,11 @@ final class PageView
         if ($backups === []) {
             $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
         } else {
-            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created (UTC)</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
             foreach ($backups as $item) {
                 $html .= '<tr><td class="ts-mono">' . self::esc((string)$item['name']) . '</td>'
                     . '<td>' . self::esc(self::bytes((int)$item['size'])) . '</td>'
-                    . '<td class="ts-nowrap">' . self::esc(gmdate('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
+                    . '<td class="ts-nowrap">' . self::esc(date('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
                     . '<td class="ts-actions-col"><button class="ts-btn" type="button" data-action="restore"'
                     . ' data-id="' . self::esc($id) . '"'
                     . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button></td></tr>';
@@ -5710,56 +5808,48 @@ final class PageView
             . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
 
         $configs = $doc->configs();
-        if ($configs !== []) {
-            $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted">(' . count($configs) . ')</span></h4>'
-                . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
-                . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
-                . '<div class="ts-config-list">';
-            foreach ($configs as $config) {
-                $cid = self::esc($config->id);
-                $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
-                    . '<summary>'
-                        . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
-                        . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
-                        . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
-                        . '<span class="ts-config-tools">'
-                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
-                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
-                            . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
-                        . '</span>'
-                    . '</summary>'
-                    . '<div class="ts-config-body">'
-                        . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
-                        . self::configInput('Target', $cid, $config->target, 200, $disabled)
-                        . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
-                        . self::configInput('Default', $cid, $config->default, 500, $disabled)
-                        . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
-                        . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
-                        . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
-                        . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
-                    . '</div></details>';
-            }
-            $html .= '</div>';
+        $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted" data-config-count>(' . count($configs) . ')</span></h4>'
+            . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
+            . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
+            // Always rendered, even with zero entries: new entries are appended
+            // here, so a template without Configs must still have the container.
+            . '<div class="ts-config-list" id="ts-config-list">';
+        foreach ($configs as $config) {
+            $cid = self::esc($config->id);
+            $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
+                . '<summary>'
+                    . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
+                    . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
+                    . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
+                    . '<span class="ts-config-tools">'
+                        . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
+                    . '</span>'
+                . '</summary>'
+                . '<div class="ts-config-body">'
+                    . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
+                    . self::configInput('Target', $cid, $config->target, 200, $disabled)
+                    . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
+                    . self::configInput('Default', $cid, $config->default, 500, $disabled)
+                    . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
+                    . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                    . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                    . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
+                . '</div></details>';
         }
+        $html .= '</div>';
 
-        // New entries are queued in the page, not applied one at a time: the
-        // list below holds everything staged, and Apply sends the whole queue.
-        // Without this a second entry overwrote the first because both read
-        // from the same four inputs.
-        $html .= '<details class="ts-config ts-config-new"><summary>Add entries</summary>'
-            . '<div class="ts-config-body ts-add-form">'
-                . self::addSelect('Type', TemplateEditor::TYPES, 'Path', $disabled)
-                . self::addInput('Name', '', 120, $disabled)
-                . self::addInput('Target', '', 200, $disabled)
-                . self::addInput('Default', '', 500, $disabled)
-            . '</div>'
-            . '<div class="ts-add-actions">'
-                . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add to list</button>'
-                . '<span class="ts-muted">Queued entries are created when you press Apply fields; add as many as you need. '
-                . 'Mode defaults to rw for a Path and tcp for a Port, Display to always, Required and Mask to false.</span>'
-            . '</div>'
-            . '<ul id="ts-add-list" class="ts-add-list" hidden></ul>'
-            . '</details>';
+        // A new entry is not a separate "add" form: pressing the button clones
+        // the template below into the list above, after the last existing
+        // entry. It is an ordinary card, same markup and same width, and Apply
+        // sends every card that carries data-new-entry.
+        $html .= '<div class="ts-actions ts-add-actions">'
+            . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add an entry</button>'
+            . '<span class="ts-muted">The new entry is added after the last one and written when you press Apply fields. '
+            . 'Mode defaults to rw for a Path and tcp for a Port.</span>'
+            . '</div>';
+        $html .= self::newEntryTemplate($disabled);
 
         $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
             . '<div class="ts-actions">'
@@ -5809,22 +5899,58 @@ final class PageView
             . $options . '</select></label>';
     }
 
-    private static function addInput(string $field, string $value, int $max, string $disabled): string
+    /**
+     * Skeleton for one new Config entry, cloned into the list by app.js.
+     *
+     * It reuses the same `<details class="ts-config">` card as an existing
+     * entry, so a new row cannot look different from the ones around it, and it
+     * carries `data-new="<Attribute>"` instead of `data-config` so the change
+     * set can tell an added entry from an edited one. Name is editable here
+     * (an existing entry keeps its Name in the summary because the parser
+     * derives the id from Name + Target).
+     *
+     * Inside <template> the markup is inert: nothing renders, nothing is
+     * submitted, and the ids/names are not registered in the document.
+     */
+    private static function newEntryTemplate(string $disabled): string
     {
-        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
-            . '<input class="ts-input" type="text" data-add="' . self::esc($field) . '" maxlength="' . $max . '"'
-            . ' value="' . self::esc($value) . '"' . $disabled . '></label>';
-    }
+        $input = static function (string $attribute, int $max, bool $wide = false) use ($disabled): string {
+            return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"><span>' . self::esc($attribute) . '</span>'
+                . '<input class="ts-input" type="text" data-new="' . self::esc($attribute) . '"'
+                . ' maxlength="' . $max . '" value=""' . $disabled . '></label>';
+        };
+        $select = static function (string $attribute, array $allowed, string $current) use ($disabled): string {
+            $options = '';
+            foreach ($allowed as $value) {
+                $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+                    . self::esc($value) . '</option>';
+            }
+            return '<label class="ts-field"><span>' . self::esc($attribute) . '</span>'
+                . '<select class="ts-input" data-new="' . self::esc($attribute) . '"' . $disabled . '>'
+                . $options . '</select></label>';
+        };
 
-    private static function addSelect(string $field, array $allowed, string $current, string $disabled): string
-    {
-        $options = '';
-        foreach ($allowed as $value) {
-            $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
-                . self::esc($value) . '</option>';
-        }
-        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
-            . '<select class="ts-input" data-add="' . self::esc($field) . '"' . $disabled . '>' . $options . '</select></label>';
+        return '<template id="ts-add-template">'
+            . '<details class="ts-config ts-config-added" data-new-entry="1" open>'
+            . '<summary>'
+                . '<span class="ts-config-name">(new entry)</span>'
+                . '<span class="ts-badge ts-badge-user">new</span>'
+                . '<span class="ts-mono ts-muted" data-new-target></span>'
+                . '<span class="ts-config-tools">'
+                    . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-drop-new title="Remove this new entry"' . $disabled . '>&times;</button>'
+                . '</span>'
+            . '</summary>'
+            . '<div class="ts-config-body">'
+                . $input('Name', 120)
+                . $select('Type', TemplateEditor::TYPES, 'Path')
+                . $input('Target', 200)
+                . $input('Mode', 20)
+                . $input('Default', 500)
+                . $select('Display', TemplateEditor::DISPLAYS, 'always')
+                . $select('Required', TemplateEditor::BOOLEANS, 'false')
+                . $select('Mask', TemplateEditor::BOOLEANS, 'false')
+                . $input('Description', 200, true)
+            . '</div></details></template>';
     }
     private static function newView(?string $csrf): string
     {
@@ -5877,7 +6003,7 @@ final class PageView
 
     private static function shell(string $body, ?string $csrf, string $view): string
     {
-        $html  = '<div id="ts-app" class="ts" data-csrf="' . self::esc($csrf ?? '') . '">';
+        $html  = '<div id="ts-app" class="ts" data-csrf="' . self::esc($csrf ?? '') . '" data-api="' . self::esc(Config::API_PATH) . '">';
         $html .= '<header class="ts-head">';
         $html .= '<h1 class="ts-h1">Template Studio</h1>';
         $html .= '<nav class="ts-nav">'
@@ -5960,6 +6086,18 @@ final class PageView
         return Config::PAGE_PATH . '?' . implode('&', $pairs);
     }
 
+    /**
+     * Download URL for the byte-exact source of one template.
+     *
+     * Must not point at the page: that URL is rendered through template.php and
+     * the browser would receive an HTML page instead of the file, and
+     * Content-Disposition could not be set at all (headers already sent).
+     */
+    private static function exportUrl(string $id): string
+    {
+        return Config::API_PATH . '?action=export&id=' . rawurlencode($id);
+    }
+
     private static function statusClass(string $status): string
     {
         return match ($status) {
@@ -5969,12 +6107,20 @@ final class PageView
         };
     }
 
+    /**
+     * Timestamps are stored as UTC ISO-8601 (audit log, file mtimes) and shown
+     * in the server's own timezone: Unraid's prepend calls
+     * date_default_timezone_set() from /etc/localtime, so date() already speaks
+     * the timezone Settings → Date and Time shows. Labelling the output "UTC"
+     * while the server is set to anything else made every time look wrong.
+     */
     private static function formatIso(string $iso): string
     {
         if ($iso === '') {
             return '';
         }
-        return str_replace('T', ' ', substr($iso, 0, 16)) . ' UTC';
+        $stamp = strtotime($iso);
+        return $stamp === false ? $iso : date('Y-m-d H:i', $stamp);
     }
 
     private static function bytes(int $bytes): string

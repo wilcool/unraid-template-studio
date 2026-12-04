@@ -33,7 +33,7 @@ TsTest::ok('the page opts out of the Markdown pass', str_contains((string)$heade
 TsTest::ok('the page is a child of the Tools group page', str_contains((string)$header, 'Menu="TemplateStudioGroup"'));
 TsTest::ok('the page body does not use __DIR__ (it would resolve to DefaultPageLayout)', preg_match('/__DIR__\s*\./', $page) !== 1);
 TsTest::ok('the page body resolves the plugin through $docroot', str_contains($page, '$docroot'));
-TsTest::ok('the page body mentions the format=json branch', str_contains($page, 'format'));
+TsTest::ok('the page body does not serve the JSON API (the layout would wrap it)', !str_contains($page, 'Endpoint::run'));
 
 // Unraid only draws a Tools card for a page whose header says Type="menu":
 // MainContent::generatePanels() bails out otherwise. Without the group page the
@@ -87,11 +87,48 @@ TsTest::section('packaging: internal links are absolute');
 $uiPath = 'plugin/source/usr/local/emhttp/plugins/template-studio/src/Ui/PageView.php';
 $ui = (string)file_get_contents($uiPath);
 $js = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
+$config = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Config.php');
 
 TsTest::ok('no query-only href is emitted', !preg_match('/href="\?/', $ui));
 TsTest::ok('the URL helper prefixes the page path', str_contains($ui, 'Config::PAGE_PATH'));
 TsTest::ok('JS navigation uses an absolute path', !preg_match("/location\\.href\\s*=\\s*'\\?/", $js));
-TsTest::ok('the page path starts with a slash', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Config.php'), "PAGE_PATH = '/"));
+TsTest::ok('the page path starts with a slash', str_contains($config, "PAGE_PATH = '/Tools/TemplateStudio'"));
+
+/*
+ * The API cannot be served by the page URL.
+ *
+ * nginx routes every "/Tools/..." request to webGui/template.php, which writes
+ * the entire page layout before the page body is evaluated. A JSON envelope
+ * built there reaches the browser inside an HTML document, so
+ * response.json() throws and every button reports "Network or server error" —
+ * which is exactly what happened on hardware. api.php is handed straight to
+ * php-fpm with no layout, so the envelope is the whole body.
+ *
+ * The second rule: Unraid's auto-prepended local_prepend.php validates the
+ * csrf_token POST field and then unsets it, so the endpoint has nothing left
+ * to re-verify. The UI sends a second copy in X-TS-CSRF.
+ */
+TsTest::section('packaging: API transport');
+
+$csrf = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Api/Csrf.php');
+
+TsTest::ok('the API path is a direct plugin script', str_contains($config, "API_PATH = '/plugins/template-studio/api.php'"));
+TsTest::ok('the page hands the API path to the script', str_contains($ui, 'data-api="'));
+TsTest::ok('JS takes the API path from the page', str_contains($js, "getAttribute('data-api')"));
+TsTest::ok('JS never posts the API call to the page URL', !str_contains($js, 'format=json'));
+TsTest::ok('JS sends the CSRF token in its own header too', str_contains($js, 'X-TS-CSRF'));
+TsTest::ok('the endpoint reads that header first', str_contains($csrf, 'HTTP_X_TS_CSRF'));
+TsTest::ok('the download link uses the API path', str_contains($ui, 'Config::API_PATH . \'?action=export'));
+
+/*
+ * Times are stored as UTC ISO-8601 and displayed in the server's timezone.
+ * Rendering the stored string with a literal " UTC" suffix showed the wrong
+ * clock on every server that is not set to UTC, which is nearly all of them.
+ */
+TsTest::section('packaging: local time');
+
+TsTest::ok('the view renders times through date(), not gmdate()', str_contains($ui, "date('Y-m-d H:i'") && !str_contains($ui, 'gmdate('));
+TsTest::ok('no column or value is hard-coded to UTC', !str_contains($ui, '(UTC)') && !str_contains($ui, "' UTC'"));
 
 // The plg "launch" attribute must point at the same URL the card uses, and
 // must not contain a space: it lands in an href unescaped.

@@ -8,7 +8,7 @@ Single menu entry, three server-rendered views:
 | --- | --- | --- |
 | Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity |
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore; malformed files open as raw source for repair |
-| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, queue new entries with Add to list, Preview, Apply fields |
+| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
@@ -95,6 +95,19 @@ as "(unchanged)" rather than rewritten, so merely opening the page cannot
 change a file. Only show properties relevant to the selected field type, but
 preserve hidden/unknown attributes — unknown attributes are preserved because
 the DOM is edited in place, not rebuilt from the model.
+
+### Adding an entry
+
+"Add an entry" is not a form of its own. It clones a server-rendered
+`<template>` into the entry list, so the new card is the *same* card as every
+existing one — same markup, same three-column grid, same width — and it lands
+after the last existing entry. Its `Name` field is editable there (an existing
+entry shows its Name in the row because the parser derives the id from
+Name + Target). The card starts with `Type=Path` and `Mode=rw`; changing Type
+to `Port` switches Mode to `tcp`. New cards are sent in the `add` group and are
+never part of the `order` group: the server appends them, and after Apply they
+are ordinary entries. `×` on a new card discards it; nothing is written until
+Apply.
 
 ### Ordering
 

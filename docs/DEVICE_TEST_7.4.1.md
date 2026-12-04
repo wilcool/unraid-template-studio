@@ -18,11 +18,31 @@ a working copy:
 | --- | --- | --- |
 | `ts-devtest.php` | services + UI render on real `/boot` paths | 68 / 68 |
 | `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline, plus the Tools card group | 28 / 28 |
-| `ts-webgui-json.php` | JSON branch of the page and of `api.php` | 5 + 5 |
+| `ts-webgui-json.php` | `api.php` returns JSON; the page does not, and points the script at the API | 5 + 4 |
 | `ts-csrf.php` | `Api\Endpoint` with the real `var.ini` token | 14 / 14 |
-| `ts-phase2.php` | field editor: apply, preview, ordering, add, UI render | 33 / 33 |
+| `ts-phase2.php` | field editor: apply, preview, ordering, add, UI render | 40 / 40 |
 
-Total: **153 assertions, 0 failures.**
+Total: **159 assertions, 0 failures.**
+
+### Over-the-wire check (the part harnesses cannot see)
+
+The harnesses call the router in-process; they never exercise nginx, php-fpm,
+`auth_request` or Unraid's auto-prepended `local_prepend.php`. This pass also
+ran real HTTP requests with a short-lived session created for the test and
+deleted afterwards:
+
+- `GET /plugins/template-studio/api.php?action=list` → `200 application/json`.
+- `GET /Tools/TemplateStudio?format=json&action=list` → `200 text/html`, 213 KB
+  of page layout: the old transport could never have worked.
+- `GET .../api.php?action=export&id=…` → `200 application/xml` with
+  `Content-Disposition: attachment; filename="…"` and the byte-exact file.
+- `POST .../api.php?action=preview` with the `csrf_token` field only → `401
+  UNAUTHORIZED` (Unraid's prepend consumed the field). With the field **and**
+  `X-TS-CSRF` → `200`, valid payload. Without any token → `403` from the
+  prepend.
+- `POST create`, `preview` and `apply` over HTTP: a template with one `<Config>`
+  plus two entries in the `add` group ended up with all three in file order
+  (`Data`, `WebUI`, `Config`), then was deleted again.
 
 ### Functional coverage (`ts-devtest.php`)
 
@@ -103,6 +123,13 @@ Total: **153 assertions, 0 failures.**
 | 10 | **The `.plg` launch target was stale.** `<!ENTITY launch "Tools/Template Studio">` kept a space and an old path, so the Plugins page "launch" link pointed at a URL that does not exist. | Nothing parses `launch` in tests; the plugin still worked because the card link is built from the filename. |
 | 11 | **Delete/Restore used `window.confirm`.** A browser modal ignores the WebGUI theme, blocks the page, and cannot be styled. | Works correctly, so no automated check fails — a design violation, not a defect. Replaced with a native `<dialog>` in the page shell; `<form method="dialog">` supplies the result without any plumbing. |
 | 12 | **"Add an entry" could only ever add one entry, and its grid was misaligned.** The four inputs were read once at Apply time, so a second entry overwrote the first; the block also inherited the three-column Config grid while having four fields. | Both are visual/interaction properties: the API accepts an `add` array and the tests send arrays with 1–2 elements, so the server side was never wrong. |
+| 13 | **Every POST failed in the browser: "Network or server error".** Create, Save, Validate, Preview, Apply fields and the buttons under Source XML all hit the same wall. The UI posted to the page URL with `format=json`; nginx routes `/Tools/…` to `webGui/template.php`, which writes the page layout before evaluating the body, so the JSON envelope arrived inside a 213 KB HTML document and `response.json()` threw. | `ts-webgui-json.php` evaluated the page body in-process with `ob_start()`, where no layout exists — a simulation that cannot fail. Only a real request shows the wrapper. |
+| 14 | **A second, independent reason every mutation would have failed:** `local_prepend.php` validates `csrf_token` on POST and then `unset()`s it (both the field and `X-CSRF-Token`), so `Csrf::provided()` found nothing and answered `401 UNAUTHORIZED`. | `ts-csrf.php` calls `Endpoint::run()` directly in CLI, where `REQUEST_METHOD` is unset and the prepend skips its check. The double consumption is invisible off the wire. |
+| 15 | **Download returned a web page, not the file.** The link pointed at the page URL, which (a) wraps output in HTML and (b) cannot set `Content-Disposition` because the layout already sent headers. | The export action itself was byte-identical in tests; only the link target was wrong. |
+| 16 | **A new entry did not look like the others and stayed inside "Add entries".** Its four-field block was a separate four-column grid, while existing entries use a three-column card, and the staged entry lived in a queue list instead of the entry list. | Width/grid/placement are layout properties; the payload was already correct, so no API test could fail. |
+| 17 | **Download / Edit / Cancel looked wrong.** They are `<a class="ts-btn">` and the anchor's own box (inline, content-box, baseline-aligned) did not match a `<button>`'s, so heights and text position differed. | A screenshot-free DOM test sees the same classes on both; only computed layout shows the difference. |
+| 18 | **Every displayed time was labelled UTC.** The stored ISO string was printed verbatim with a " UTC" suffix, so on a server set to Asia/Shanghai every row was 8 hours off. | Unit tests ran on a host whose timezone made the output look plausible; the audit log is stored in UTC by design, and storing was confused with displaying. |
+| 19 | **"Add to list" then Apply added only the last entry** (follow-on of 12): the queue was rendered but the payload read the four draft inputs instead of the queue. | Same as 12. Replaced by the clone-a-card design: `add` is read from the cards, so N cards mean N entries. |
 
 Fixes: backups now encode the original filename
 (`<stamp>-<seq>-<hash>-<filename>`), `Restore` reconstructs a deleted template

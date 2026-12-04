@@ -21,12 +21,14 @@ with backup and revision checks, duplicate (including system templates),
 download, delete with a recoverable backup, restore, and review recent
 operations. Deleting a template keeps its backup, and the list view offers a
 "Deleted templates" panel that puts it back. Backed by 473 automated
-assertions plus 153 assertions run on the server itself, and a 14-action
-JSON API with CSRF.
+assertions plus 159 assertions run on the server itself, and a 14-action
+JSON API with CSRF on `api.php` (the page URL is HTML only: Unraid's layout
+wraps anything a page body echoes).
 
 Phase 2 adds a field editor beside the source editor: metadata inputs and one
 card per Config entry (Type, Target, Mode, Default, Description, Display,
-Required, Mask), move up/down ordering, add and remove entries, and a Preview
+Required, Mask), move up/down ordering, add (a new entry is an ordinary card
+appended after the last one) and remove entries, and a Preview
 that shows the XML that Apply would write without writing it. The browser
 sends a change set, never XML, so the server still edits the retained DOM and
 unknown content survives.

@@ -6,8 +6,19 @@ Routing uses one action parameter instead of REST paths. This is deliberate:
 Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 `csrf_token` form field (PHASE0_REPORT §4.3).
 
-- Transport: `TemplateStudio.page?format=json&action=…` (always works) or
-  `api.php?format=json&action=…` (direct). Both are form-encoded.
+- Transport: `api.php?action=…` **only**. `api.php` is a real PHP file, so
+  php-fpm runs it directly and the envelope is the whole response body.
+  The page URL cannot carry the API: nginx routes `/Tools/…` to
+  `webGui/template.php`, which writes the full page layout before evaluating
+  the body, so a JSON envelope comes back inside an HTML document (verified on
+  7.4.1: `GET /Tools/TemplateStudio?format=json&action=list` answers
+  `200 text/html`, 213 KB). Requests are form-encoded.
+- CSRF: the token must be sent twice — as the `csrf_token` form field Unraid's
+  `local_prepend.php` requires, and as the `X-TS-CSRF` header. The prepend
+  validates the field and then **unsets it**, together with `X-CSRF-Token`, so
+  a server-side re-check of the form field always failed over real HTTP (401 on
+  every mutation) while CLI harnesses passed. `Csrf::provided()` reads the
+  plugin's own header first, then the field (for direct/CLI calls).
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`

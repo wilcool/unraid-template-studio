@@ -4,6 +4,47 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Fixed — every button in the browser ("Network or server error")
+The UI posted every request to the page URL with `format=json`. nginx routes
+`/[A-Z]…` through `try_files $uri /webGui/template.php`, and `template.php`
+includes the page layout, which writes the chrome and only then evals the body.
+The JSON envelope therefore arrived inside a 213 KB HTML document and
+`response.json()` threw on every call: Create, Save, Validate, Preview, Apply
+fields and the buttons under Source XML all failed the same way.
+`Config::API_PATH` (`/plugins/template-studio/api.php`) is a real PHP file, so
+php-fpm serves it with no layout around it. The page no longer pretends to be
+an endpoint, and the download link uses the API as well (the page URL could not
+even set `Content-Disposition`, because the layout had already sent headers).
+
+A second, independent failure sat behind it: `local_prepend.php` validates
+`csrf_token` on POST and then **unsets** the field and `X-CSRF-Token`, so the
+plugin's own re-verification found nothing and answered `401 UNAUTHORIZED`. The
+UI now sends the token twice — the field Unraid requires, plus `X-TS-CSRF`,
+which `Csrf::provided()` reads. Verified over real HTTP: field only → 401,
+field + header → 200.
+
+### Changed — adding an entry is a card, not a form
+"Add an entry" clones a server-rendered `<template>` into the entry list: the
+new card is the same card as the existing ones (same markup, same three-column
+grid, same width) and it appears after the last entry instead of inside an
+"Add entries" panel. Its Name is editable there, Type starts at `Path` with
+`Mode=rw` (`Port` switches it to `tcp`), `×` discards it, and `add` is now read
+from the cards, so several entries can be added in one go. The accent marking a
+new row is an inset shadow rather than a thicker border, which would have made
+its inner grid 2 px narrower than its neighbours'.
+
+### Fixed — small things the browser pass found
+- Download, Edit and Cancel are `<a class="ts-btn">`; anchors were inline,
+  content-box and baseline-aligned, so their height and text position did not
+  match a `<button>`. They are now inline-flex with a fixed 28 px box.
+- Timestamps were printed as the stored UTC string with a literal " UTC"
+  suffix. They are now rendered with `date()`, i.e. in the server's own
+  timezone (Asia/Shanghai in this case), and the "(UTC)" column labels are
+  gone.
+- The Source XML buttons had no visible feedback: the only flash was at the
+  top of the page. They now paint a local `#ts-flash-editor` as well, and the
+  transport error says what happened instead of only "Network or server error".
+
 ### Added — Phase 2 field editor
 - `apply` action: the browser sends a change set (`fields` JSON), never XML.
   The server edits the retained DOM, so unknown elements, comments, processing
@@ -67,7 +108,7 @@ body stays non-empty: `build_pages()` drops a page with an empty body, and a
 dropped group renders no cards.
 
 ### Verified on hardware — Unraid 7.4.1
-153 assertions executed on a real server against the installed plugin, 0
+159 assertions executed on a real server against the installed plugin, 0
 failures: install, import, list, save, stale-save rejection, restore, delete,
 recovery of a delete, hostile input, audit redaction, page rendering through
 Unraid's own pipeline, both JSON entry points, CSRF with the live token,
