@@ -54,11 +54,24 @@ files. It enforces allowlisted roots and canonical paths.
 | Catalog | `src/Catalog/TemplateCatalog.php` | implemented |
 | Write transaction | `src/Service/TemplateWriter.php` | implemented |
 | Audit log | `src/Service/AuditLog.php` | implemented |
-| JSON API endpoints | `api/` | not built |
-| Template list / editor UI | `TemplateStudio.page` | diagnostics only |
+| JSON API (router) | `src/Api/Router.php` | implemented |
+| HTTP shell / CSRF | `src/Api/Endpoint.php`, `src/Api/Csrf.php` | implemented |
+| Template list / source editor | `src/Ui/PageView.php` + `assets/` | implemented |
 
 `src/bootstrap.php` is the explicit require list (no Composer/autoloader on
 Unraid) and `src/Factory.php` is the per-request composition root.
+
+### 2.2 Transport and asset delivery
+
+The page URL doubles as the JSON endpoint when `format=json` is present, and
+`api.php` is available for direct calls. This avoids depending on the WebGUI
+executing PHP inside the plugin directory — an on-device assumption not yet
+verified.
+
+CSS and JavaScript are inlined into the rendered page for the same reason.
+`assets/css|js` remain the editable source of truth. Consequences to verify on
+device: inline `<script>` must not be blocked by a Content-Security-Policy, and
+the page must not be cached with stale inlined assets.
 
 The catalog intentionally keeps **no** `metadata/catalog.json` cache: a few
 dozen small files are cheap to scan, and a stale cache on flash is a
@@ -147,7 +160,9 @@ Example save flow:
 6.  BackupManager snapshots the original file.
 7.  TemplateWriter writes a temporary file in the same filesystem
     directory.
-8.  The temporary file is parsed again and validated.
+8.  The temporary file is parsed again and validated, and the destination
+    hash is compared with the revision **again** immediately before the
+    rename (closes the window opened by step 4).
 9.  The writer atomically renames the temporary file over the
     destination.
 10. Audit log records success without secret values.

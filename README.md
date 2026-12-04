@@ -14,11 +14,15 @@ fixture corpus exists, and a minimal read-only diagnostics plugin is
 built. On-device install/uninstall verification is still pending — see
 [docs/PHASE0_REPORT.md](docs/PHASE0_REPORT.md).
 
-Phase 1 backend services are implemented and covered by 217 automated
-assertions: allowlisted filesystem adapter, template catalog, DOM-preserving
-parser/serializer, validator, backup manager, atomic writer and audit log.
-The template list, editor UI and JSON endpoints are **not built yet**, so the
-plugin is still not a usable template manager.
+Phase 1 now has an end-to-end loop behind one Tools page: list and search both
+template roots, create from a starter, edit the XML source, validate, save with
+backup and revision checks, duplicate (including system templates), download,
+delete with a recoverable backup, and restore. Backed by 289 automated
+assertions and a 10-action JSON API with CSRF.
+
+Still **not** implemented: visual field builder, XML/ZIP import, diff, batch
+operations, settings. Everything above is verified off-device; on-device
+behaviour (CSRF, inline-script CSP, install/uninstall) remains unverified.
 
 ## Repository layout
 

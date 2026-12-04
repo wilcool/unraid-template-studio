@@ -22,9 +22,12 @@ Status (2026-12-05): backend service layer done, UI and endpoints pending.
 | Parser / serializer with unknown-node preservation | done |
 | Syntax + semantic validation (basic/compatibility/strict) | done |
 | Automatic/manual backup, retention, restore | done (service) |
-| Create / edit / duplicate / delete with revision checks | done (service) |
+| Create / edit / duplicate / delete with revision checks | done (service + UI) |
 | Operation log with secret redaction | done |
-| Dashboard, list UI, editor, import/export, JSON API | not built |
+| Dashboard counts, list UI, search | done (basic) |
+| Source-mode editor with validate/save | done |
+| JSON API (list/get/export/validate/create/save/duplicate/delete/backups/restore) | done |
+| Visual builder, XML import, ZIP export, diff, batch ops | not built |
 
 Features: - Dashboard (counts, recent changes, quick actions) - List and
 search templates - Read-only listing of system templates with origin

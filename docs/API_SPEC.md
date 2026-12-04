@@ -1,5 +1,23 @@
 # Backend API Specification
 
+## 0. Implementation status (2026-12-05)
+
+Routing uses one action parameter instead of REST paths. This is deliberate:
+Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
+`csrf_token` form field (PHASE0_REPORT §4.3).
+
+- Transport: `TemplateStudio.page?format=json&action=…` (always works) or
+  `api.php?format=json&action=…` (direct). Both are form-encoded.
+- Reads: `list`, `get`, `export`, `backups` (`GET` or `POST`).
+- Mutations: `create`, `save`, `duplicate`, `delete`, `restore` (`POST` only).
+- Extra: `validate` (`POST`, returns validation instead of saving).
+- Every mutation requires a valid `csrf_token`; failures return
+  `401 UNAUTHORIZED` and change nothing.
+
+Implemented: all endpoints above except ZIP export/import and settings.
+Not implemented: `POST /import/xml`, `POST /export/zip`, `GET/PUT /settings`,
+`GET /templates/{id}/diff/{backupId}`.
+
 ## 1. General
 
 The API is local to the Unraid WebGUI plugin. It must use authenticated

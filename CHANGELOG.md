@@ -4,7 +4,42 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
-### Added — Phase 1 service layer (no UI yet)
+### Added — Phase 1 API and UI
+- `src/Api/Router.php` — 10 actions: `list`, `get`, `export`, `validate`,
+  `backups`, `create`, `save`, `duplicate`, `delete`, `restore`. Plain
+  arrays in, data arrays out, so endpoints are tested without a server.
+- `src/Api/Endpoint.php` — HTTP shell: POST-only mutations, CSRF form
+  field (fails closed), 4 MiB body cap, error-code→status mapping, no
+  traces in responses.
+- `src/Api/Csrf.php` — token from `$var` or `var.ini`; header-only tokens
+  deliberately rejected (Unraid only checks the form field).
+- `src/Ui/PageView.php` — dashboard/list, source editor, new-template and
+  diagnostics views, server-rendered and escaped.
+- `assets/css/app.css`, `assets/js/app.js` — inlined into the page so the
+  UI does not depend on asset routing inside the plugin directory.
+- `TemplateStudio.page` now serves the UI and, with `format=json`, the
+  API; `api.php` is an equivalent direct entry point.
+- Tests: new `tests/suites/api.php`; 289 assertions (was 217).
+
+### Fixed (found in review)
+- Save/DELETE TOCTOU: the destination revision is re-checked inside the
+  pre-rename verifier (save/restore) and immediately before unlink
+  (delete), not only before parsing.
+- `create`/`duplicate` uniqueness now considers the *user* root only, so
+  a user template may intentionally shadow a system template filename.
+- Malformed XML on `validate` returns a validation result instead of a
+  422/500, so the editor can show the parse error.
+
+### Verified locally
+- `php tests/run.php` — 289/289 assertions, exit 0 (PHP 8.4.1).
+- Headless Chrome render of list, editor and new-template views: no
+  overlap, no PHP notices, textarea sized to content.
+- `node --check assets/js/app.js` passes.
+- CLI endpoint smoke: `action=list` returns a valid JSON envelope.
+
+## [2026.12.05] — Phase 1 service layer
+
+### Added
 - `src/Fs/PathPolicy.php` — single-segment `.xml` filename policy,
   backup-name and catalog-ID patterns, separator-normalised containment.
 - `src/Fs/FilesystemAdapter.php` — the only filesystem entry point:
@@ -42,9 +77,9 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 - `make-plg.sh` embeds all 18 source files; PLG is valid XML; `build.sh`
   produces a real xz archive (magic `fd377a585a00`).
 
-### Not done yet
-- JSON API endpoints, template list/dashboard, visual builder, source
-  editor. All on-device Unraid verification from Phase 0 still pending.
+### Deferred
+- Visual builder, XML import, ZIP export, diff, batch operations, settings.
+  All on-device Unraid verification from Phase 0 still pending.
 
 ## [2026.12.05]
 

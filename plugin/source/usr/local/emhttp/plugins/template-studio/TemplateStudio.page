@@ -6,7 +6,19 @@ Icon="cog"
 /*
  * Unraid Template Studio — entry page (menu: Tools).
  *
- * Page files stay at the plugin root because Unraid's menu scanner looks
- * for *.page at the top level. All logic lives under src/ and api/.
+ * Serves both the HTML UI and, when `format=json` is present, the JSON API.
+ * Sharing one URL means the UI does not depend on PHP being executed inside
+ * the plugin directory by the WebGUI (an on-device assumption we cannot
+ * verify off-device). `api.php` remains available for direct calls.
+ *
+ * Page files stay at the plugin root because Unraid's menu scanner looks for
+ * *.page at the top level. All logic lives under src/.
  */
-require_once "/usr/local/emhttp/plugins/template-studio/src/DiagnosticsView.php";
+require_once __DIR__ . '/src/bootstrap.php';
+
+if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
+    \TemplateStudio\Api\Endpoint::run();
+    return;
+}
+
+echo \TemplateStudio\Ui\PageView::render($_GET, \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null));

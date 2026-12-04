@@ -1,8 +1,8 @@
 <?xml version="1.0" standalone="yes"?>
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
-<!ENTITY author     "unraid-template-studio contributors">
-<!ENTITY version    "2026.12.05.0106">
+<!ENTITY author     "Fengyu.Wang">
+<!ENTITY version    "2026.12.05.0114">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,13 +20,15 @@
 -->
 
 <CHANGES>
-### 2026.12.05.0106
-- Phase 0 spike: read-only environment diagnostics page.
-- Verifies Unraid/PHP/DOM capabilities and templates-user directory status.
+### 2026.12.05.0114
+- Phase 1: template list, source editor, create, duplicate, save with
+  backup and revision checks, delete with recoverable backup, restore.
+- JSON API with CSRF form-field validation and size limits.
+- Diagnostics view retained for environment verification.
 </CHANGES>
 
 <!--
-  Phase 0 spike, self-contained local install.
+  Phase 1, self-contained local install.
   - No modification of Unraid core files.
   - No Docker Socket access, no container lifecycle operations.
   - Uninstall removes plugin code only; user templates and backups under
@@ -36,7 +38,7 @@
 <INLINE>
 <![CDATA[
 rm -rf /usr/local/emhttp/plugins/template-studio
-mkdir -p /usr/local/emhttp/plugins/template-studio/{src,api,assets/css,assets/js,assets/vendor}
+mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js}}
 echo "template-studio: prepared webGui plugin directory"
 ]]>
 </INLINE>
@@ -52,10 +54,996 @@ Icon="cog"
 /*
  * Unraid Template Studio — entry page (menu: Tools).
  *
- * Page files stay at the plugin root because Unraid's menu scanner looks
- * for *.page at the top level. All logic lives under src/ and api/.
+ * Serves both the HTML UI and, when `format=json` is present, the JSON API.
+ * Sharing one URL means the UI does not depend on PHP being executed inside
+ * the plugin directory by the WebGUI (an on-device assumption we cannot
+ * verify off-device). `api.php` remains available for direct calls.
+ *
+ * Page files stay at the plugin root because Unraid's menu scanner looks for
+ * *.page at the top level. All logic lives under src/.
  */
-require_once "/usr/local/emhttp/plugins/template-studio/src/DiagnosticsView.php";
+require_once __DIR__ . '/src/bootstrap.php';
+
+if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
+    \TemplateStudio\Api\Endpoint::run();
+    return;
+}
+
+echo \TemplateStudio\Ui\PageView::render($_GET, \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null));
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/api.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * JSON API entry point.
+ *
+ * Preferred URL: /plugins/template-studio/api.php?format=json&action=...
+ * The page URL also accepts format=json, so the UI does not depend on PHP
+ * execution inside the plugin directory (see src/Api/Endpoint.php).
+ */
+
+require_once __DIR__ . '/src/bootstrap.php';
+
+\TemplateStudio\Api\Endpoint::run();
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/assets/css/app.css">
+<INLINE>
+<![CDATA[
+/*
+ * Template Studio — minimal, theme-agnostic styling.
+ * Unraid 7 ships both light and dark themes, so colours are neutral and use
+ * currentColor / translucent greys rather than fixed backgrounds.
+ */
+
+.ts {
+  max-width: 1180px;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.ts-head {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+
+.ts-h1 {
+  font-size: 20px;
+  margin: 0;
+}
+
+.ts-nav {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ts-nav a {
+  color: inherit;
+  opacity: .65;
+  text-decoration: none;
+  padding-bottom: 2px;
+  border-bottom: 2px solid transparent;
+}
+
+.ts-nav a.is-active {
+  opacity: 1;
+  border-bottom-color: currentColor;
+}
+
+.ts-section { margin-top: 12px; }
+
+.ts-cards {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ts-card {
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 8px 14px;
+  min-width: 118px;
+}
+
+.ts-card-value { font-size: 20px; font-weight: 600; line-height: 1.1; }
+.ts-card-label { font-size: 12px; opacity: .7; margin-top: 2px; }
+
+.ts-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+.ts-input {
+  flex: 1 1 320px;
+  max-width: 520px;
+  min-width: 220px;
+  padding: 5px 8px;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.ts-btn {
+  display: inline-block;
+  padding: 3px 9px;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ts-btn:hover:not([disabled]) { background: rgba(128, 128, 128, .15); }
+.ts-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+.ts-btn-primary {
+  border-color: #2f7fd1;
+  color: #2f7fd1;
+  font-weight: 600;
+}
+
+.ts-btn-danger { border-color: #c0392b; color: #c0392b; }
+
+.ts-link { color: #2f7fd1; text-decoration: none; }
+.ts-link:hover { text-decoration: underline; }
+
+.ts-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4px 0 14px;
+}
+
+.ts-table th,
+.ts-table td {
+  border-bottom: 1px solid rgba(128, 128, 128, .28);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.ts-table th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  opacity: .65;
+  font-weight: 600;
+}
+
+.ts-table tbody tr:hover { background: rgba(128, 128, 128, .07); }
+
+.ts-actions-col { text-align: right; white-space: nowrap; }
+.ts-actions-col .ts-btn { margin-left: 4px; }
+
+.ts-name { font-weight: 600; }
+.ts-muted { opacity: .65; font-size: 12px; }
+.ts-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.ts-wrap { word-break: break-word; }
+.ts-nowrap { white-space: nowrap; }
+
+.ts-badge {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 2px 4px 0 0;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.7;
+  opacity: .85;
+}
+
+.ts-badge-user { border-color: rgba(47, 158, 91, .8); }
+.ts-badge-warn { border-color: rgba(208, 139, 31, .9); }
+
+.ts-status { font-weight: 600; margin-right: 2px; }
+.ts-status-ok { color: #2e9e5b; }
+.ts-status-bad { color: #d9534f; }
+.ts-status-warn { color: #d08b1f; }
+
+.ts-note {
+  border-left: 3px solid rgba(128, 128, 128, .5);
+  padding: 6px 10px;
+  margin: 10px 0;
+  font-size: 13px;
+  opacity: .9;
+}
+
+.ts-note-warn { border-left-color: #d08b1f; }
+
+.ts-empty {
+  border: 1px dashed rgba(128, 128, 128, .5);
+  border-radius: 6px;
+  padding: 18px;
+  margin: 10px 0;
+}
+
+.ts-flash { min-height: 1.5em; font-size: 13px; margin: 4px 0 6px; }
+.ts-flash-error { color: #d9534f; font-weight: 600; }
+.ts-flash-ok { color: #2e9e5b; font-weight: 600; }
+
+.ts-title { margin: 4px 0 2px; font-size: 18px; }
+.ts-subtitle { margin: 18px 0 4px; font-size: 15px; }
+.ts-label { display: block; font-weight: 600; margin: 14px 0 2px; }
+
+.ts-summary { max-width: 720px; }
+.ts-summary th { width: 130px; }
+
+.ts-editor { margin: 8px 0; }
+
+.ts-textarea {
+  width: 100%;
+  min-height: 240px;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.ts-textarea[readonly] { opacity: .8; }
+
+.ts-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+
+.ts-issues {
+  border: 1px solid rgba(208, 139, 31, .5);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+
+.ts-issues-title { margin: 4px 0; font-weight: 600; }
+.ts-issues ul { margin: 4px 0 8px 18px; padding: 0; }
+.ts-issues li { margin: 2px 0; }
+
+.ts-validation { font-size: 13px; margin: 6px 0; }
+.ts-validation ul { margin: 4px 0 0 18px; padding: 0; }
+
+.ts-error {
+  border: 1px solid rgba(192, 57, 43, .55);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin: 12px 0;
+}
+
+.ts-error-title { font-weight: 600; color: #d9534f; margin: 0 0 4px; }
+
+.ts code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(128, 128, 128, .16);
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/assets/js/app.js">
+<INLINE>
+<![CDATA[
+/*
+ * Template Studio — UI actions.
+ *
+ * Everything goes through the page URL with `format=json`, so it works even
+ * if the WebGUI does not execute PHP inside the plugin directory directly.
+ * All mutations send the CSRF token as a form field, as Unraid requires.
+ * No dependencies; all user-supplied text is inserted via textContent.
+ */
+(function () {
+  'use strict';
+
+  var root = document.getElementById('ts-app');
+  if (!root) {
+    return;
+  }
+
+  var csrf = root.getAttribute('data-csrf') || '';
+  var flash = document.getElementById('ts-flash');
+
+  function setFlash(message, kind) {
+    if (!flash) {
+      return;
+    }
+    flash.textContent = message || '';
+    flash.className = 'ts-flash' + (kind ? ' ts-flash-' + kind : '');
+  }
+
+  function request(action, params, onSuccess) {
+    var body = new URLSearchParams();
+    body.set('action', action);
+    if (csrf) {
+      body.set('csrf_token', csrf);
+    }
+    Object.keys(params || {}).forEach(function (key) {
+      body.set(key, params[key]);
+    });
+
+    fetch('?format=json&action=' + encodeURIComponent(action), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      body: body.toString()
+    }).then(function (response) {
+      return response.json().then(function (json) {
+        return { response: response, json: json };
+      });
+    }).then(function (result) {
+      if (!result.json || result.json.ok !== true) {
+        var error = (result.json && result.json.error) || {};
+        var suffix = error.code ? ' [' + error.code + ']' : '';
+        setFlash((error.message || 'The request failed.') + suffix, 'error');
+        return;
+      }
+      onSuccess(result.json.data || {});
+    }).catch(function () {
+      setFlash('Network or server error. Check the Unraid log.', 'error');
+    });
+  }
+
+  function editorParams() {
+    var form = document.getElementById('ts-editor');
+    if (!form) {
+      return null;
+    }
+    return {
+      id: form.elements.id.value,
+      revision: form.elements.revision.value,
+      xml: form.elements.xml.value
+    };
+  }
+
+  function saveEditor() {
+    var params = editorParams();
+    if (!params) {
+      return;
+    }
+    setFlash('Saving…');
+    request('save', params, function (data) {
+      var form = document.getElementById('ts-editor');
+      if (form && data.revision) {
+        form.elements.revision.value = data.revision;
+      }
+      var message = 'Saved.';
+      if (data.backup) {
+        message += ' Previous version backed up as ' + data.backup + '.';
+      }
+      if (data.warnings && data.warnings.length) {
+        message += ' ' + data.warnings.length + ' warning(s).';
+      }
+      setFlash(message, 'ok');
+    });
+  }
+
+  function validateEditor() {
+    var params = editorParams();
+    var target = document.getElementById('ts-validation');
+    if (!params || !target) {
+      return;
+    }
+    target.textContent = '';
+    request('validate', { xml: params.xml }, function (data) {
+      var result = data.validation || {};
+      var summary = data.summary || {};
+      var heading = document.createElement('p');
+      heading.textContent = result.valid
+        ? 'Valid (' + result.profile + ' profile). ' + (summary.configCount || 0) + ' Config entries.'
+        : 'Invalid (' + result.profile + ' profile).';
+      heading.className = result.valid ? 'ts-status-ok' : 'ts-status-bad';
+      target.appendChild(heading);
+
+      var list = document.createElement('ul');
+      (result.errors || []).concat(result.warnings || []).forEach(function (issue) {
+        var item = document.createElement('li');
+        item.textContent = (issue.code ? issue.code + ': ' : '') + (issue.message || '');
+        list.appendChild(item);
+      });
+      if (list.childNodes.length) {
+        target.appendChild(list);
+      }
+    });
+  }
+
+  // Enter inside the new-template form must not reload the page and lose input.
+  var newForm = document.getElementById('ts-new');
+  if (newForm) {
+    newForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      var createButton = document.querySelector('[data-action="create"]');
+      if (createButton) {
+        createButton.click();
+      }
+    });
+  }
+
+  root.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-action]');
+    if (!button) {
+      return;
+    }
+    var action = button.getAttribute('data-action');
+
+    if (action === 'save') {
+      saveEditor();
+      return;
+    }
+    if (action === 'validate') {
+      validateEditor();
+      return;
+    }
+    if (action === 'create') {
+      var form = document.getElementById('ts-new');
+      if (!form) {
+        return;
+      }
+      request('create', {
+        filename: form.elements.filename.value,
+        xml: form.elements.xml.value
+      }, function (data) {
+        window.location.href = '?view=edit&id=' + encodeURIComponent(data.id);
+      });
+      return;
+    }
+    if (action === 'duplicate') {
+      request('duplicate', { id: button.getAttribute('data-id') }, function (data) {
+        window.location.href = '?view=edit&id=' + encodeURIComponent(data.id);
+      });
+      return;
+    }
+    if (action === 'delete') {
+      var name = button.getAttribute('data-name') || 'this template';
+      if (!window.confirm('Delete ' + name + '?\n\nA backup is created first, so it can be restored.')) {
+        return;
+      }
+      request('delete', {
+        id: button.getAttribute('data-id'),
+        revision: button.getAttribute('data-revision'),
+        confirmed: '1'
+      }, function () {
+        window.location.href = '?view=list';
+      });
+      return;
+    }
+    if (action === 'restore') {
+      var backup = button.getAttribute('data-backup') || '';
+      if (!window.confirm('Restore ' + backup + '?\n\nThe current file is backed up first.')) {
+        return;
+      }
+      request('restore', {
+        id: button.getAttribute('data-id'),
+        backup: backup
+      }, function (data) {
+        setFlash('Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
+        window.location.reload();
+      });
+    }
+  });
+})();
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Api/Csrf.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * CSRF for plugin endpoints.
+ *
+ * Unraid's WebGUI auto-prepended local_prepend.php checks the *form field*
+ * `csrf_token` (not a header), so every mutation here is form-encoded and
+ * re-verified server-side (PHASE0_REPORT §4.3). Fails closed: if no expected
+ * token can be determined, mutations are refused.
+ */
+
+namespace TemplateStudio\Api;
+
+final class Csrf
+{
+    public const FIELD = 'csrf_token';
+
+    private const VAR_INI = '/var/local/emhttp/var.ini';
+
+    /** @param array<string,mixed> $post */
+    public static function provided(array $post): ?string
+    {
+        $token = $post[self::FIELD] ?? null;
+        return is_string($token) && $token !== '' ? $token : null;
+    }
+
+    /**
+     * The session token, from the WebGUI `$var` array when available, else
+     * from var.ini. Returns null when it cannot be determined (then mutations
+     * are rejected rather than allowed).
+     */
+    public static function expected(?array $var = null): ?string
+    {
+        if (is_array($var) && isset($var[self::FIELD]) && is_string($var[self::FIELD]) && $var[self::FIELD] !== '') {
+            return $var[self::FIELD];
+        }
+        if (is_readable(self::VAR_INI)) {
+            $ini = @parse_ini_file(self::VAR_INI);
+            if (is_array($ini) && isset($ini[self::FIELD]) && is_string($ini[self::FIELD]) && $ini[self::FIELD] !== '') {
+                return $ini[self::FIELD];
+            }
+        }
+        return null;
+    }
+
+    public static function verify(?string $provided, ?string $expected): bool
+    {
+        if ($provided === null || $expected === null || $expected === '') {
+            return false;
+        }
+        return hash_equals($expected, $provided);
+    }
+
+    public static function isMutation(string $method): bool
+    {
+        return in_array(strtoupper($method), ['POST', 'PUT', 'PATCH', 'DELETE'], true);
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Api/Endpoint.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * HTTP shell for the JSON API.
+ *
+ * Two entry points share this: `api.php` (direct) and the page itself when
+ * `format=json` is present. Using the page URL as the transport keeps the API
+ * working even if the WebGUI does not execute PHP inside the plugin's api/
+ * directory — an on-device assumption we cannot verify off-device.
+ *
+ * Guarantees:
+ *   - mutations require POST + csrf_token form field (fails closed)
+ *   - request body is size-capped before parsing
+ *   - no stack traces, paths or secrets in responses
+ */
+
+namespace TemplateStudio\Api;
+
+use TemplateStudio\Config;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Factory;
+
+final class Endpoint
+{
+    /** Handles the current request and terminates. Never returns. */
+    public static function run(): void
+    {
+        $requestId = JsonResponse::requestId();
+        $method    = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $input     = array_merge($_GET, $_POST);
+        $action    = trim((string)($input['action'] ?? ''));
+
+        try {
+            if (Csrf::isMutation($method)) {
+                self::guardMutation();
+            }
+
+            $data = Factory::router()->handle($method, $action, $input);
+
+            if ($action === 'export' && isset($data['filename'], $data['xml'])) {
+                JsonResponse::sendXml((string)$data['filename'], (string)$data['xml']);
+                return;
+            }
+            JsonResponse::send(JsonResponse::ok($data, $requestId));
+        } catch (TemplateStudioException $e) {
+            JsonResponse::send(
+                JsonResponse::fromException($e, $requestId),
+                JsonResponse::statusFor($e->errorCode)
+            );
+        } catch (\Throwable $e) {
+            // Never leak a message that could contain a path or a value.
+            error_log('template-studio: internal error (' . get_class($e) . ')');
+            JsonResponse::send(
+                JsonResponse::fail('INTERNAL_ERROR', 'An internal error occurred.', [], $requestId),
+                500
+            );
+        }
+    }
+
+    private static function guardMutation(): void
+    {
+        $length = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
+        if ($length > Config::MAX_REQUEST_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The request body is too large.', ['reason' => 'too-large']);
+        }
+        if (!Csrf::verify(Csrf::provided($_POST), Csrf::expected($GLOBALS['var'] ?? null))) {
+            throw new TemplateStudioException('UNAUTHORIZED', 'Invalid or missing CSRF token.');
+        }
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Api/JsonResponse.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * JSON envelope (docs/API_SPEC.md §2) and error -> status mapping.
+ * The builders are pure so tests can assert the shape without emitting.
+ */
+
+namespace TemplateStudio\Api;
+
+use TemplateStudio\Error\TemplateStudioException;
+
+final class JsonResponse
+{
+    public static function requestId(): string
+    {
+        return bin2hex(random_bytes(8));
+    }
+
+    public static function ok(array $data, string $requestId): array
+    {
+        return ['ok' => true, 'data' => $data, 'requestId' => $requestId];
+    }
+
+    public static function fail(string $code, string $message, array $details, string $requestId): array
+    {
+        return [
+            'ok'        => false,
+            'error'     => ['code' => $code, 'message' => $message, 'details' => $details],
+            'requestId' => $requestId,
+        ];
+    }
+
+    public static function fromException(TemplateStudioException $e, string $requestId): array
+    {
+        return self::fail($e->errorCode, $e->getMessage(), $e->details, $requestId);
+    }
+
+    public static function statusFor(string $code): int
+    {
+        return match ($code) {
+            'UNAUTHORIZED'      => 401,
+            'FORBIDDEN'         => 403,
+            'NOT_FOUND'         => 404,
+            'REVISION_CONFLICT' => 409,
+            'VALIDATION_FAILED' => 422,
+            'PATH_NOT_ALLOWED'  => 400,
+            'INVALID_REQUEST'   => 400,
+            default             => 500,
+        };
+    }
+
+    public static function send(array $payload, int $status = 200): void
+    {
+        http_response_code($status);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    /** Byte-exact download: the source file, never the reserialised model. */
+    public static function sendXml(string $filename, string $xml): void
+    {
+        $safe = preg_replace('/[^A-Za-z0-9._ -]/', '_', basename($filename)) ?: 'template.xml';
+        http_response_code(200);
+        header('Content-Type: application/xml; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $safe . '"');
+        header('Content-Length: ' . strlen($xml));
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        echo $xml;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Api/Router.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Transport-agnostic request router (docs/API_SPEC.md §3).
+ *
+ * Input is a plain array, output is a data array; no superglobals, no headers,
+ * no output. The HTTP shell (Endpoint) and the tests both call this, so every
+ * endpoint's behaviour is testable without a web server.
+ *
+ * Reads never accept a path: only catalog IDs. Every mutation is POST and the
+ * HTTP shell verifies CSRF before it gets here.
+ */
+
+namespace TemplateStudio\Api;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Config;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
+use TemplateStudio\Service\TemplateWriter;
+
+final class Router
+{
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
+
+    public const ACTIONS = [
+        'list', 'get', 'export', 'validate', 'backups',
+        'create', 'save', 'duplicate', 'delete', 'restore',
+    ];
+
+    /** Bound on echoed text so a hostile search string cannot bloat a response. */
+    private const MAX_SEARCH_LENGTH = 100;
+
+    public function __construct(
+        private readonly FilesystemAdapter $fs,
+        private readonly TemplateCatalog $catalog,
+        private readonly TemplateWriter $writer,
+        private readonly TemplateParser $parser,
+        private readonly TemplateValidator $validator,
+        private readonly BackupManager $backup,
+    ) {}
+
+    public function handle(string $method, string $action, array $input): array
+    {
+        $action = trim($action);
+        if (!in_array($action, self::ACTIONS, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown action.', ['reason' => 'action']);
+        }
+        if (in_array($action, self::MUTATIONS, true) && strtoupper($method) !== 'POST') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'This action requires POST.', ['reason' => 'method']);
+        }
+
+        return match ($action) {
+            'list'      => $this->listTemplates($input),
+            'get'       => $this->getTemplate($input),
+            'export'    => $this->exportTemplate($input),
+            'validate'  => $this->validateXml($input),
+            'backups'   => $this->listBackups($input),
+            'create'    => $this->create($input),
+            'save'      => $this->save($input),
+            'duplicate' => $this->duplicate($input),
+            'delete'    => $this->delete($input),
+            'restore'   => $this->restore($input),
+        };
+    }
+
+    private function listTemplates(array $input): array
+    {
+        $search = $this->optionalString($input, 'search');
+        if ($search !== null) {
+            $search = substr($search, 0, self::MAX_SEARCH_LENGTH);
+        }
+
+        $rows   = $this->catalog->list($search);
+        $counts = ['total' => count($rows), 'user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
+        foreach ($rows as $row) {
+            $counts[$row['origin'] === Config::ORIGIN_USER ? 'user' : 'system']++;
+            if ($row['validationStatus'] !== 'ok') {
+                $counts['invalid']++;
+            }
+            if ($row['shadowed']) {
+                $counts['shadowed']++;
+            }
+        }
+
+        return [
+            'templates' => $rows,
+            'counts'    => $counts,
+            'limits'    => [
+                'maxTemplateBytes' => Config::MAX_TEMPLATE_BYTES,
+                'backupVersions'   => Config::BACKUP_VERSIONS_PER_TEMPLATE,
+            ],
+        ];
+    }
+
+    private function getTemplate(array $input): array
+    {
+        $id      = $this->requireId($input);
+        $profile = $this->profile($input);
+        $entry   = $this->catalog->get($id);
+        $doc     = $this->catalog->document($id);
+
+        return [
+            'template'   => $entry,
+            'model'      => $doc->toModel(),
+            'validation' => $this->validator->validate($doc, $profile),
+            'backups'    => $this->backup->list($id),
+        ];
+    }
+
+    private function exportTemplate(array $input): array
+    {
+        $entry = $this->catalog->get($this->requireId($input));
+        $read  = $this->fs->read($entry['origin'], $entry['filename']);
+        return ['filename' => $entry['filename'], 'xml' => $read['bytes']];
+    }
+
+    private function validateXml(array $input): array
+    {
+        $xml = $this->requireXml($input);
+
+        // A malformed document is a validation result, not a transport error:
+        // the editor needs the parse error to show next to the source.
+        try {
+            $doc = $this->parser->parseString($xml, '');
+        } catch (TemplateStudioException $e) {
+            if ($e->errorCode !== 'VALIDATION_FAILED') {
+                throw $e;
+            }
+            return [
+                'validation' => [
+                    'valid'    => false,
+                    'profile'  => $this->profile($input),
+                    'errors'   => [[
+                        'code'    => 'malformed-xml',
+                        'message' => $e->getMessage(),
+                        'field'   => 'xml',
+                    ] + ($e->details !== [] ? ['details' => $e->details] : [])],
+                    'warnings' => [],
+                    'policy'   => '',
+                ],
+                'summary' => [
+                    'configCount'     => 0,
+                    'sourceOnly'      => false,
+                    'unknownElements' => [],
+                ],
+            ];
+        }
+
+        return [
+            'validation' => $this->validator->validate($doc, $this->profile($input)),
+            'summary'    => [
+                'configCount'     => $doc->configCount(),
+                'sourceOnly'      => $doc->isSourceOnly(),
+                'unknownElements' => $doc->unknownElements(),
+            ],
+        ];
+    }
+
+    private function listBackups(array $input): array
+    {
+        $id = $this->requireId($input);
+        $this->catalog->get($id);
+        return ['backups' => $this->backup->list($id)];
+    }
+
+    private function create(array $input): array
+    {
+        $filename = $this->requireString($input, 'filename', 72);
+        return $this->writer->create($filename, $this->requireXml($input), $this->profile($input));
+    }
+
+    private function save(array $input): array
+    {
+        $id       = $this->requireId($input);
+        $revision = $this->requireRevision($input);
+        return $this->writer->save($id, $revision, $this->requireXml($input), $this->profile($input));
+    }
+
+    private function duplicate(array $input): array
+    {
+        $id       = $this->requireId($input);
+        $filename = $this->optionalString($input, 'filename');
+        $name     = $this->optionalString($input, 'name');
+        if ($filename !== null && strlen($filename) > 72) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The filename is too long.', ['reason' => 'filename']);
+        }
+        if ($name !== null && strlen($name) > 200) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The name is too long.', ['reason' => 'name']);
+        }
+        return $this->writer->duplicate($id, $filename, $name);
+    }
+
+    private function delete(array $input): array
+    {
+        $id        = $this->requireId($input);
+        $revision  = $this->requireRevision($input);
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Deletion requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+        return $this->writer->delete($id, $revision);
+    }
+
+    private function restore(array $input): array
+    {
+        $id     = $this->requireId($input);
+        $backup = $this->requireString($input, 'backup', 80);
+        return $this->writer->restore($id, $backup);
+    }
+
+    private function requireId(array $input): string
+    {
+        $id = $this->requireString($input, 'id', 40);
+        if (!PathPolicy::isSafeId($id)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid template ID.', ['reason' => 'id']);
+        }
+        return $id;
+    }
+
+    private function requireRevision(array $input): string
+    {
+        $revision = $this->requireString($input, 'revision', 64);
+        if (preg_match('/^[a-f0-9]{64}$/', $revision) !== 1) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid revision.', ['reason' => 'revision']);
+        }
+        return $revision;
+    }
+
+    private function requireXml(array $input): string
+    {
+        $xml = $input['xml'] ?? null;
+        if (!is_string($xml) || trim($xml) === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template XML is required.', ['reason' => 'xml']);
+        }
+        if (strlen($xml) > Config::MAX_TEMPLATE_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template is too large.', ['reason' => 'too-large']);
+        }
+        return $xml;
+    }
+
+    private function requireString(array $input, string $key, int $max): string
+    {
+        $value = $input[$key] ?? null;
+        if (!is_string($value) || trim($value) === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Missing required field: ' . $key . '.', ['reason' => $key]);
+        }
+        if (strlen($value) > $max) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Field is too long: ' . $key . '.', ['reason' => $key]);
+        }
+        return $value;
+    }
+
+    private function optionalString(array $input, string $key): ?string
+    {
+        $value = $input[$key] ?? null;
+        return is_string($value) && trim($value) !== '' ? $value : null;
+    }
+
+    private function profile(array $input): string
+    {
+        $profile = $this->optionalString($input, 'profile');
+        return in_array($profile, TemplateValidator::PROFILES, true)
+            ? $profile
+            : TemplateValidator::PROFILE_COMPATIBILITY;
+    }
+}
 
 ]]>
 </INLINE>
@@ -296,6 +1284,9 @@ final class Config
 
     /** Operation log is size-capped and rotated, never unbounded. */
     public const MAX_LOG_BYTES = 262144; // 256 KiB
+
+    /** Hard cap on an incoming request body (urlencoded XML + overhead). */
+    public const MAX_REQUEST_BYTES = 4194304; // 4 MiB
 
     /** Origins allowed by the filesystem policy. */
     public const ORIGIN_USER = 'user';
@@ -1515,6 +2506,7 @@ declare(strict_types=1);
 
 namespace TemplateStudio;
 
+use TemplateStudio\Api\Router;
 use TemplateStudio\Catalog\TemplateCatalog;
 use TemplateStudio\Domain\TemplateParser;
 use TemplateStudio\Domain\TemplateValidator;
@@ -1568,6 +2560,18 @@ final class Factory
             self::validator(),
             self::backup(),
             self::log()
+        );
+    }
+
+    public static function router(): Router
+    {
+        return new Router(
+            self::filesystem(),
+            self::catalog(),
+            self::writer(),
+            self::parser(),
+            self::validator(),
+            self::backup()
         );
     }
 }
@@ -2263,9 +3267,10 @@ final class TemplateWriter
     public function create(string $filename, string $xml, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
     {
         PathPolicy::assertSafeFilename($filename);
-        // Creating is explicit: a taken filename is an error, not a silent
-        // rename. Callers that want a free name use duplicate().
-        if ($this->catalog->findByFilename($filename) !== null) {
+        // Creating is explicit: a taken filename in the user root is an error,
+        // not a silent rename. A name that only exists in the system root is
+        // allowed: the user copy shadows it by design (ARCHITECTURE §3.3).
+        if ($this->fs->exists(Config::ORIGIN_USER, $filename)) {
             throw new TemplateStudioException('INVALID_REQUEST', 'A template with that filename already exists.', ['reason' => 'exists']);
         }
 
@@ -2323,7 +3328,7 @@ final class TemplateWriter
             $entry['origin'],
             $entry['filename'],
             TemplateSerializer::toXml($doc),
-            $this->verifier($profile)
+            $this->verifier($profile, $entry['origin'], $entry['filename'], $current['revision'])
         );
 
         $this->catalog->refresh();
@@ -2357,8 +3362,15 @@ final class TemplateWriter
             throw TemplateStudioException::revisionConflict();
         }
 
+        // Re-read immediately before deleting: if someone replaced the file
+        // after our revision check, delete must not destroy their version.
+        $confirm = $this->fs->read($entry['origin'], $entry['filename']);
+        if (!hash_equals($current['revision'], $confirm['revision'])) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
         // Deletion is always recoverable (AGENTS.md rule 8).
-        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+        $backupFile = $this->backup->create($entry['id'], $confirm['bytes']);
         $this->fs->delete($entry['origin'], $entry['filename']);
 
         $this->catalog->refresh();
@@ -2448,7 +3460,7 @@ final class TemplateWriter
             $entry['origin'],
             $entry['filename'],
             TemplateSerializer::toXml($doc),
-            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY, $entry['origin'], $entry['filename'], $current['revision'])
         );
 
         $this->catalog->refresh();
@@ -2471,14 +3483,30 @@ final class TemplateWriter
     /**
      * Re-read and re-validate the temp file before it replaces the original.
      * Runs inside FilesystemAdapter::writeFileAtomic, i.e. before the rename.
+     *
+     * When a destination revision is supplied, the destination is re-hashed
+     * here as well: the check in save() happened before parsing and before the
+     * backup, so this second check closes the window between that check and
+     * the rename (security acceptance test: concurrent stale save rejected).
      */
-    private function verifier(string $profile): callable
-    {
-        return function (string $tempPath) use ($profile): bool {
+    private function verifier(
+        string $profile,
+        ?string $origin = null,
+        ?string $filename = null,
+        ?string $expectedRevision = null
+    ): callable {
+        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision): bool {
             $doc = $this->parser->parseFile($tempPath);
             $result = $this->validator->validate($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
+            }
+
+            if ($origin !== null && $filename !== null && $expectedRevision !== null) {
+                $current = $this->fs->read($origin, $filename);
+                if (!hash_equals($current['revision'], $expectedRevision)) {
+                    throw TemplateStudioException::revisionConflict();
+                }
             }
             return true;
         };
@@ -2487,7 +3515,7 @@ final class TemplateWriter
     /** Append -2, -3 ... until the filename is free in the user root. */
     private function uniqueFilename(string $filename): string
     {
-        if ($this->catalog->findByFilename($filename) === null) {
+        if (!$this->fs->exists(Config::ORIGIN_USER, $filename)) {
             return $filename;
         }
         $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
@@ -2497,7 +3525,7 @@ final class TemplateWriter
             if (strlen($candidate) > 68) {
                 $candidate = substr($base, 0, 60) . '-' . $i . '.xml';
             }
-            if ($this->catalog->findByFilename($candidate) === null) {
+            if (!$this->fs->exists(Config::ORIGIN_USER, $candidate)) {
                 return $candidate;
             }
         }
@@ -2515,6 +3543,446 @@ final class TemplateWriter
     public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
     {
         return $this->save($id, $expectedRevision, TemplateSerializer::toXml($doc), $profile);
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Ui/PageView.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Server-rendered UI for Phase 1 (list / source editor / diagnostics).
+ *
+ * Every value that came from a template file is escaped: template names and
+ * descriptions are untrusted input (SECURITY.md §5). Actions are progressive
+ * enhancement — the list and editor render without JavaScript, mutations need
+ * it (and CSRF).
+ *
+ * render() is pure: it takes the query array and returns HTML, so XSS and
+ * empty-state behaviour can be asserted in tests without a web server.
+ */
+
+namespace TemplateStudio\Ui;
+
+use TemplateStudio\Api\Csrf;
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Domain\TemplateSerializer;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Factory;
+use TemplateStudio\Fs\BackupManager;
+
+final class PageView
+{
+    public static function render(
+        array $get,
+        ?string $csrf,
+        ?TemplateCatalog $catalog = null,
+        ?BackupManager $backup = null
+    ): string {
+        $catalog ??= Factory::catalog();
+        $backup  ??= Factory::backup();
+
+        $view = (string)($get['view'] ?? 'list');
+
+        try {
+            $body = match ($view) {
+                'edit'        => self::editView($get, $catalog, $backup, $csrf),
+                'new'         => self::newView($csrf),
+                'diagnostics' => self::diagnosticsView(),
+                default       => self::listView($get, $catalog, $csrf),
+            };
+        } catch (TemplateStudioException $e) {
+            $body = self::errorPanel($e->errorCode, $e->getMessage());
+        } catch (\Throwable $e) {
+            $body = self::errorPanel('INTERNAL_ERROR', 'The page could not be rendered.');
+        }
+
+        return self::shell($body, $csrf, $view);
+    }
+
+    /** Minimal template that passes the compatibility profile. */
+    public const STARTER_XML = "<?xml version=\"1.0\"?>\n"
+        . "<Container version=\"2\">\n"
+        . "  <Name>my-container</Name>\n"
+        . "  <Repository>example/image:latest</Repository>\n"
+        . "  <Network>bridge</Network>\n"
+        . "  <Privileged>false</Privileged>\n"
+        . "  <Overview></Overview>\n"
+        . "  <Category></Category>\n"
+        . "  <WebUI></WebUI>\n"
+        . "  <Config Name=\"Appdata\" Target=\"/config\" Default=\"/mnt/user/appdata/my-container\" Mode=\"rw\" Description=\"Application data\" Type=\"Path\" Display=\"always\" Required=\"true\" Mask=\"false\"/>\n"
+        . "</Container>\n";
+
+    /* ---------- views ---------- */
+
+    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf): string
+    {
+        $search = trim((string)($get['search'] ?? ''));
+        $rows   = $catalog->list($search !== '' ? $search : null);
+
+        $counts = ['user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
+        foreach ($rows as $row) {
+            $counts[$row['origin'] === 'user' ? 'user' : 'system']++;
+            if ($row['validationStatus'] !== 'ok') {
+                $counts['invalid']++;
+            }
+            if ($row['shadowed']) {
+                $counts['shadowed']++;
+            }
+        }
+
+        $html  = '<section class="ts-section">';
+        $html .= '<div class="ts-cards">';
+        foreach ([
+            ['Templates', (string)count($rows)],
+            ['User (editable)', (string)$counts['user']],
+            ['System (read-only)', (string)$counts['system']],
+            ['Needs attention', (string)$counts['invalid']],
+        ] as [$label, $value]) {
+            $html .= '<div class="ts-card"><div class="ts-card-value">' . self::esc($value)
+                . '</div><div class="ts-card-label">' . self::esc($label) . '</div></div>';
+        }
+        $html .= '</div>';
+
+        $html .= '<form class="ts-toolbar" method="get" action="">'
+            . '<input type="hidden" name="view" value="list">'
+            . '<input class="ts-input" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
+            . '<button class="ts-btn" type="submit">Search</button>'
+            . ($search !== '' ? '<a class="ts-link" href="?view=list">Clear</a>' : '')
+            . ($csrf !== null ? '<a class="ts-btn" href="?view=new">New template</a>' : '')
+            . '</form>';
+
+        if ($counts['shadowed'] > 0) {
+            $html .= '<p class="ts-note">' . self::esc((string)$counts['shadowed'])
+                . ' system template(s) share a filename with a user template and are shadowed by it.</p>';
+        }
+
+        if ($rows === []) {
+            $html .= '<div class="ts-empty"><p>No templates found.</p>'
+                . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
+                . 'Create one in Docker → Add Container, then reload this page.</p></div>';
+        } else {
+            $html .= '<table class="ts-table"><thead><tr>'
+                . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
+                . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
+                . '</tr></thead><tbody>';
+
+            foreach ($rows as $row) {
+                $html .= self::listRow($row, $csrf);
+            }
+            $html .= '</tbody></table>';
+        }
+
+        $html .= '</section>';
+        return $html;
+    }
+
+    private static function listRow(array $row, ?string $csrf): string
+    {
+        $id       = (string)$row['id'];
+        $filename = (string)$row['filename'];
+        $name     = (string)$row['name'];
+        $writable = (bool)$row['writable'];
+        $status   = (string)$row['validationStatus'];
+
+        $title = $writable
+            ? '<a class="ts-link" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">' . self::esc($name) . '</a>'
+            : self::esc($name);
+
+        $badgeSystem = $row['shadowed']
+            ? '<span class="ts-badge ts-badge-warn" title="A user template with this filename takes precedence">shadowed</span>'
+            : '';
+        $badgeSource = $row['sourceOnly'] ? '<span class="ts-badge ts-badge-warn">source-only</span>' : '';
+        $badgeWarn   = (int)$row['warningCount'] > 0
+            ? '<span class="ts-badge" title="' . (int)$row['warningCount'] . ' parser warning(s)">' . (int)$row['warningCount'] . ' warn</span>'
+            : '';
+
+        $actions  = '';
+        $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
+        if ($writable) {
+            $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">Edit</a>';
+        }
+        $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . $disabled . '>Duplicate</button>';
+        $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
+        if ($writable) {
+            $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
+                . ' data-id="' . self::esc($id) . '"'
+                . ' data-revision="' . self::esc((string)$row['revision']) . '"'
+                . ' data-name="' . self::esc($name) . '"' . $disabled . '>Delete</button>';
+        }
+
+        return '<tr>'
+            . '<td><div class="ts-name">' . $title . '</div>'
+            . '<div class="ts-muted ts-mono">' . self::esc($filename) . '</div>'
+            . ($badgeSystem . $badgeSource) . '</td>'
+            . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc($row['origin']) . '</span></td>'
+            . '<td class="ts-mono ts-wrap">' . self::esc((string)$row['repository']) . '</td>'
+            . '<td>' . (int)$row['configCount'] . '</td>'
+            . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc($status) . '</span>' . $badgeWarn . '</td>'
+            . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
+            . '<td class="ts-actions-col">' . $actions . '</td>'
+            . '</tr>';
+    }
+
+    private static function editView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf): string
+    {
+        $id = trim((string)($get['id'] ?? ''));
+        if ($id === '') {
+            return self::errorPanel('INVALID_REQUEST', 'No template was selected.');
+        }
+
+        $entry = $catalog->get($id);
+        $doc   = $catalog->document($id);
+        $xml   = TemplateSerializer::toXml($doc);
+        $validation = (new TemplateValidator())->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+
+        $writable = (bool)$entry['writable'];
+        $backups  = $backup->list($id);
+        $disabled = $csrf === null || !$writable ? ' disabled' : '';
+        $readonly = $writable ? '' : ' readonly';
+
+        $html  = '<section class="ts-section">';
+        $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
+        $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
+            . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
+            . ($doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
+            . '</h2>';
+        $html .= '<p class="ts-muted ts-mono">' . self::esc((string)$entry['filename'])
+            . ' &middot; revision ' . self::esc(substr((string)$entry['revision'], 0, 12)) . '&hellip;'
+            . ' &middot; ' . (int)$entry['configCount'] . ' Config entries</p>';
+
+        if (!$writable) {
+            $html .= '<p class="ts-note">This is a system template. It is shown read-only; use '
+                . '<strong>Duplicate</strong> to create an editable copy in user templates.</p>';
+        }
+        if ($csrf === null) {
+            $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so modifying actions are disabled on this page.</p>';
+        }
+
+        $html .= self::summaryTable($entry, $doc);
+
+        if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
+            $html .= self::issueList($validation['errors'], $validation['warnings']);
+        }
+
+        $html .= '<form id="ts-editor" class="ts-editor" method="post" action="" data-readonly="' . ($writable ? '0' : '1') . '">'
+            . '<input type="hidden" name="id" value="' . self::esc($id) . '">'
+            . '<input type="hidden" name="revision" value="' . self::esc((string)$entry['revision']) . '">'
+            . '<label class="ts-label" for="ts-xml">Source XML</label>'
+            . '<p class="ts-muted">Editing the source keeps unknown elements, comments and namespaces. Changes are validated and backed up before saving.</p>'
+            . '<textarea id="ts-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor($xml) . '"' . $readonly . '>'
+            . self::esc($xml) . '</textarea>'
+            . '</form>';
+
+        $html .= '<div class="ts-actions">';
+        if ($writable) {
+            $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
+        }
+        $html .= '<button class="ts-btn" type="button" data-action="validate">Validate</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
+        $html .= '<a class="ts-btn" href="' . self::esc(self::url(['format' => 'json', 'action' => 'export', 'id' => $id])) . '">Download</a>';
+        $html .= '</div>';
+        $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
+
+        $html .= '<h3 class="ts-subtitle">Backups</h3>';
+        if ($backups === []) {
+            $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
+        } else {
+            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created (UTC)</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+            foreach ($backups as $item) {
+                $html .= '<tr><td class="ts-mono">' . self::esc((string)$item['name']) . '</td>'
+                    . '<td>' . self::esc(self::bytes((int)$item['size'])) . '</td>'
+                    . '<td class="ts-nowrap">' . self::esc(gmdate('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
+                    . '<td class="ts-actions-col"><button class="ts-btn" type="button" data-action="restore"'
+                    . ' data-id="' . self::esc($id) . '"'
+                    . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button></td></tr>';
+            }
+            $html .= '</tbody></table>';
+        }
+
+        $html .= '</section>';
+        return $html;
+    }
+
+    private static function summaryTable(array $entry, $doc): string
+    {
+        $container = $doc->container();
+        $rows = [
+            'Repository'  => (string)$container['repository'],
+            'Network'     => (string)$container['network'],
+            'Categories'  => (string)$container['category'],
+            'WebUI'       => (string)$container['webui'],
+            'Privileged'  => $container['privileged'] === null ? '' : ($container['privileged'] ? 'yes' : 'no'),
+            'Configs'     => (string)$doc->configCount(),
+            'Unknown XML' => implode(', ', $doc->unknownElements()),
+        ];
+
+        $html = '<table class="ts-table ts-summary"><tbody>';
+        foreach ($rows as $label => $value) {
+            if ($value === '') {
+                continue;
+            }
+            $html .= '<tr><th scope="row">' . self::esc($label) . '</th><td class="ts-wrap">' . self::esc($value) . '</td></tr>';
+        }
+        $html .= '</tbody></table>';
+        return $html;
+    }
+
+    private static function issueList(array $errors, array $warnings): string
+    {
+        $html = '<div class="ts-issues">';
+        if ($errors !== []) {
+            $html .= '<p class="ts-issues-title ts-status-bad">Validation errors (save is blocked)</p><ul>';
+            foreach ($errors as $error) {
+                $html .= '<li><code>' . self::esc((string)($error['code'] ?? '')) . '</code> '
+                    . self::esc((string)($error['message'] ?? '')) . '</li>';
+            }
+            $html .= '</ul>';
+        }
+        if ($warnings !== []) {
+            $html .= '<p class="ts-issues-title">Warnings</p><ul>';
+            foreach (array_slice($warnings, 0, 20) as $warning) {
+                $html .= '<li><code>' . self::esc((string)($warning['code'] ?? '')) . '</code> '
+                    . self::esc((string)($warning['message'] ?? '')) . '</li>';
+            }
+            $html .= '</ul>';
+        }
+        $html .= '</div>';
+        return $html;
+    }
+
+    private static function newView(?string $csrf): string
+    {
+        $disabled = $csrf === null ? ' disabled' : '';
+
+        $html  = '<section class="ts-section">';
+        $html .= '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p>';
+        $html .= '<h2 class="ts-title">New template</h2>';
+        $html .= '<p class="ts-muted">The file is written to the user template directory. Unraid\'s '
+            . 'Add Container picker reads it after a refresh; nothing is started automatically.</p>';
+        if ($csrf === null) {
+            $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so creating is disabled on this page.</p>';
+        }
+
+        $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
+            . '<label class="ts-label" for="ts-filename">Filename</label>'
+            . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" '
+            . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'
+            . '<p class="ts-muted">One file name ending in .xml. Use my-&lt;something&gt;.xml to match '
+            . 'Unraid\'s convention for user templates.</p>'
+            . '<label class="ts-label" for="ts-new-xml">Source XML</label>'
+            . '<textarea id="ts-new-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor(self::STARTER_XML) . '">'
+            . self::esc(self::STARTER_XML) . '</textarea>'
+            . '</form>';
+        $html .= '<div class="ts-actions">'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="create"' . $disabled . '>Create</button>'
+            . '<a class="ts-btn" href="?view=list">Cancel</a>'
+            . '</div>';
+        $html .= '</section>';
+        return $html;
+    }
+
+    private static function diagnosticsView(): string
+    {
+        // Re-rendered per view request. The view only outputs HTML; its helper
+        // h() and the diagnostics functions come from Diagnostics.php, which is
+        // required_once, so re-including this file is safe.
+        ob_start();
+        require __DIR__ . '/../DiagnosticsView.php';
+        $html = (string)ob_get_clean();
+        return '<section class="ts-section"><p><a class="ts-link" href="?view=list">&larr; Back to templates</a></p>'
+            . $html . '</section>';
+    }
+
+    /* ---------- shell ---------- */
+
+    private static function shell(string $body, ?string $csrf, string $view): string
+    {
+        $html  = '<div id="ts-app" class="ts" data-csrf="' . self::esc($csrf ?? '') . '">';
+        $html .= '<header class="ts-head">';
+        $html .= '<h1 class="ts-h1">Template Studio</h1>';
+        $html .= '<nav class="ts-nav">'
+            . '<a href="?view=list" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
+            . '<a href="?view=diagnostics" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
+            . '</nav>';
+        $html .= '</header>';
+        $html .= '<div id="ts-flash" class="ts-flash" role="status" aria-live="polite"></div>';
+        $html .= '<noscript><p class="ts-note ts-note-warn">JavaScript is disabled. The list and XML source are visible, but saving, duplicating and deleting require JavaScript.</p></noscript>';
+        $html .= $body;
+        $html .= '</div>';
+
+        // Assets are inlined on purpose: whether the WebGUI executes or serves
+        // files from the plugin directory is an on-device assumption we cannot
+        // verify yet (PHASE0_REPORT §8). Inlining keeps the UI working either
+        // way; the files under assets/ remain the editable source of truth.
+        $css = @file_get_contents(__DIR__ . '/../../assets/css/app.css');
+        $js  = @file_get_contents(__DIR__ . '/../../assets/js/app.js');
+        if (is_string($css) && $css !== '') {
+            $html .= '<style>' . $css . '</style>';
+        }
+        if (is_string($js) && $js !== '') {
+            $html .= '<script>' . $js . '</script>';
+        }
+        return $html;
+    }
+
+    private static function errorPanel(string $code, string $message): string
+    {
+        return '<section class="ts-section"><div class="ts-error"><p class="ts-error-title">'
+            . self::esc($message) . '</p><p class="ts-muted">Error code: <code>' . self::esc($code) . '</code></p>'
+            . '<p><a class="ts-link" href="?view=list">&larr; All templates</a></p></div></section>';
+    }
+
+    /* ---------- helpers ---------- */
+
+    private static function esc(?string $value): string
+    {
+        return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    private static function url(array $params): string
+    {
+        $pairs = [];
+        foreach ($params as $key => $value) {
+            $pairs[] = rawurlencode((string)$key) . '=' . rawurlencode((string)$value);
+        }
+        return '?' . implode('&', $pairs);
+    }
+
+    private static function statusClass(string $status): string
+    {
+        return match ($status) {
+            'ok'                 => 'ok',
+            'invalid', 'empty'   => 'bad',
+            default              => 'warn',
+        };
+    }
+
+    private static function formatIso(string $iso): string
+    {
+        if ($iso === '') {
+            return '';
+        }
+        return str_replace('T', ' ', substr($iso, 0, 16)) . ' UTC';
+    }
+
+    private static function bytes(int $bytes): string
+    {
+        if ($bytes < 1024) {
+            return $bytes . ' B';
+        }
+        return round($bytes / 1024, 1) . ' KB';
+    }
+
+    /** Textarea sizing follows the document instead of a fixed tall box. */
+    private static function rowsFor(string $xml): int
+    {
+        return max(12, min(32, substr_count($xml, "\n") + 1));
     }
 }
 
@@ -2545,6 +4013,11 @@ require_once __DIR__ . '/Domain/TemplateValidator.php';
 require_once __DIR__ . '/Catalog/TemplateCatalog.php';
 require_once __DIR__ . '/Service/AuditLog.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
+require_once __DIR__ . '/Api/Csrf.php';
+require_once __DIR__ . '/Api/JsonResponse.php';
+require_once __DIR__ . '/Api/Router.php';
+require_once __DIR__ . '/Api/Endpoint.php';
+require_once __DIR__ . '/Ui/PageView.php';
 require_once __DIR__ . '/Factory.php';
 
 ]]>

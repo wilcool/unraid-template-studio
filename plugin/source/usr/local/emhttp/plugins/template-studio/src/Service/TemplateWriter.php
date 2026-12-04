@@ -40,9 +40,10 @@ final class TemplateWriter
     public function create(string $filename, string $xml, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
     {
         PathPolicy::assertSafeFilename($filename);
-        // Creating is explicit: a taken filename is an error, not a silent
-        // rename. Callers that want a free name use duplicate().
-        if ($this->catalog->findByFilename($filename) !== null) {
+        // Creating is explicit: a taken filename in the user root is an error,
+        // not a silent rename. A name that only exists in the system root is
+        // allowed: the user copy shadows it by design (ARCHITECTURE §3.3).
+        if ($this->fs->exists(Config::ORIGIN_USER, $filename)) {
             throw new TemplateStudioException('INVALID_REQUEST', 'A template with that filename already exists.', ['reason' => 'exists']);
         }
 
@@ -100,7 +101,7 @@ final class TemplateWriter
             $entry['origin'],
             $entry['filename'],
             TemplateSerializer::toXml($doc),
-            $this->verifier($profile)
+            $this->verifier($profile, $entry['origin'], $entry['filename'], $current['revision'])
         );
 
         $this->catalog->refresh();
@@ -134,8 +135,15 @@ final class TemplateWriter
             throw TemplateStudioException::revisionConflict();
         }
 
+        // Re-read immediately before deleting: if someone replaced the file
+        // after our revision check, delete must not destroy their version.
+        $confirm = $this->fs->read($entry['origin'], $entry['filename']);
+        if (!hash_equals($current['revision'], $confirm['revision'])) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
         // Deletion is always recoverable (AGENTS.md rule 8).
-        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+        $backupFile = $this->backup->create($entry['id'], $confirm['bytes']);
         $this->fs->delete($entry['origin'], $entry['filename']);
 
         $this->catalog->refresh();
@@ -225,7 +233,7 @@ final class TemplateWriter
             $entry['origin'],
             $entry['filename'],
             TemplateSerializer::toXml($doc),
-            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY, $entry['origin'], $entry['filename'], $current['revision'])
         );
 
         $this->catalog->refresh();
@@ -248,14 +256,30 @@ final class TemplateWriter
     /**
      * Re-read and re-validate the temp file before it replaces the original.
      * Runs inside FilesystemAdapter::writeFileAtomic, i.e. before the rename.
+     *
+     * When a destination revision is supplied, the destination is re-hashed
+     * here as well: the check in save() happened before parsing and before the
+     * backup, so this second check closes the window between that check and
+     * the rename (security acceptance test: concurrent stale save rejected).
      */
-    private function verifier(string $profile): callable
-    {
-        return function (string $tempPath) use ($profile): bool {
+    private function verifier(
+        string $profile,
+        ?string $origin = null,
+        ?string $filename = null,
+        ?string $expectedRevision = null
+    ): callable {
+        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision): bool {
             $doc = $this->parser->parseFile($tempPath);
             $result = $this->validator->validate($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
+            }
+
+            if ($origin !== null && $filename !== null && $expectedRevision !== null) {
+                $current = $this->fs->read($origin, $filename);
+                if (!hash_equals($current['revision'], $expectedRevision)) {
+                    throw TemplateStudioException::revisionConflict();
+                }
             }
             return true;
         };
@@ -264,7 +288,7 @@ final class TemplateWriter
     /** Append -2, -3 ... until the filename is free in the user root. */
     private function uniqueFilename(string $filename): string
     {
-        if ($this->catalog->findByFilename($filename) === null) {
+        if (!$this->fs->exists(Config::ORIGIN_USER, $filename)) {
             return $filename;
         }
         $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
@@ -274,7 +298,7 @@ final class TemplateWriter
             if (strlen($candidate) > 68) {
                 $candidate = substr($base, 0, 60) . '-' . $i . '.xml';
             }
-            if ($this->catalog->findByFilename($candidate) === null) {
+            if (!$this->fs->exists(Config::ORIGIN_USER, $candidate)) {
                 return $candidate;
             }
         }

@@ -1,0 +1,271 @@
+<?php
+declare(strict_types=1);
+/*
+ * Transport-agnostic request router (docs/API_SPEC.md §3).
+ *
+ * Input is a plain array, output is a data array; no superglobals, no headers,
+ * no output. The HTTP shell (Endpoint) and the tests both call this, so every
+ * endpoint's behaviour is testable without a web server.
+ *
+ * Reads never accept a path: only catalog IDs. Every mutation is POST and the
+ * HTTP shell verifies CSRF before it gets here.
+ */
+
+namespace TemplateStudio\Api;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Config;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
+use TemplateStudio\Service\TemplateWriter;
+
+final class Router
+{
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
+
+    public const ACTIONS = [
+        'list', 'get', 'export', 'validate', 'backups',
+        'create', 'save', 'duplicate', 'delete', 'restore',
+    ];
+
+    /** Bound on echoed text so a hostile search string cannot bloat a response. */
+    private const MAX_SEARCH_LENGTH = 100;
+
+    public function __construct(
+        private readonly FilesystemAdapter $fs,
+        private readonly TemplateCatalog $catalog,
+        private readonly TemplateWriter $writer,
+        private readonly TemplateParser $parser,
+        private readonly TemplateValidator $validator,
+        private readonly BackupManager $backup,
+    ) {}
+
+    public function handle(string $method, string $action, array $input): array
+    {
+        $action = trim($action);
+        if (!in_array($action, self::ACTIONS, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown action.', ['reason' => 'action']);
+        }
+        if (in_array($action, self::MUTATIONS, true) && strtoupper($method) !== 'POST') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'This action requires POST.', ['reason' => 'method']);
+        }
+
+        return match ($action) {
+            'list'      => $this->listTemplates($input),
+            'get'       => $this->getTemplate($input),
+            'export'    => $this->exportTemplate($input),
+            'validate'  => $this->validateXml($input),
+            'backups'   => $this->listBackups($input),
+            'create'    => $this->create($input),
+            'save'      => $this->save($input),
+            'duplicate' => $this->duplicate($input),
+            'delete'    => $this->delete($input),
+            'restore'   => $this->restore($input),
+        };
+    }
+
+    private function listTemplates(array $input): array
+    {
+        $search = $this->optionalString($input, 'search');
+        if ($search !== null) {
+            $search = substr($search, 0, self::MAX_SEARCH_LENGTH);
+        }
+
+        $rows   = $this->catalog->list($search);
+        $counts = ['total' => count($rows), 'user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
+        foreach ($rows as $row) {
+            $counts[$row['origin'] === Config::ORIGIN_USER ? 'user' : 'system']++;
+            if ($row['validationStatus'] !== 'ok') {
+                $counts['invalid']++;
+            }
+            if ($row['shadowed']) {
+                $counts['shadowed']++;
+            }
+        }
+
+        return [
+            'templates' => $rows,
+            'counts'    => $counts,
+            'limits'    => [
+                'maxTemplateBytes' => Config::MAX_TEMPLATE_BYTES,
+                'backupVersions'   => Config::BACKUP_VERSIONS_PER_TEMPLATE,
+            ],
+        ];
+    }
+
+    private function getTemplate(array $input): array
+    {
+        $id      = $this->requireId($input);
+        $profile = $this->profile($input);
+        $entry   = $this->catalog->get($id);
+        $doc     = $this->catalog->document($id);
+
+        return [
+            'template'   => $entry,
+            'model'      => $doc->toModel(),
+            'validation' => $this->validator->validate($doc, $profile),
+            'backups'    => $this->backup->list($id),
+        ];
+    }
+
+    private function exportTemplate(array $input): array
+    {
+        $entry = $this->catalog->get($this->requireId($input));
+        $read  = $this->fs->read($entry['origin'], $entry['filename']);
+        return ['filename' => $entry['filename'], 'xml' => $read['bytes']];
+    }
+
+    private function validateXml(array $input): array
+    {
+        $xml = $this->requireXml($input);
+
+        // A malformed document is a validation result, not a transport error:
+        // the editor needs the parse error to show next to the source.
+        try {
+            $doc = $this->parser->parseString($xml, '');
+        } catch (TemplateStudioException $e) {
+            if ($e->errorCode !== 'VALIDATION_FAILED') {
+                throw $e;
+            }
+            return [
+                'validation' => [
+                    'valid'    => false,
+                    'profile'  => $this->profile($input),
+                    'errors'   => [[
+                        'code'    => 'malformed-xml',
+                        'message' => $e->getMessage(),
+                        'field'   => 'xml',
+                    ] + ($e->details !== [] ? ['details' => $e->details] : [])],
+                    'warnings' => [],
+                    'policy'   => '',
+                ],
+                'summary' => [
+                    'configCount'     => 0,
+                    'sourceOnly'      => false,
+                    'unknownElements' => [],
+                ],
+            ];
+        }
+
+        return [
+            'validation' => $this->validator->validate($doc, $this->profile($input)),
+            'summary'    => [
+                'configCount'     => $doc->configCount(),
+                'sourceOnly'      => $doc->isSourceOnly(),
+                'unknownElements' => $doc->unknownElements(),
+            ],
+        ];
+    }
+
+    private function listBackups(array $input): array
+    {
+        $id = $this->requireId($input);
+        $this->catalog->get($id);
+        return ['backups' => $this->backup->list($id)];
+    }
+
+    private function create(array $input): array
+    {
+        $filename = $this->requireString($input, 'filename', 72);
+        return $this->writer->create($filename, $this->requireXml($input), $this->profile($input));
+    }
+
+    private function save(array $input): array
+    {
+        $id       = $this->requireId($input);
+        $revision = $this->requireRevision($input);
+        return $this->writer->save($id, $revision, $this->requireXml($input), $this->profile($input));
+    }
+
+    private function duplicate(array $input): array
+    {
+        $id       = $this->requireId($input);
+        $filename = $this->optionalString($input, 'filename');
+        $name     = $this->optionalString($input, 'name');
+        if ($filename !== null && strlen($filename) > 72) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The filename is too long.', ['reason' => 'filename']);
+        }
+        if ($name !== null && strlen($name) > 200) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The name is too long.', ['reason' => 'name']);
+        }
+        return $this->writer->duplicate($id, $filename, $name);
+    }
+
+    private function delete(array $input): array
+    {
+        $id        = $this->requireId($input);
+        $revision  = $this->requireRevision($input);
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Deletion requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+        return $this->writer->delete($id, $revision);
+    }
+
+    private function restore(array $input): array
+    {
+        $id     = $this->requireId($input);
+        $backup = $this->requireString($input, 'backup', 80);
+        return $this->writer->restore($id, $backup);
+    }
+
+    private function requireId(array $input): string
+    {
+        $id = $this->requireString($input, 'id', 40);
+        if (!PathPolicy::isSafeId($id)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid template ID.', ['reason' => 'id']);
+        }
+        return $id;
+    }
+
+    private function requireRevision(array $input): string
+    {
+        $revision = $this->requireString($input, 'revision', 64);
+        if (preg_match('/^[a-f0-9]{64}$/', $revision) !== 1) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid revision.', ['reason' => 'revision']);
+        }
+        return $revision;
+    }
+
+    private function requireXml(array $input): string
+    {
+        $xml = $input['xml'] ?? null;
+        if (!is_string($xml) || trim($xml) === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template XML is required.', ['reason' => 'xml']);
+        }
+        if (strlen($xml) > Config::MAX_TEMPLATE_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template is too large.', ['reason' => 'too-large']);
+        }
+        return $xml;
+    }
+
+    private function requireString(array $input, string $key, int $max): string
+    {
+        $value = $input[$key] ?? null;
+        if (!is_string($value) || trim($value) === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Missing required field: ' . $key . '.', ['reason' => $key]);
+        }
+        if (strlen($value) > $max) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Field is too long: ' . $key . '.', ['reason' => $key]);
+        }
+        return $value;
+    }
+
+    private function optionalString(array $input, string $key): ?string
+    {
+        $value = $input[$key] ?? null;
+        return is_string($value) && trim($value) !== '' ? $value : null;
+    }
+
+    private function profile(array $input): string
+    {
+        $profile = $this->optionalString($input, 'profile');
+        return in_array($profile, TemplateValidator::PROFILES, true)
+            ? $profile
+            : TemplateValidator::PROFILE_COMPATIBILITY;
+    }
+}

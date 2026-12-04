@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace TemplateStudio;
 
+use TemplateStudio\Api\Router;
 use TemplateStudio\Catalog\TemplateCatalog;
 use TemplateStudio\Domain\TemplateParser;
 use TemplateStudio\Domain\TemplateValidator;
@@ -63,6 +64,18 @@ final class Factory
             self::validator(),
             self::backup(),
             self::log()
+        );
+    }
+
+    public static function router(): Router
+    {
+        return new Router(
+            self::filesystem(),
+            self::catalog(),
+            self::writer(),
+            self::parser(),
+            self::validator(),
+            self::backup()
         );
     }
 }

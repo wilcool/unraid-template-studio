@@ -15,7 +15,7 @@ declare(strict_types=1);
 require __DIR__ . '/support.php';
 require __DIR__ . '/../plugin/source/usr/local/emhttp/plugins/template-studio/src/bootstrap.php';
 
-foreach (['phase0', 'filesystem', 'parser', 'catalog', 'writer'] as $suite) {
+foreach (['phase0', 'filesystem', 'parser', 'catalog', 'writer', 'api'] as $suite) {
     require __DIR__ . '/suites/' . $suite . '.php';
 }
 

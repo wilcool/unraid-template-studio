@@ -1,0 +1,244 @@
+<?php
+declare(strict_types=1);
+/*
+ * API router, CSRF, JSON envelope and page rendering.
+ *
+ * The router is called with plain arrays, so this suite exercises the exact
+ * code path the HTTP shell uses without a web server.
+ */
+
+use TemplateStudio\Api\Csrf;
+use TemplateStudio\Api\JsonResponse;
+use TemplateStudio\Api\Router;
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\TemplateWriter;
+use TemplateStudio\Ui\PageView;
+
+TsTest::section('api: CSRF');
+
+TsTest::ok('matching token accepted', Csrf::verify('abc123', 'abc123'));
+TsTest::ok('wrong token rejected', !Csrf::verify('abc124', 'abc123'));
+TsTest::ok('missing token rejected', !Csrf::verify(null, 'abc123'));
+TsTest::ok('missing expected token fails closed', !Csrf::verify('abc123', null));
+TsTest::ok('empty expected token fails closed', !Csrf::verify('', ''));
+TsTest::ok('POST is a mutation', Csrf::isMutation('POST'));
+TsTest::ok('GET is not a mutation', !Csrf::isMutation('GET'));
+TsTest::eq('token read from form field', 'tok', Csrf::provided(['csrf_token' => 'tok']));
+TsTest::eq('header-style token is not accepted', null, Csrf::provided(['X-Csrf-Token' => 'tok']));
+TsTest::eq('token read from $var', 'fromvar', Csrf::expected(['csrf_token' => 'fromvar']));
+
+TsTest::section('api: envelope and status');
+
+$okEnvelope = JsonResponse::ok(['a' => 1], 'req1');
+TsTest::ok('success envelope shape', $okEnvelope['ok'] === true && $okEnvelope['data']['a'] === 1 && $okEnvelope['requestId'] === 'req1');
+$failEnvelope = JsonResponse::fail('NOT_FOUND', 'gone', [], 'req2');
+TsTest::ok('error envelope shape', $failEnvelope['ok'] === false && $failEnvelope['error']['code'] === 'NOT_FOUND');
+TsTest::eq('404 mapping', 404, JsonResponse::statusFor('NOT_FOUND'));
+TsTest::eq('409 mapping', 409, JsonResponse::statusFor('REVISION_CONFLICT'));
+TsTest::eq('403 mapping', 403, JsonResponse::statusFor('FORBIDDEN'));
+TsTest::eq('422 mapping', 422, JsonResponse::statusFor('VALIDATION_FAILED'));
+TsTest::eq('unknown code maps to 500', 500, JsonResponse::statusFor('SOMETHING_ELSE'));
+
+TsTest::section('api: router');
+
+$base    = TsTest::tempDir('api');
+$user    = $base . '/user';
+$system  = $base . '/system';
+$bkRoot  = $base . '/backups';
+$logPath = $base . '/logs/operations.jsonl';
+@mkdir($user, 0700, true);
+@mkdir($system, 0700, true);
+
+copy(TsTest::fixture('path-only.xml'), $system . '/sys.xml');
+copy(TsTest::fixture('malformed-unclosed.xml'), $user . '/broken.xml');
+
+$fs      = new FilesystemAdapter(['user' => $user, 'system' => $system]);
+$parser  = new TemplateParser();
+$catalog = new TemplateCatalog($fs, $parser);
+$backup  = new BackupManager($bkRoot);
+$writer  = new TemplateWriter($fs, $catalog, $parser, new TemplateValidator(), $backup, new AuditLog($logPath));
+$router  = new Router($fs, $catalog, $writer, $parser, new TemplateValidator(), $backup);
+
+$list = $router->handle('GET', 'list', []);
+TsTest::eq('list counts the two roots', 2, $list['counts']['total']);
+TsTest::ok('list reports the invalid template', $list['counts']['invalid'] >= 1);
+TsTest::ok('list never includes template values', !str_contains(json_encode($list), '/mnt/user/appdata'));
+
+TsTest::eq('search narrows the list', 1, count($router->handle('GET', 'list', ['search' => 'sys'])['templates']));
+
+$xssXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>&lt;script&gt;alert(1)&lt;/script&gt;</Name>'
+    . '<Repository>example/xss</Repository><Network>bridge</Network>'
+    . '<Overview>line1&#13;line2</Overview>'
+    . '<Config Name="Data" Target="/data" Default="/mnt/user/x" Mode="rw" Description="" Type="Path" Display="always" Required="true" Mask="false"/>'
+    . '</Container>';
+$created = $router->handle('POST', 'create', ['filename' => 'xss.xml', 'xml' => $xssXml]);
+TsTest::ok('create returns a user id', str_starts_with((string)$created['id'], 'u-'));
+TsTest::ok('created file exists', $fs->exists('user', 'xss.xml'));
+
+$get = $router->handle('GET', 'get', ['id' => $created['id']]);
+TsTest::eq('get returns the model name', '<script>alert(1)</script>', $get['model']['container']['name']);
+TsTest::eq('get includes validation', true, $get['validation']['valid']);
+TsTest::eq('get lists backups (none yet)', 0, count($get['backups']));
+
+$export = $router->handle('GET', 'export', ['id' => $created['id']]);
+TsTest::eq('export is byte-exact source', hash_file('sha256', $user . '/xss.xml'), hash('sha256', (string)$export['xml']));
+
+TsTest::throwsCode(
+    'create requires POST',
+    'INVALID_REQUEST',
+    fn() => $router->handle('GET', 'create', ['filename' => 'y.xml', 'xml' => $xssXml])
+);
+TsTest::throwsCode(
+    'unknown action rejected',
+    'INVALID_REQUEST',
+    fn() => $router->handle('GET', 'drop-tables', [])
+);
+TsTest::throwsCode(
+    'path-like id rejected before lookup',
+    'INVALID_REQUEST',
+    fn() => $router->handle('GET', 'get', ['id' => '../../etc/passwd'])
+);
+TsTest::throwsCode(
+    'oversized xml rejected',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'save', [
+        'id' => $created['id'],
+        'revision' => $created['revision'],
+        'xml' => '<Container>' . str_repeat('x', \TemplateStudio\Config::MAX_TEMPLATE_BYTES + 8) . '</Container>',
+    ])
+);
+TsTest::throwsCode(
+    'malformed revision rejected',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'save', ['id' => $created['id'], 'revision' => 'abc', 'xml' => $xssXml])
+);
+
+TsTest::section('api: validate');
+
+$good = $router->handle('POST', 'validate', ['xml' => $xssXml]);
+TsTest::ok('valid document reported valid', $good['validation']['valid'] === true);
+TsTest::eq('summary reports config count', 1, $good['summary']['configCount']);
+
+$bad = $router->handle('POST', 'validate', ['xml' => '<?xml version="1.0"?><Container><Name>unclosed</Container>']);
+TsTest::ok('malformed document is a validation result, not an exception', $bad['validation']['valid'] === false);
+TsTest::eq('malformed result carries a code', 'malformed-xml', $bad['validation']['errors'][0]['code']);
+
+TsTest::section('api: mutations');
+
+$saved = $router->handle('POST', 'save', [
+    'id'       => $created['id'],
+    'revision' => $created['revision'],
+    'xml'      => str_replace('example/xss', 'example/xss2', $xssXml),
+]);
+TsTest::ok('save returns a new revision', $saved['revision'] !== $created['revision']);
+TsTest::ok('save returns a backup name', isset($saved['backup']) && $saved['backup'] !== '');
+
+TsTest::throwsCode(
+    'stale revision returns REVISION_CONFLICT',
+    'REVISION_CONFLICT',
+    fn() => $router->handle('POST', 'save', [
+        'id' => $created['id'], 'revision' => $created['revision'], 'xml' => $xssXml,
+    ])
+);
+
+$dup = $router->handle('POST', 'duplicate', ['id' => $created['id'], 'name' => 'copy name']);
+TsTest::ok('duplicate creates a user template', $fs->exists('user', (string)$dup['filename']));
+TsTest::eq('duplicate applies the new name', 'copy name', $router->handle('GET', 'get', ['id' => $dup['id']])['model']['container']['name']);
+
+$backups = $router->handle('GET', 'backups', ['id' => $created['id']]);
+TsTest::ok('backups endpoint lists the save snapshot', count($backups['backups']) >= 1);
+$restoreName = (string)$backups['backups'][0]['name'];
+$restored = $router->handle('POST', 'restore', ['id' => $created['id'], 'backup' => $restoreName]);
+TsTest::ok('restore returns a new revision', isset($restored['revision']));
+
+$current = $fs->read('user', 'xss.xml');
+TsTest::throwsCode(
+    'delete requires explicit confirmation',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'delete', ['id' => $created['id'], 'revision' => $current['revision']])
+);
+$deleted = $router->handle('POST', 'delete', [
+    'id' => $created['id'], 'revision' => $current['revision'], 'confirmed' => '1',
+]);
+TsTest::ok('confirmed delete removes the file', !$fs->exists('user', 'xss.xml'));
+TsTest::ok('delete reports the backup', isset($deleted['backup']));
+
+TsTest::section('api: system templates are read-only');
+
+$sysId = TemplateCatalog::idFor('system', 'sys.xml');
+$sysGet = $router->handle('GET', 'get', ['id' => $sysId]);
+TsTest::ok('system template is readable', $sysGet['template']['origin'] === 'system');
+TsTest::throwsCode(
+    'system template cannot be saved',
+    'FORBIDDEN',
+    fn() => $router->handle('POST', 'save', [
+        'id' => $sysId, 'revision' => str_repeat('a', 64), 'xml' => $xssXml,
+    ])
+);
+TsTest::throwsCode(
+    'system template cannot be deleted',
+    'FORBIDDEN',
+    fn() => $router->handle('POST', 'delete', [
+        'id' => $sysId, 'revision' => str_repeat('a', 64), 'confirmed' => '1',
+    ])
+);
+
+TsTest::section('ui: rendering and escaping');
+
+// Dedicated template: the duplicate above was renamed, so its Name no longer
+// carries markup. This one keeps a script tag in <Name> to prove escaping.
+$router->handle('POST', 'create', ['filename' => 'xss-escape.xml', 'xml' => $xssXml]);
+TsTest::ok('template with a script tag name is stored', $fs->exists('user', 'xss-escape.xml'));
+
+$page = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup);
+TsTest::ok('list page renders', str_contains($page, 'Template Studio'));
+TsTest::ok('list page carries the CSRF token', str_contains($page, 'data-csrf="csrf-test"'));
+TsTest::ok('list page has the search form', str_contains($page, 'name="search"'));
+TsTest::ok('list page shows origin badges', str_contains($page, 'ts-badge-user'));
+TsTest::ok('list page flags the malformed template', str_contains($page, 'invalid'));
+TsTest::ok('styles are inlined (no asset-routing assumption)', str_contains($page, '<style>') && str_contains($page, '.ts-table'));
+TsTest::ok('script is inlined (no asset-routing assumption)', str_contains($page, '<script>') && str_contains($page, 'data-action'));
+
+$copyRow = null;
+foreach ($catalog->list() as $row) {
+    if ($row['name'] === 'copy name') {
+        $copyRow = $row;
+    }
+}
+TsTest::ok('duplicated template is listed', $copyRow !== null);
+
+$escapedPage = PageView::render(['view' => 'list', 'search' => 'xss-escape'], 'csrf-test', $catalog, $backup);
+TsTest::ok('template name is HTML-escaped', str_contains($escapedPage, '&lt;script&gt;alert(1)&lt;/script&gt;'));
+TsTest::ok('raw script tag is not emitted', !str_contains($escapedPage, '<script>alert(1)</script>'));
+
+$edit = PageView::render(['view' => 'edit', 'id' => $created['id']], 'csrf-test', $catalog, $backup);
+TsTest::ok('edit page handled a deleted template gracefully', str_contains($edit, 'not found') || str_contains($edit, 'Error code'));
+
+$edit = PageView::render(['view' => 'edit', 'id' => (string)$copyRow['id']], 'csrf-test', $catalog, $backup);
+TsTest::ok('edit page renders the XML textarea', str_contains($edit, 'id="ts-xml"'));
+TsTest::ok('edit page carries the revision', str_contains($edit, 'name="revision"'));
+TsTest::ok('edit page has save and validate actions', str_contains($edit, 'data-action="save"') && str_contains($edit, 'data-action="validate"'));
+
+$sysEdit = PageView::render(['view' => 'edit', 'id' => $sysId], 'csrf-test', $catalog, $backup);
+TsTest::ok('system template editor is read-only', str_contains($sysEdit, 'readonly'));
+TsTest::ok('system template editor hides save', !str_contains($sysEdit, 'data-action="save"'));
+
+$noCsrf = PageView::render(['view' => 'list'], null, $catalog, $backup);
+TsTest::ok('missing CSRF token disables mutations', str_contains($noCsrf, 'disabled'));
+TsTest::ok('missing CSRF token is explained', str_contains($noCsrf, 'No CSRF token'));
+
+$diagnostics = PageView::render(['view' => 'diagnostics'], 'csrf-test', $catalog, $backup);
+TsTest::ok('diagnostics view still renders', str_contains($diagnostics, 'Phase 0 Status'));
+
+$newPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup);
+TsTest::ok('new view has a filename field', str_contains($newPage, 'name="filename"'));
+TsTest::ok('new view ships a valid starter XML', str_contains($newPage, 'my-container.xml') && str_contains($newPage, 'data-action="create"'));
+
+$createdFromStarter = $router->handle('POST', 'create', ['filename' => 'starter.xml', 'xml' => PageView::STARTER_XML]);
+TsTest::eq('starter XML passes the compatibility profile', 'my-container', $router->handle('GET', 'get', ['id' => $createdFromStarter['id']])['model']['container']['name']);

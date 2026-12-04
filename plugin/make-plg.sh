@@ -44,7 +44,7 @@ cat <<EOF
 <?xml version="1.0" standalone="yes"?>
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
-<!ENTITY author     "unraid-template-studio contributors">
+<!ENTITY author     "Fengyu.Wang">
 <!ENTITY version    "$VERSION">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
@@ -64,12 +64,14 @@ cat <<EOF
 
 <CHANGES>
 ### $VERSION
-- Phase 0 spike: read-only environment diagnostics page.
-- Verifies Unraid/PHP/DOM capabilities and templates-user directory status.
+- Phase 1: template list, source editor, create, duplicate, save with
+  backup and revision checks, delete with recoverable backup, restore.
+- JSON API with CSRF form-field validation and size limits.
+- Diagnostics view retained for environment verification.
 </CHANGES>
 
 <!--
-  Phase 0 spike, self-contained local install.
+  Phase 1, self-contained local install.
   - No modification of Unraid core files.
   - No Docker Socket access, no container lifecycle operations.
   - Uninstall removes plugin code only; user templates and backups under
@@ -82,7 +84,7 @@ cat <<'EOF'
 <INLINE>
 <![CDATA[
 rm -rf /usr/local/emhttp/plugins/template-studio
-mkdir -p /usr/local/emhttp/plugins/template-studio/{src,api,assets/css,assets/js,assets/vendor}
+mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js}}
 echo "template-studio: prepared webGui plugin directory"
 ]]>
 </INLINE>

@@ -16,7 +16,8 @@ plugin/
   make-plg.sh                   regenerate the PLG from plugin/source
   build.sh                      build plugin/archive/template-studio.txz (real xz)
   source/usr/local/emhttp/plugins/template-studio/
-    TemplateStudio.page         entry page (menu: Tools); must stay at root
+    TemplateStudio.page         entry page + JSON endpoint (format=json)
+    api.php                     direct JSON endpoint (same dispatcher)
     src/bootstrap.php           explicit require list (no autoloader)
     src/Config.php              fixed roots and limits
     src/Error/                  single exception type + API error codes
@@ -24,21 +25,22 @@ plugin/
     src/Domain/                 parser, document, serializer, validator
     src/Catalog/                template catalog (ID -> file resolution)
     src/Service/                write transaction, audit log
+    src/Api/                    router, HTTP shell, CSRF, JSON envelope
+    src/Ui/PageView.php         list / editor / new / diagnostics views
     src/Factory.php             per-request composition root
     src/DiagnosticsView.php     Phase 0 page (presentation only)
-    api/                        POST/GET endpoints (JSON) — not built yet
-    assets/css|js|vendor/       bundled frontend assets
+    assets/css|js/              inlined into the page at render time
 tests/
   run.php                       test entry point (runs every suite)
   support.php                   assertion harness (no PHPUnit)
-  suites/                       phase0, filesystem, parser, catalog, writer
+  suites/                       phase0, filesystem, parser, catalog, writer, api
   fixtures/xml/                 corpus (synthetic + real-world)
 ```
 
 `src/Diagnostics.php` holds the Phase 0 scanning helpers; `src/DiagnosticsView.php`
 renders HTML. Keep that split — it is what makes the parser testable without
 capturing output. Phase 1 services never emit output and never read
-`$_GET`/`$_POST`.
+`$_GET`/`$_POST`; only `src/Api/Endpoint.php` touches superglobals.
 
 The `source/` tree mirrors the install target one-to-one:
 `plugin/source/usr/local/emhttp/plugins/template-studio/` is copied to
@@ -73,7 +75,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 217 assertions; exit 1 on any failure
+php tests/run.php                  # 289 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
@@ -100,6 +102,11 @@ changes (`AGENTS.md` rule 15).
 | Parse → serialize → parse preserves the model for the whole corpus | parser |
 | Masked values never reach the audit log | writer |
 | Retention caps version count | writer |
+| Mutations are POST-only and need a `csrf_token` form field | api |
+| Path-like IDs are rejected before any lookup | api |
+| Malformed XML is reported as a validation result, not a 500 | api |
+| Template names/values are HTML-escaped in every view | api |
+| System templates expose no save/delete, only duplicate | api, writer |
 
 ### Line endings and versions
 

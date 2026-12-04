@@ -213,5 +213,6 @@ docs/DEVELOPMENT.md            构建/安装/检查流程
 3. `TemplateParser` / `TemplateSerializer`（DOM 保留未知节点，双形态 Config）✅
 4. `BackupManager` + `TemplateWriter`（备份 → 临时文件 → 重解析 → 原子替换）✅
 5. `TemplateValidator`（basic / compatibility / strict）+ `AuditLog` ✅
-6. API 端点（CSRF 表单字段、错误码对齐 `docs/API_SPEC.md`）⏳ 下一步
-7. 模板列表 / Dashboard / 可视化编辑器 UI ⏳
+6. API 端点（CSRF 表单字段、错误码对齐 `docs/API_SPEC.md`）✅（10 个 action，含 validate/export）
+7. 模板列表 / Dashboard / 可视化编辑器 UI — 列表、新建、源码编辑器、备份恢复 ✅；可视化字段编辑器 ⏳ Phase 2
+8. 真机验证：安装/卸载、页面加载、CSRF 实际行为、内联脚本是否会触发 CSP ⏳

@@ -35,6 +35,9 @@ final class Config
     /** Operation log is size-capped and rotated, never unbounded. */
     public const MAX_LOG_BYTES = 262144; // 256 KiB
 
+    /** Hard cap on an incoming request body (urlencoded XML + overhead). */
+    public const MAX_REQUEST_BYTES = 4194304; // 4 MiB
+
     /** Origins allowed by the filesystem policy. */
     public const ORIGIN_USER = 'user';
     public const ORIGIN_SYSTEM = 'system';

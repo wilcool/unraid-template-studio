@@ -1,0 +1,243 @@
+/*
+ * Template Studio — minimal, theme-agnostic styling.
+ * Unraid 7 ships both light and dark themes, so colours are neutral and use
+ * currentColor / translucent greys rather than fixed backgrounds.
+ */
+
+.ts {
+  max-width: 1180px;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.ts-head {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin: 0 0 10px;
+}
+
+.ts-h1 {
+  font-size: 20px;
+  margin: 0;
+}
+
+.ts-nav {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.ts-nav a {
+  color: inherit;
+  opacity: .65;
+  text-decoration: none;
+  padding-bottom: 2px;
+  border-bottom: 2px solid transparent;
+}
+
+.ts-nav a.is-active {
+  opacity: 1;
+  border-bottom-color: currentColor;
+}
+
+.ts-section { margin-top: 12px; }
+
+.ts-cards {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ts-card {
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 8px 14px;
+  min-width: 118px;
+}
+
+.ts-card-value { font-size: 20px; font-weight: 600; line-height: 1.1; }
+.ts-card-label { font-size: 12px; opacity: .7; margin-top: 2px; }
+
+.ts-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+}
+
+.ts-input {
+  flex: 1 1 320px;
+  max-width: 520px;
+  min-width: 220px;
+  padding: 5px 8px;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+
+.ts-btn {
+  display: inline-block;
+  padding: 3px 9px;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ts-btn:hover:not([disabled]) { background: rgba(128, 128, 128, .15); }
+.ts-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+.ts-btn-primary {
+  border-color: #2f7fd1;
+  color: #2f7fd1;
+  font-weight: 600;
+}
+
+.ts-btn-danger { border-color: #c0392b; color: #c0392b; }
+
+.ts-link { color: #2f7fd1; text-decoration: none; }
+.ts-link:hover { text-decoration: underline; }
+
+.ts-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4px 0 14px;
+}
+
+.ts-table th,
+.ts-table td {
+  border-bottom: 1px solid rgba(128, 128, 128, .28);
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.ts-table th {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+  opacity: .65;
+  font-weight: 600;
+}
+
+.ts-table tbody tr:hover { background: rgba(128, 128, 128, .07); }
+
+.ts-actions-col { text-align: right; white-space: nowrap; }
+.ts-actions-col .ts-btn { margin-left: 4px; }
+
+.ts-name { font-weight: 600; }
+.ts-muted { opacity: .65; font-size: 12px; }
+.ts-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.ts-wrap { word-break: break-word; }
+.ts-nowrap { white-space: nowrap; }
+
+.ts-badge {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 2px 4px 0 0;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.7;
+  opacity: .85;
+}
+
+.ts-badge-user { border-color: rgba(47, 158, 91, .8); }
+.ts-badge-warn { border-color: rgba(208, 139, 31, .9); }
+
+.ts-status { font-weight: 600; margin-right: 2px; }
+.ts-status-ok { color: #2e9e5b; }
+.ts-status-bad { color: #d9534f; }
+.ts-status-warn { color: #d08b1f; }
+
+.ts-note {
+  border-left: 3px solid rgba(128, 128, 128, .5);
+  padding: 6px 10px;
+  margin: 10px 0;
+  font-size: 13px;
+  opacity: .9;
+}
+
+.ts-note-warn { border-left-color: #d08b1f; }
+
+.ts-empty {
+  border: 1px dashed rgba(128, 128, 128, .5);
+  border-radius: 6px;
+  padding: 18px;
+  margin: 10px 0;
+}
+
+.ts-flash { min-height: 1.5em; font-size: 13px; margin: 4px 0 6px; }
+.ts-flash-error { color: #d9534f; font-weight: 600; }
+.ts-flash-ok { color: #2e9e5b; font-weight: 600; }
+
+.ts-title { margin: 4px 0 2px; font-size: 18px; }
+.ts-subtitle { margin: 18px 0 4px; font-size: 15px; }
+.ts-label { display: block; font-weight: 600; margin: 14px 0 2px; }
+
+.ts-summary { max-width: 720px; }
+.ts-summary th { width: 130px; }
+
+.ts-editor { margin: 8px 0; }
+
+.ts-textarea {
+  width: 100%;
+  min-height: 240px;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.ts-textarea[readonly] { opacity: .8; }
+
+.ts-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+
+.ts-issues {
+  border: 1px solid rgba(208, 139, 31, .5);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+
+.ts-issues-title { margin: 4px 0; font-weight: 600; }
+.ts-issues ul { margin: 4px 0 8px 18px; padding: 0; }
+.ts-issues li { margin: 2px 0; }
+
+.ts-validation { font-size: 13px; margin: 6px 0; }
+.ts-validation ul { margin: 4px 0 0 18px; padding: 0; }
+
+.ts-error {
+  border: 1px solid rgba(192, 57, 43, .55);
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin: 12px 0;
+}
+
+.ts-error-title { font-weight: 600; color: #d9534f; margin: 0 0 4px; }
+
+.ts code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(128, 128, 128, .16);
+}
