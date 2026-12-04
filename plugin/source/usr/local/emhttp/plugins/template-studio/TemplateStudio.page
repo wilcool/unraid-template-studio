@@ -1,6 +1,6 @@
 Menu="TemplateStudioGroup"
 Title="Templates"
-Icon="cog"
+Icon="template-studio.png"
 Markdown="false"
 ---
 <?php

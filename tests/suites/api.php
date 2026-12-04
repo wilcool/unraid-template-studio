@@ -158,6 +158,40 @@ $restoreName = (string)$backups['backups'][0]['name'];
 $restored = $router->handle('POST', 'restore', ['id' => $created['id'], 'backup' => $restoreName]);
 TsTest::ok('restore returns a new revision', isset($restored['revision']));
 
+TsTest::section('api: deleting a backup');
+
+// Backups are the recovery path, so deletion is per-version and confirmed, and
+// it never touches the template file itself.
+$backupList = $router->handle('GET', 'backups', ['id' => $created['id']])['backups'];
+$countBefore = count($backupList);
+$victim = (string)$backupList[0]['name'];
+
+TsTest::throwsCode(
+    'deleting a backup requires confirmation',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'deletebackup', ['id' => $created['id'], 'backup' => $victim])
+);
+
+$removedBackup = $router->handle('POST', 'deletebackup', [
+    'id' => $created['id'], 'backup' => $victim, 'confirmed' => '1',
+]);
+TsTest::ok('the backup file is gone from flash', !is_file($base . '/backups/' . $created['id'] . '/' . $victim));
+TsTest::eq('the remaining versions are reported', $countBefore - 1, count($removedBackup['backups']));
+TsTest::ok('the template file itself was not touched', $fs->exists('user', 'xss.xml'));
+
+TsTest::throwsCode(
+    'an unknown backup name is NOT_FOUND',
+    'NOT_FOUND',
+    fn() => $router->handle('POST', 'deletebackup', [
+        'id' => $created['id'], 'backup' => '20000101T000000Z-0001-deadbeef-x.xml', 'confirmed' => '1',
+    ])
+);
+TsTest::throwsCode(
+    'a backup of a template that no longer exists cannot be deleted',
+    'NOT_FOUND',
+    fn() => $router->handle('POST', 'deletebackup', ['id' => 'u-aaaaaaaaaaaa', 'backup' => $victim, 'confirmed' => '1'])
+);
+
 $current = $fs->read('user', 'xss.xml');
 TsTest::throwsCode(
     'delete requires explicit confirmation',
@@ -405,6 +439,9 @@ $preview = $router->handle('POST', 'preview', [
     'fields' => json_encode(['container' => ['Name' => 'preview-only']]),
 ]);
 TsTest::ok('preview returns the XML Apply would write', str_contains((string)$preview['xml'], '<Name>preview-only</Name>'));
+// Apply formats the document, so the preview must show the same indented
+// bytes the write would produce, not a single-line blob.
+TsTest::ok('preview returns indented XML', str_contains((string)$preview['xml'], "\n  <Name>preview-only</Name>"));
 TsTest::ok('preview reports the change as changed', ($preview['changed'] ?? null) === true);
 TsTest::ok('preview reports the result as valid', ($preview['valid'] ?? null) === true);
 TsTest::eq('preview wrote nothing to flash', $beforePreview, (string)file_get_contents($user . '/api-fields.xml'));
@@ -464,6 +501,18 @@ TsTest::ok('the source buttons have their own flash target', str_contains($editF
 TsTest::ok('the page exposes the API path to the script', str_contains($editFieldsPage, 'data-api="/plugins/template-studio/api.php"'));
 TsTest::ok('the download link points at the API, not the page', str_contains($editFieldsPage, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
 TsTest::ok('the page renders an in-page confirm dialog', str_contains($editFieldsPage, 'id="ts-dialog"'));
+TsTest::ok('every backup can be deleted from the page', str_contains($editFieldsPage, 'data-action="deletebackup"'));
+TsTest::ok('preview opens in a dialog, not an inline panel', str_contains($editFieldsPage, 'id="ts-preview-dialog"')
+    && str_contains($editFieldsPage, 'data-preview-xml') && !str_contains($editFieldsPage, 'id="ts-preview"'));
+// A <form> cannot be nested in another, so the dialog lives in the shell.
+preg_match('/<form id="ts-fields"[\s\S]*?<\/form>/', $editFieldsPage, $fieldsForm);
+TsTest::ok('the preview dialog is not nested inside the fields form',
+    $fieldsForm !== [] && !str_contains($fieldsForm[0], 'ts-preview-dialog'));
+
+$savedPage = PageView::render(['view' => 'list', 'notice' => 'saved'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('a completed save reports back on the list', str_contains($savedPage, 'Saved. The previous version is kept under Backups.'));
+$unknownNotice = PageView::render(['view' => 'list', 'notice' => '<script>'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('an unknown notice renders nothing', !str_contains($unknownNotice, '<script>alert'));
 // Every link must be absolute, or Unraid's link guard opens a new window.
 TsTest::ok('the edit page emits only absolute internal links', !preg_match('/href="\?/', $editFieldsPage));
 TsTest::ok('internal links carry the page path', str_contains($editFieldsPage, 'href="/Tools/TemplateStudio?view=list"'));

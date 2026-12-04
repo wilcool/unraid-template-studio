@@ -66,6 +66,10 @@ ok('the config attribute changed', str_contains($onDisk, 'Target="/data/v2"'));
 ok('Mode was updated', (bool)preg_match('/Target="\/data\/v2"[^>]*Mode="ro"/', $onDisk));
 ok('the unknown element survived', str_contains($onDisk, '<VendorThing foo="1">keep me</VendorThing>'));
 ok('a backup was taken', Factory::backup()->list($id) !== []);
+// Apply used to write every element on one line; a new <Config> landed on the
+// same line as its neighbour and the file was unreadable in the source editor.
+ok('Apply indents the written XML', str_contains($onDisk, "\n  <Name>ts-fields-renamed</Name>"));
+ok('each Config is on its own line', (bool)preg_match('/\n  <Config [^\n]*Target="\/data\/v2"/', $onDisk));
 
 $stale = tries(fn() => $router->handle('POST', 'apply', [
     'id'       => $id,
@@ -104,6 +108,10 @@ ok('the skeleton carries the addable attributes', str_contains($page, 'data-new=
 ok('the separate add-form grid is gone', !str_contains($page, 'ts-add-form'));
 ok('the script is told where the API lives', str_contains($page, 'data-api="/plugins/template-studio/api.php"'));
 ok('the download link is not the page URL', str_contains($page, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
+ok('preview renders into a dialog', str_contains($page, 'id="ts-preview-dialog"'));
+ok('the dialog is not inside the fields form', (bool)preg_match('/<form id="ts-fields"[\s\S]*?<\/form>/', $page, $m) && !str_contains($m[0], 'ts-preview-dialog'));
+ok('every backup has a delete action', str_contains($page, 'data-action="deletebackup"'));
+ok('the old inline preview panel is gone', !str_contains($page, 'id="ts-preview"'));
 ok('the source buttons have a local flash target', str_contains($page, 'id="ts-flash-editor"'));
 ok('timestamps are not labelled UTC', !str_contains($page, '(UTC)'));
 ok('no PHP warning on the page', !preg_match('/(Warning|Notice|Deprecated|Fatal error)\b/', $page));
@@ -117,6 +125,7 @@ $preview = tries(fn() => $router->handle('POST', 'preview', [
 ]));
 ok('preview succeeds on the real flash path', $preview['ok'] === true, (string)($preview['code'] ?? ''));
 ok('preview returns the pending name', str_contains((string)($preview['value']['xml'] ?? ''), '<Name>ts-preview-name</Name>'));
+ok('preview shows the same indentation Apply would write', str_contains((string)($preview['value']['xml'] ?? ''), "\n  <Name>ts-preview-name</Name>"));
 ok('preview reports the change', (bool)($preview['value']['changed'] ?? false));
 ok('preview reports a valid result', (bool)($preview['value']['valid'] ?? false));
 ok('preview wrote nothing to flash', $beforePreview === (string)file_get_contents($path));
@@ -153,6 +162,17 @@ ok('the moved entry is first in the file', $posWeb !== false && $posData !== fal
 ok('reordering kept both entries', substr_count($afterOrder, '<Config ') === 2);
 ok('reordering kept the unknown element', str_contains($afterOrder, '<VendorThing foo="1">keep me</VendorThing>'));
 
+
+/* backup deletion: one version at a time, confirmed, template untouched */
+$versions = Factory::backup()->list($id);
+ok('backups are listed newest first', $versions !== [], (string)count($versions));
+$victim = (string)$versions[0]['name'];
+$noConfirm = tries(fn() => $router->handle('POST', 'deletebackup', ['id' => $id, 'backup' => $victim]));
+ok('deleting a backup needs confirmation', ($noConfirm['code'] ?? '') === 'INVALID_REQUEST', (string)($noConfirm['code'] ?? 'none'));
+$dropped = tries(fn() => $router->handle('POST', 'deletebackup', ['id' => $id, 'backup' => $victim, 'confirmed' => '1']));
+ok('a backup can be deleted on device', $dropped['ok'] === true, (string)($dropped['code'] ?? ''));
+ok('the backup file is gone', !is_file(Config::PLUGIN_DIR . '/backups/' . $id . '/' . $victim));
+ok('the template file survived the backup deletion', is_file($path));
 
 /* cleanup: delete through the API, then drop the backup directory */
 $rev = (string)$router->handle('GET', 'get', ['id' => $id])['template']['revision'];

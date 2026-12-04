@@ -192,7 +192,10 @@ final class TemplateWriter
 
         $this->catalog->refresh();
         $this->log->record('duplicate', [
-            'from_origin'   => $entry['origin'],
+            // `origin` is the template the copy came from; the activity panel
+            // only reads keys Router::activity() whitelists, and `from_origin`
+            // was outside that set, so it never reached the UI.
+            'origin'        => $entry['origin'],
             'from_filename' => $entry['filename'],
             'filename'      => $filename,
             'revision'      => $revision,

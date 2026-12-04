@@ -14,9 +14,11 @@
 plugin/
   template-studio.plg           generated, self-contained (local install)
   make-plg.sh                   regenerate the PLG from plugin/source
+  make-icon.py                  regenerate the 128x128 PNG icon (pure Python)
   build.sh                      build plugin/archive/template-studio.txz (real xz)
   source/usr/local/emhttp/plugins/template-studio/
     TemplateStudio.page         entry page (HTML only)
+    images/template-studio.png  plugin icon (installed via a base64 Run block)
     api.php                     JSON + XML-download endpoint (same dispatcher)
     src/bootstrap.php           explicit require list (no autoloader)
     src/Config.php              fixed roots and limits
@@ -121,6 +123,16 @@ passed. `tests/suites/package.php` guards them.
    `date()` is already the timezone set in Settings → Date and Time. Printing
    the stored string with a literal " UTC" suffix showed the wrong clock on
    every server that is not on UTC.
+10. **Never put a binary file (PNG) inside `<INLINE><![CDATA[…]]></INLINE>`.**
+   XML 1.0 forbids the control bytes a PNG header contains, so the generated
+   `.plg` stops being well-formed and `plugin install` silently keeps the
+   previous version installed — the icon never appears and no error is
+   obvious. `make-plg.sh` skips `*.png` in the CDATA loop and ships the icon
+   as base64 inside a `<FILE Run="/bin/bash">` block:
+   `echo '<base64>' | base64 -d > …/images/template-studio.png`. Name it in
+   the `.plg` (`icon="template-studio.png"`) and in both `.page` headers, and
+   create the `images/` directory in the install Run block. The `]]>`
+   guard alone does not catch arbitrary control bytes.
 
 Ten rules in total; `tests/suites/package.php` guards all of them.
 
@@ -141,7 +153,9 @@ bash plugin/build.sh       # .txz tarball for distribution
 ```
 
 Both scripts are idempotent. `make-plg.sh` refuses to embed files that
-contain `]]>` (CDATA terminator).
+contain `]]>` (CDATA terminator), skips `*.png` entirely, and installs the
+plugin icon from a base64 Run block instead (see rule 10 above). Regenerating
+the PLG changes only the build timestamp when the source tree is unchanged.
 
 ## Install on a test system
 
@@ -157,7 +171,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 473 assertions; exit 1 on any failure
+php tests/run.php                  # 514 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
@@ -208,10 +222,11 @@ changes (`AGENTS.md` rule 15).
 `.gitattributes` forces LF for `*.sh`, `*.plg`, `*.page`, `*.php`, `*.xml`.
 Do not commit CRLF — a CRLF shell script or PLG fails on Unraid.
 
-`make-plg.sh` derives the version from `YYYY.MM.DD.HHMM` so repeated local
-rebuilds are still seen as updates. Override with `VERSION=2026.12.05` for a
-release. `pluginURL` (needed for Plugins → Check for Updates) stays commented
-out until the PLG is actually published at that URL.
+`make-plg.sh` derives the version from `YYYY.MM.DD.HHMMSS` (seconds, not
+minutes — see rule 4) so repeated local rebuilds are still seen as updates.
+Override with `VERSION=2026.12.05` for a release. `pluginURL` (needed for
+Plugins → Check for Updates) stays commented out until the PLG is actually
+published at that URL.
 
 ## CI
 

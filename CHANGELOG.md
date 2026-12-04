@@ -4,6 +4,57 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Added — backup deletion and a plugin icon
+- A single backup version can now be deleted from the editor's backup list.
+  The new `deletebackup` action is POST-only, requires `confirmed=1` and a
+  safe backup name, and only works while the template still exists — the
+  newest backup of a deleted template (the thing that makes it recoverable)
+  cannot be dropped. The template file is never touched, and the response
+  echoes the remaining versions.
+- The plugin ships its own 128×128 icon. `make-plg.sh` installs the PNG into
+  `plugins/template-studio/images/`, the `.plg` names it with `icon=`, and
+  both `.page` headers use it, so the Plugins row and the Tools card show a
+  real icon instead of the generic puzzle piece.
+
+### Changed — preview dialog, formatted XML and a save that goes home
+- Preview opens in a native `<dialog>` rendered at the page shell (it cannot
+  live inside the editor's `<form>`), capped at 920 px, showing the XML Apply
+  would write, its validation status, and Apply/Close actions.
+- `TemplateSerializer::toXml()` pretty-prints with `DOMDocument`'s
+  `formatOutput`, so Apply and Preview produce indented, readable XML instead
+  of one long line. `preview.changed` is compared against that same
+  normalised serialisation — otherwise a file that was merely re-indented
+  would report a change that never happened.
+- A successful Save returns to the template list with a "saved" notice;
+  Apply, Restore and backup deletion report through the same notice banner
+  instead of reloading. Download / New Template / Edit / Cancel now share one
+  button box, and the table, card, badge, breadcrumb and responsive styles
+  were tightened (720 px / 520 px breakpoints).
+
+### Fixed — adding an entry and then previewing
+- A newly added entry made Preview fail with "A new Config needs a Name and a
+  Target. [INVALID_REQUEST]": the browser sent the `add` group as bare
+  attribute objects while the server expects `{attributes:{…}}`. New cards
+  now wrap their attributes, so several entries preview and apply in order.
+- Two follow-on defects found while verifying: the wide-dialog rule was
+  overridden by the later base `.ts-dialog` rule of equal specificity (fixed
+  with `.ts-dialog.ts-dialog-wide`), and the duplicate audit entry used a key
+  outside the activity whitelist (`from_origin` → `origin`).
+
+### Verified — final pass of this round
+- Local: `php tests/run.php` — **514/514 assertions**; `php -l` clean on all
+  25 PHP files and both `.page` files; `node --check assets/js/app.js` clean;
+  regenerating `template-studio.plg` produces byte-identical content (only the
+  build timestamp differs).
+- Device (Unraid 7.4.1): **173 assertions, 0 failures** across the six
+  harnesses (68 + 30 + 52 + 14 + 5 + 4). Real HTTP with a short-lived session
+  confirmed `api.php` `list`/`export` and `preview`/`apply` with the
+  browser-shaped payload returning indented XML. A headless-Chrome probe of
+  the rendered edit page exercised two new entries, the payload, the preview
+  dialog, backup-delete confirmation, button geometry and the dialog width.
+  All 20 pre-existing user templates were left untouched and every test
+  artifact (probe template, backups, session, `/tmp` files) was removed.
+
 ### Fixed — every button in the browser ("Network or server error")
 The UI posted every request to the page URL with `format=json`. nginx routes
 `/[A-Z]…` through `try_files $uri /webGui/template.php`, and `template.php`
@@ -107,7 +158,7 @@ points at `/Tools/TemplateStudio` and existing links keep working. The group
 body stays non-empty: `build_pages()` drops a page with an empty body, and a
 dropped group renders no cards.
 
-### Verified on hardware — Unraid 7.4.1
+### Verified on hardware — Unraid 7.4.1 (earlier pass)
 159 assertions executed on a real server against the installed plugin, 0
 failures: install, import, list, save, stale-save rejection, restore, delete,
 recovery of a delete, hostile input, audit redaction, page rendering through

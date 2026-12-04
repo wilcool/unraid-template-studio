@@ -16,6 +16,7 @@ namespace TemplateStudio\Api;
 use TemplateStudio\Catalog\TemplateCatalog;
 use TemplateStudio\Config;
 use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateSerializer;
 use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Fs\BackupManager;
@@ -28,18 +29,19 @@ use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
+        'deletebackup',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -80,6 +82,7 @@ final class Router
             'restore'   => $this->restore($input),
             'apply'     => $this->applyFields($input),
             'preview'   => $this->previewFields($input),
+            'deletebackup' => $this->deleteBackup($input),
         };
     }
 
@@ -302,8 +305,42 @@ final class Router
     private function restore(array $input): array
     {
         $id     = $this->requireId($input);
-        $backup = $this->requireString($input, 'backup', 80);
+        $backup = $this->requireString($input, 'backup', 128);
         return $this->writer->restore($id, $backup);
+    }
+
+    /**
+     * Drop one backup version of an existing template.
+     *
+     * Backups are the recovery path, so this is deliberately narrow: the
+     * template must still exist (a deleted template's newest backup is what
+     * makes it restorable), the name must pass PathPolicy, and the caller has
+     * to confirm. No revision is needed — the template file is not touched.
+     */
+    private function deleteBackup(array $input): array
+    {
+        $id        = $this->requireId($input);
+        $backup    = $this->requireString($input, 'backup', 128);
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Deleting a backup requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+
+        $entry  = $this->catalog->get($id);
+        $removed = $this->backup->delete($id, $backup);
+
+        $this->log->record('delete-backup', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'backup'   => $backup,
+        ]);
+
+        return [
+            'id'      => $id,
+            'backup'  => $removed['name'],
+            'size'    => $removed['size'],
+            'backups' => $this->backup->list($id),
+        ];
     }
 
     /**
@@ -341,7 +378,13 @@ final class Router
 
         $entry = $this->catalog->get($id);
         $doc   = $this->catalog->document($id);
-        $xml   = (new TemplateEditor())->apply($doc, $payload);
+
+        // The editor normalises indentation, so comparing the result with the
+        // bytes on flash would report "changed" for a payload that changed
+        // nothing (an unformatted file gains newlines and spaces). The
+        // baseline is the same document put through the same serialiser.
+        $baseline = TemplateSerializer::toXmlFormatted($doc);
+        $xml      = (new TemplateEditor())->apply($doc, $payload);
 
         // Validate a fresh parse of the produced bytes, not the edited DOM:
         // that is exactly what save() will do, so the preview cannot promise
@@ -359,7 +402,7 @@ final class Router
             'valid'    => (bool)$result['valid'],
             'errors'   => $result['errors'],
             'warnings' => $result['warnings'],
-            'changed'  => $xml !== $current['bytes'],
+            'changed'  => $xml !== $baseline,
         ];
     }
 

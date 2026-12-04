@@ -53,6 +53,12 @@ TsTest::ok('a container field edit changes the name', str_contains($out, '<Name>
 TsTest::ok('a missing creatable field is inserted', str_contains($out, '<Description>Edited by fields</Description>'));
 TsTest::ok('the unrelated vendor element survives', str_contains($out, '<VendorThing foo="bar">keep me</VendorThing>'));
 TsTest::ok('the comment survives', str_contains($out, '<!-- keep this comment -->'));
+// Apply is the only writer that appends nodes, so it is the one place that must
+// normalise indentation: without it a new <Config> landed on the same line as
+// its neighbour and the file was one long line.
+TsTest::ok('field edits are written with indentation', str_contains($out, "\n  <Name>ed-renamed</Name>"));
+TsTest::ok('each Config sits on its own indented line', (bool)preg_match('/\n  <Config [^\n]*Name="Data"/', $out));
+TsTest::ok('indentation is not doubled', !str_contains($out, "\n\n  <Name>"));
 
 TsTest::throwsCode(
     'an unknown container field is refused',
@@ -126,6 +132,7 @@ TsTest::ok('a new config is appended', substr_count($out, '<Config ') === 3);
 // every Port edit fail on a real server, because the form sends Mode back.
 TsTest::ok('a new Port gets Mode="tcp"', (bool)preg_match('/Name="Port"[^>]*Mode="tcp"/', $out));
 TsTest::ok('Required defaults to false', (bool)preg_match('/Name="Port"[^>]*Required="false"/', $out));
+TsTest::ok('a new Config is indented like its neighbours', (bool)preg_match('/\n  <Config [^\n]*Name="Port"/', $out));
 
 $pathAdded = $editor->apply($catalog->document($created['id']), ['add' => [[
     'attributes' => ['Name' => 'Cfg', 'Target' => '/cfg', 'Type' => 'Path'],

@@ -2,13 +2,14 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.031937">
+<!ENTITY version    "2026.12.05.035358">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;"
         min="7.0.0"
         launch="&launch;"
+        icon="template-studio.png"
         support="https://github.com/wilcool/unraid-template-studio/issues"
         project="https://github.com/wilcool/unraid-template-studio">
 
@@ -20,7 +21,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.031937
+### 2026.12.05.035358
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -38,7 +39,7 @@
 <INLINE>
 <![CDATA[
 rm -rf /usr/local/emhttp/plugins/template-studio
-mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js}}
+mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js},images}
 echo "template-studio: prepared webGui plugin directory"
 ]]>
 </INLINE>
@@ -64,7 +65,7 @@ echo "template-studio: plugin code removed; backups and logs under /boot/config/
 <![CDATA[
 Menu="TemplateStudioGroup"
 Title="Templates"
-Icon="cog"
+Icon="template-studio.png"
 Markdown="false"
 ---
 <?php
@@ -109,7 +110,7 @@ echo \TemplateStudio\Ui\PageView::render($_GET, \TemplateStudio\Api\Csrf::expect
 Menu="Tools"
 Type="menu"
 Title="Template Studio"
-Icon="cog"
+Icon="template-studio.png"
 Tag="fa-cog"
 Markdown="false"
 ---
@@ -178,73 +179,100 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-head {
   display: flex;
-  align-items: baseline;
-  gap: 18px;
+  align-items: center;
+  gap: 20px;
   flex-wrap: wrap;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, .22);
 }
 
 .ts-h1 {
-  font-size: 20px;
+  font-size: 21px;
   margin: 0;
+  letter-spacing: -.01em;
 }
 
 .ts-nav {
   display: flex;
-  gap: 12px;
+  gap: 4px;
   font-size: 13px;
 }
 
 .ts-nav a {
   color: inherit;
-  opacity: .65;
+  opacity: .6;
   text-decoration: none;
-  padding-bottom: 2px;
+  padding: 5px 10px;
+  border-radius: 5px;
   border-bottom: 2px solid transparent;
 }
 
+.ts-nav a:hover { opacity: .9; background: rgba(128, 128, 128, .1); }
+
 .ts-nav a.is-active {
   opacity: 1;
-  border-bottom-color: currentColor;
+  border-bottom-color: #2f7fd1;
+  border-radius: 5px 5px 0 0;
 }
 
-.ts-section { margin-top: 12px; }
+.ts-section { margin-top: 14px; }
 
 .ts-cards {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .ts-card {
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 8px 14px;
-  min-width: 118px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .05);
+  padding: 10px 16px;
+  min-width: 128px;
 }
 
-.ts-card-value { font-size: 20px; font-weight: 600; line-height: 1.1; }
-.ts-card-label { font-size: 12px; opacity: .7; margin-top: 2px; }
+.ts-card-value { font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
+.ts-card-label { font-size: 12px; opacity: .65; margin-top: 2px; }
 
 .ts-toolbar {
   display: flex;
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-  margin: 0 0 12px;
+  margin: 0 0 14px;
 }
+
+.ts-toolbar-spacer { margin-left: auto; }
+.ts-toolbar-clear { font-size: 12px; }
 
 .ts-input {
   flex: 1 1 320px;
   max-width: 520px;
   min-width: 220px;
-  padding: 5px 8px;
-  border: 1px solid rgba(128, 128, 128, .5);
-  border-radius: 4px;
-  background: transparent;
+  height: 30px;
+  padding: 4px 9px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .05);
   color: inherit;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
 }
+
+.ts-search { flex: 1 1 260px; max-width: 420px; min-width: 180px; }
+
+.ts-input:focus,
+.ts-textarea:focus,
+.ts-input:focus-visible {
+  outline: 2px solid rgba(47, 127, 209, .45);
+  outline-offset: 1px;
+  border-color: rgba(47, 127, 209, .7);
+}
+
+.ts-input::placeholder { color: inherit; opacity: .45; }
 
 /* File picker: keep the native control but constrain it like other inputs. */
 .ts-file {
@@ -255,7 +283,23 @@ require_once __DIR__ . '/src/bootstrap.php';
 }
 
 .ts-activity td { font-size: 12px; }
-.ts-activity th { font-size: 12px; }
+.ts-activity th { font-size: 11px; }
+
+/* The one clickable in the New template form: style the native picker's
+   button like the rest of the controls instead of leaving it to the browser. */
+.ts-file::file-selector-button {
+  margin-right: 10px;
+  padding: 3px 11px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .07);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ts-file::file-selector-button:hover { background: rgba(128, 128, 128, .16); }
 
 /* Buttons and button-shaped links must look identical: Download, Edit and
    Cancel are <a class="ts-btn">, and the browser's own anchor box (inline,
@@ -265,60 +309,120 @@ require_once __DIR__ . '/src/bootstrap.php';
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   box-sizing: border-box;
   min-height: 28px;
-  padding: 3px 9px;
-  border: 1px solid rgba(128, 128, 128, .5);
-  border-radius: 4px;
-  background: transparent;
+  padding: 3px 11px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .07);
   color: inherit;
+  font: inherit;
   font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
 }
 
-.ts-btn:hover:not([disabled]) { background: rgba(128, 128, 128, .15); }
+.ts-btn:hover:not([disabled]) {
+  background: rgba(128, 128, 128, .16);
+  border-color: rgba(128, 128, 128, .65);
+}
+
+.ts-btn:active:not([disabled]) { background: rgba(128, 128, 128, .24); }
+
+.ts-btn:focus-visible {
+  outline: 2px solid rgba(47, 127, 209, .55);
+  outline-offset: 1px;
+}
+
 .ts-btn[disabled] { opacity: .45; cursor: not-allowed; }
 
 .ts-btn-primary {
   border-color: #2f7fd1;
-  color: #2f7fd1;
-  font-weight: 600;
+  background: #2f7fd1;
+  color: #fff;
 }
 
-.ts-btn-danger { border-color: #c0392b; color: #c0392b; }
+.ts-btn-primary:hover:not([disabled]) {
+  background: #2a72bd;
+  border-color: #2a72bd;
+}
+
+.ts-btn-danger { border-color: rgba(192, 57, 43, .45); color: #c0392b; background: rgba(192, 57, 43, .06); }
+
+.ts-btn-danger:hover:not([disabled]) {
+  background: rgba(192, 57, 43, .14);
+  border-color: rgba(192, 57, 43, .7);
+}
+
+/* Confirm buttons in the dialog: filled, so the destructive choice is the
+   one the eye lands on. */
+.ts-btn-danger-solid {
+  border-color: #c0392b;
+  background: #c0392b;
+  color: #fff;
+}
+
+.ts-btn-danger-solid:hover:not([disabled]) {
+  background: #a93226;
+  border-color: #a93226;
+}
+
+/* Row actions sit in a table cell; a flex row keeps their heights equal and
+   the gaps even (margins on inline-blocks drifted once a button wrapped). */
+.ts-row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
 
 .ts-link { color: #2f7fd1; text-decoration: none; }
 .ts-link:hover { text-decoration: underline; }
 
-.ts-table {
+/* A wide table scrolls inside its own box instead of forcing the whole page
+   to scroll sideways on a narrow window. */
+.ts-table-scroll {
   width: 100%;
-  border-collapse: collapse;
+  overflow-x: auto;
   margin: 4px 0 14px;
 }
 
+.ts-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+}
+
+.ts-table-list { min-width: 760px; }
+
 .ts-table th,
 .ts-table td {
-  border-bottom: 1px solid rgba(128, 128, 128, .28);
-  padding: 6px 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, .22);
+  padding: 8px 10px;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .ts-table th {
-  font-size: 12px;
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: .03em;
-  opacity: .65;
+  letter-spacing: .04em;
+  opacity: .6;
   font-weight: 600;
+  padding-top: 4px;
+  padding-bottom: 6px;
 }
 
 .ts-table tbody tr:hover { background: rgba(128, 128, 128, .07); }
+.ts-table tbody tr:last-child th,
+.ts-table tbody tr:last-child td { border-bottom: none; }
 
 .ts-actions-col { text-align: right; white-space: nowrap; }
-.ts-actions-col .ts-btn { margin-left: 4px; }
 
 .ts-name { font-weight: 600; }
 .ts-muted { opacity: .65; font-size: 12px; }
@@ -328,12 +432,12 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-badge {
   display: inline-block;
-  padding: 0 6px;
+  padding: 0 8px;
   margin: 2px 4px 0 0;
-  border: 1px solid rgba(128, 128, 128, .5);
-  border-radius: 3px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 10px;
   font-size: 11px;
-  line-height: 1.7;
+  line-height: 1.6;
   opacity: .85;
 }
 
@@ -347,13 +451,16 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-note {
   border-left: 3px solid rgba(128, 128, 128, .5);
-  padding: 6px 10px;
+  border-radius: 0 4px 4px 0;
+  background: rgba(128, 128, 128, .06);
+  padding: 7px 12px;
   margin: 10px 0;
   font-size: 13px;
-  opacity: .9;
+  opacity: .95;
 }
 
-.ts-note-warn { border-left-color: #d08b1f; }
+.ts-note-warn { border-left-color: #d08b1f; background: rgba(208, 139, 31, .08); }
+.ts-note-ok { border-left-color: #2e9e5b; background: rgba(46, 158, 91, .08); }
 
 .ts-empty {
   border: 1px dashed rgba(128, 128, 128, .5);
@@ -366,9 +473,19 @@ require_once __DIR__ . '/src/bootstrap.php';
 .ts-flash-error { color: #d9534f; font-weight: 600; }
 .ts-flash-ok { color: #2e9e5b; font-weight: 600; }
 
-.ts-title { margin: 4px 0 2px; font-size: 18px; }
-.ts-subtitle { margin: 18px 0 4px; font-size: 15px; }
-.ts-label { display: block; font-weight: 600; margin: 14px 0 2px; }
+.ts-title { margin: 2px 0 4px; font-size: 19px; letter-spacing: -.01em; }
+.ts-subtitle {
+  margin: 20px 0 6px;
+  font-size: 14px;
+  letter-spacing: .01em;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(128, 128, 128, .18);
+}
+.ts-label { display: block; font-weight: 600; margin: 14px 0 3px; font-size: 13px; }
+
+.ts-breadcrumb { margin: 0 0 8px; font-size: 12px; }
+.ts-breadcrumb .ts-link { opacity: .75; }
+.ts-breadcrumb .ts-link:hover { opacity: 1; }
 
 .ts-summary { max-width: 720px; }
 .ts-summary th { width: 130px; }
@@ -428,10 +545,11 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 /* Phase 2 field editor */
 .ts-fields {
-  margin: 14px 0 18px;
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 0 12px 12px;
+  margin: 16px 0 20px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  padding: 0 14px 14px;
+  background: rgba(128, 128, 128, .025);
 }
 
 .ts-fields > summary {
@@ -457,7 +575,8 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-field > span {
   font-size: 12px;
-  opacity: .8;
+  opacity: .7;
+  letter-spacing: .01em;
 }
 
 .ts-field-wide {
@@ -494,10 +613,17 @@ require_once __DIR__ . '/src/bootstrap.php';
 }
 
 .ts-config {
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 0 10px 8px;
-  background: rgba(128, 128, 128, .04);
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  padding: 0 12px 10px;
+  background: rgba(128, 128, 128, .045);
+}
+
+.ts-config:hover { border-color: rgba(128, 128, 128, .45); }
+
+.ts-config[open] {
+  background: rgba(128, 128, 128, .065);
+  border-color: rgba(128, 128, 128, .45);
 }
 
 .ts-config > summary {
@@ -548,12 +674,9 @@ require_once __DIR__ . '/src/bootstrap.php';
   min-height: 24px;
   height: 24px;
   padding: 0 6px;
+  border-radius: 4px;
   font-size: 12px;
   line-height: 1;
-}
-
-.ts-btn-danger {
-  color: #b3261e;
 }
 
 /* A grid rather than flex: equal tracks keep the eight attributes aligned
@@ -595,10 +718,19 @@ require_once __DIR__ . '/src/bootstrap.php';
   padding-right: 2px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .ts-config-body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .ts-toolbar-spacer { display: none; }
+  .ts-toolbar .ts-btn-primary { margin-left: auto; }
+}
+
+@media (max-width: 520px) {
+  .ts-config-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ts-dialog-form { padding: 14px; }
 }
 
 .ts-config-removed {
@@ -612,18 +744,27 @@ require_once __DIR__ . '/src/bootstrap.php';
   opacity: .75;
 }
 
-/* Preview: the XML Apply would write, plus the issues it would report. */
-.ts-preview {
-  flex-basis: 100%;
-  margin-top: 12px;
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 8px 10px;
+/* Preview dialog. The XML Apply would write, plus the issues it would report.
+   A wide, height-capped box: a long Config list scrolls inside it instead of
+   stretching the page, and the dialog never grows past the viewport. */
+/* Two classes: the base .ts-dialog rule below is declared later in this file,
+   and at equal specificity it would win and clamp the preview to 460 px. */
+.ts-dialog.ts-dialog-wide {
+  width: min(920px, calc(100vw - 40px));
+  max-width: 920px;
+}
+
+.ts-preview-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(78vh, 780px);
 }
 
 .ts-preview-status {
-  margin: 0 0 6px;
+  margin: 0;
   font-weight: 600;
+  font-size: 13px;
 }
 
 .ts-preview-ok {
@@ -635,22 +776,38 @@ require_once __DIR__ . '/src/bootstrap.php';
 }
 
 .ts-preview-issues {
-  margin: 0 0 8px;
+  margin: 0;
   padding-left: 20px;
   font-size: 12px;
+  opacity: .85;
+  max-height: 20vh;
+  overflow: auto;
+}
+
+.ts-preview-issues[hidden] {
+  display: none;
 }
 
 .ts-preview-xml {
   margin: 0;
-  max-height: 260px;
+  flex: 1 1 auto;
+  min-height: 140px;
   overflow: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre;
-  background: rgba(128, 128, 128, .08);
-  border-radius: 4px;
-  padding: 8px;
+  tab-size: 2;
+  background: rgba(128, 128, 128, .1);
+  border: 1px solid rgba(128, 128, 128, .25);
+  border-radius: 5px;
+  padding: 10px;
+}
+
+.ts-preview-form .ts-actions {
+  margin: 2px 0 0;
+  justify-content: flex-end;
+  flex: 0 0 auto;
 }
 
 .ts-fields-form .ts-actions {
@@ -670,26 +827,29 @@ require_once __DIR__ . '/src/bootstrap.php';
    variables Unraid defines. */
 .ts-dialog {
   border: 1px solid rgba(128, 128, 128, .45);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 0;
-  width: min(460px, calc(100% - 32px));
+  width: min(460px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   background: Canvas;
   color: CanvasText;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .32);
+  overflow: hidden;
 }
 
 .ts-dialog::backdrop {
-  background: rgba(0, 0, 0, .45);
+  background: rgba(0, 0, 0, .5);
 }
 
 .ts-dialog-form {
   margin: 0;
-  padding: 16px 18px;
+  padding: 18px 20px;
 }
 
 .ts-dialog-title {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   font-size: 15px;
+  letter-spacing: -.01em;
 }
 
 .ts-dialog-body {
@@ -772,7 +932,7 @@ require_once __DIR__ . '/src/bootstrap.php';
       dlg.querySelector('[data-dialog-body]').textContent = options.body || '';
       var ok = dlg.querySelector('[data-dialog-ok]');
       ok.textContent = options.confirmText || 'Confirm';
-      ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger' : 'ts-btn-primary');
+      ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger-solid' : 'ts-btn-primary');
       dlg.returnValue = 'cancel';
       dlg.addEventListener('close', function once() {
         dlg.removeEventListener('close', once);
@@ -904,17 +1064,24 @@ require_once __DIR__ . '/src/bootstrap.php';
     return payload;
   }
 
-  /** Config cards added in the browser, in the order they appear. */
+  /**
+   * Config cards added in the browser, in the order they appear.
+   *
+   * Each card is sent as `{attributes: {...}}`, which is what the server's
+   * editor expects. Sending the attributes at the top level produced
+   * "A new Config needs a Name and a Target" for a card that had both: the
+   * server read `entry.attributes` and found nothing.
+   */
   function newEntries(form) {
     var entries = [];
     Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), function (card) {
-      var entry = {};
+      var attributes = {};
       Array.prototype.forEach.call(card.querySelectorAll('[data-new]'), function (input) {
         if (input.value !== '') {
-          entry[input.getAttribute('data-new')] = input.value;
+          attributes[input.getAttribute('data-new')] = input.value;
         }
       });
-      entries.push(entry);
+      entries.push({ attributes: attributes });
     });
     return entries;
   }
@@ -986,13 +1153,16 @@ require_once __DIR__ . '/src/bootstrap.php';
       setFlash('Nothing changed.');
       return;
     }
-    request('apply', params, function (data) {
-      setFlash('Fields saved. Previous version backed up as ' + (data.backup || '') + '.', 'ok');
-      window.location.reload();
+    request('apply', params, function () {
+      // Reload through the edit view instead of location.reload(): a reload
+      // drops the flash, so a successful Apply looked like a no-op.
+      go('?view=edit&id=' + encodeURIComponent(params.id) + '&notice=applied');
     });
   }
 
-  // Dry run: no backup, no write. Shows the XML that Apply would produce.
+  // Dry run: no backup, no write. The XML Apply would produce is shown in a
+  // dialog, not inline: a long Config list pushed the buttons off screen and
+  // made the page jump.
   function previewFields() {
     var form = document.getElementById('ts-fields');
     var params = fieldsRequest('preview');
@@ -1002,43 +1172,45 @@ require_once __DIR__ . '/src/bootstrap.php';
     if (!newEntriesValid(form)) {
       return;
     }
-    var panel = document.getElementById('ts-preview');
+    var dlg = document.getElementById('ts-preview-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the preview dialog.', 'error');
+      return;
+    }
     setFlash('Building a preview…');
     request('preview', params, function (data) {
-      if (!panel) {
-        return;
-      }
-      panel.textContent = '';
-      var status = document.createElement('p');
-      status.className = 'ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
-      status.textContent = data.valid ? 'Valid' : 'Not valid — Apply would be refused';
+      var status = dlg.querySelector('[data-preview-status]');
+      status.className = 'ts-dialog-body ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
+      status.textContent = data.valid
+        ? 'Valid — Apply fields would write this.'
+        : 'Not valid — Apply fields would be refused.';
       if (!data.changed) {
-        status.textContent += ' · no changes';
-      }
-      panel.appendChild(status);
-
-      var issues = (data.errors || []).concat(data.warnings || []);
-      if (issues.length) {
-        var list = document.createElement('ul');
-        list.className = 'ts-preview-issues';
-        issues.forEach(function (issue) {
-          var item = document.createElement('li');
-          item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
-          list.appendChild(item);
-        });
-        panel.appendChild(list);
+        status.textContent += ' No changes since the file on flash.';
       }
 
-      var pre = document.createElement('pre');
-      pre.className = 'ts-preview-xml';
-      pre.textContent = data.xml || '';
-      panel.appendChild(pre);
-      panel.hidden = false;
-      // The panel opens below the buttons; bring it into view so the click has
-      // a visible effect even when the form is scrolled.
-      if (panel.scrollIntoView) {
-        panel.scrollIntoView({ block: 'nearest' });
-      }
+      var issues = dlg.querySelector('[data-preview-issues]');
+      issues.textContent = '';
+      var list = (data.errors || []).concat(data.warnings || []);
+      list.forEach(function (issue) {
+        var item = document.createElement('li');
+        item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        issues.appendChild(item);
+      });
+      issues.hidden = list.length === 0;
+
+      dlg.querySelector('[data-preview-xml]').textContent = data.xml || '';
+      // Applying an unchanged or invalid document is either pointless or
+      // refused, so do not offer it.
+      dlg.querySelector('[data-preview-apply]').disabled = !data.valid || !data.changed;
+
+      dlg.returnValue = 'close';
+      dlg.addEventListener('close', function once() {
+        dlg.removeEventListener('close', once);
+        if (dlg.returnValue === 'apply') {
+          applyFields();
+        }
+      });
+      dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
     });
   }
@@ -1136,19 +1308,10 @@ require_once __DIR__ . '/src/bootstrap.php';
       return;
     }
     setFlash('Saving…');
-    request('save', params, function (data) {
-      var form = document.getElementById('ts-editor');
-      if (form && data.revision) {
-        form.elements.revision.value = data.revision;
-      }
-      var message = 'Saved.';
-      if (data.backup) {
-        message += ' Previous version backed up as ' + data.backup + '.';
-      }
-      if (data.warnings && data.warnings.length) {
-        message += ' ' + data.warnings.length + ' warning(s).';
-      }
-      setFlash(message, 'ok');
+    request('save', params, function () {
+      // Save leaves the source editor for the list, matching what a file-backed
+      // editor does: the write is done, and the row now carries the revision.
+      go('?view=list&notice=saved');
     });
   }
 
@@ -1374,11 +1537,39 @@ require_once __DIR__ . '/src/bootstrap.php';
         request('restore', {
           id: button.getAttribute('data-id'),
           backup: backup
-        }, function (data) {
-          setFlash(recovered
-            ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
-            : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
-          window.location.reload();
+        }, function () {
+          // Reloading the same document used to drop the message, so a restore
+          // looked like nothing happened.
+          if (recovered) {
+            go('?view=list&notice=restored');
+          } else {
+            go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=restored');
+          }
+        });
+      });
+      return;
+    }
+    if (action === 'deletebackup') {
+      var backupName = button.getAttribute('data-backup') || '';
+      var templateName = button.getAttribute('data-name') || 'the template';
+      button.disabled = true;
+      confirmDialog({
+        title: 'Delete this backup?',
+        body: backupName + ' will be removed from flash. ' + templateName
+          + ' itself is not touched, and the other versions stay.',
+        confirmText: 'Delete backup',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('deletebackup', {
+          id: button.getAttribute('data-id'),
+          backup: backupName,
+          confirmed: '1'
+        }, function () {
+          go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=backupdeleted');
         });
       });
     }
@@ -1647,6 +1838,7 @@ namespace TemplateStudio\Api;
 use TemplateStudio\Catalog\TemplateCatalog;
 use TemplateStudio\Config;
 use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateSerializer;
 use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Fs\BackupManager;
@@ -1659,18 +1851,19 @@ use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
+        'deletebackup',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -1711,6 +1904,7 @@ final class Router
             'restore'   => $this->restore($input),
             'apply'     => $this->applyFields($input),
             'preview'   => $this->previewFields($input),
+            'deletebackup' => $this->deleteBackup($input),
         };
     }
 
@@ -1933,8 +2127,42 @@ final class Router
     private function restore(array $input): array
     {
         $id     = $this->requireId($input);
-        $backup = $this->requireString($input, 'backup', 80);
+        $backup = $this->requireString($input, 'backup', 128);
         return $this->writer->restore($id, $backup);
+    }
+
+    /**
+     * Drop one backup version of an existing template.
+     *
+     * Backups are the recovery path, so this is deliberately narrow: the
+     * template must still exist (a deleted template's newest backup is what
+     * makes it restorable), the name must pass PathPolicy, and the caller has
+     * to confirm. No revision is needed — the template file is not touched.
+     */
+    private function deleteBackup(array $input): array
+    {
+        $id        = $this->requireId($input);
+        $backup    = $this->requireString($input, 'backup', 128);
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Deleting a backup requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+
+        $entry  = $this->catalog->get($id);
+        $removed = $this->backup->delete($id, $backup);
+
+        $this->log->record('delete-backup', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'backup'   => $backup,
+        ]);
+
+        return [
+            'id'      => $id,
+            'backup'  => $removed['name'],
+            'size'    => $removed['size'],
+            'backups' => $this->backup->list($id),
+        ];
     }
 
     /**
@@ -1972,7 +2200,13 @@ final class Router
 
         $entry = $this->catalog->get($id);
         $doc   = $this->catalog->document($id);
-        $xml   = (new TemplateEditor())->apply($doc, $payload);
+
+        // The editor normalises indentation, so comparing the result with the
+        // bytes on flash would report "changed" for a payload that changed
+        // nothing (an unformatted file gains newlines and spaces). The
+        // baseline is the same document put through the same serialiser.
+        $baseline = TemplateSerializer::toXmlFormatted($doc);
+        $xml      = (new TemplateEditor())->apply($doc, $payload);
 
         // Validate a fresh parse of the produced bytes, not the edited DOM:
         // that is exactly what save() will do, so the preview cannot promise
@@ -1990,7 +2224,7 @@ final class Router
             'valid'    => (bool)$result['valid'],
             'errors'   => $result['errors'],
             'warnings' => $result['warnings'],
-            'changed'  => $xml !== $current['bytes'],
+            'changed'  => $xml !== $baseline,
         ];
     }
 
@@ -3312,6 +3546,41 @@ final class TemplateSerializer
     }
 
     /**
+     * Serialise with one element per line and two-space indentation.
+     *
+     * Field edits append and move nodes, so the retained DOM has no whitespace
+     * text nodes where the new element landed: the old output put every
+     * <Config> on the same line as its neighbour and was painful to read in the
+     * source editor or a diff. Re-parsing with preserveWhiteSpace off drops the
+     * indentation-only text nodes, and formatOutput re-indents everything.
+     *
+     * Only whitespace-only nodes are dropped, so element text (descriptions,
+     * ExtraParams, unknown vendor content), comments and PIs survive intact.
+     * Whitespace inside a text node is never touched. If the round trip fails
+     * for any reason the unformatted bytes are returned instead: readable
+     * output is a nicety, never a reason to refuse a save.
+     */
+    public static function toXmlFormatted(TemplateDocument $doc): string
+    {
+        $raw = self::toXml($doc);
+
+        $formatted = new \DOMDocument('1.0', 'UTF-8');
+        $formatted->preserveWhiteSpace = false;
+        $formatted->formatOutput = true;
+
+        $previous = libxml_use_internal_errors(true);
+        $ok = $formatted->loadXML($raw, LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        if (!$ok) {
+            return $raw;
+        }
+
+        $xml = $formatted->saveXML();
+        return is_string($xml) && trim($xml) !== '' ? $xml : $raw;
+    }
+
+    /**
      * Replace (or create) a direct child text element of <Container>.
      * Setting textContent discards that element's children only — this is an
      * explicit single-field edit, not a document rewrite.
@@ -3859,12 +4128,48 @@ final class BackupManager
         return ['bytes' => $bytes, 'sha256' => hash('sha256', $bytes), 'mtime' => $mtime === false ? 0 : $mtime];
     }
 
+    /**
+     * Remove one backup version.
+     *
+     * Same containment rules as read(): a resolved path outside the backup
+     * root, a symlink, or a name the policy rejects is refused rather than
+     * unlinked. Retention normally prunes old versions on its own; this exists
+     * so a user can drop a snapshot deliberately (flash space, a bad edit that
+     * should not be restorable).
+     *
+     * Only callers that still hold the template may delete a version — a
+     * deleted template's newest backup is what makes it recoverable, and
+     * Router keeps that invariant.
+     *
+     * @return array{name:string,size:int}
+     */
+    public function delete(string $templateId, string $backupName): array
+    {
+        if (!PathPolicy::isSafeBackupName($backupName)) {
+            throw TemplateStudioException::pathNotAllowed('backup-name');
+        }
+        $dir  = $this->dirFor($templateId);
+        $path = $dir . DIRECTORY_SEPARATOR . $backupName;
+        if (is_link($path) || !is_file($path)) {
+            throw TemplateStudioException::notFound('The backup file');
+        }
+        $real     = realpath($path);
+        $realRoot = realpath($this->root);
+        if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+            throw TemplateStudioException::pathNotAllowed('containment');
+        }
+        $size = @filesize($real);
+        if (!@unlink($real)) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The backup file could not be removed.');
+        }
+        return ['name' => $backupName, 'size' => $size === false ? 0 : $size];
+    }
+
     private function dirFor(string $templateId): string
     {
         if (!PathPolicy::isSafeId($templateId)) {
             throw TemplateStudioException::pathNotAllowed('template-id');
-        }
-        return $this->root . DIRECTORY_SEPARATOR . $templateId;
+        }        return $this->root . DIRECTORY_SEPARATOR . $templateId;
     }
 
     private function ensureDir(string $templateId): string
@@ -4673,7 +4978,11 @@ final class TemplateEditor
             $this->reorder($doc, $order, $nodes, $removed);
         }
 
-        return TemplateSerializer::toXml($doc);
+        // An edit always writes through this editor, so this is the one place
+        // that can promise a readable file: a new <Config> appended to an
+        // unformatted document used to land on the same line as the previous
+        // one, which made every Apply produce a wall of text.
+        return TemplateSerializer::toXmlFormatted($doc);
     }
 
     /* ------------------------------------------------------------------ */
@@ -5132,7 +5441,10 @@ final class TemplateWriter
 
         $this->catalog->refresh();
         $this->log->record('duplicate', [
-            'from_origin'   => $entry['origin'],
+            // `origin` is the template the copy came from; the activity panel
+            // only reads keys Router::activity() whitelists, and `from_origin`
+            // was outside that set, so it never reached the UI.
+            'origin'        => $entry['origin'],
             'from_filename' => $entry['filename'],
             'filename'      => $filename,
             'revision'      => $revision,
@@ -5431,6 +5743,7 @@ final class PageView
         }
 
         $html  = '<section class="ts-section">';
+        $html .= self::noticeBanner($get);
         $html .= '<div class="ts-cards">';
         foreach ([
             ['Templates', (string)count($rows)],
@@ -5445,10 +5758,11 @@ final class PageView
 
         $html .= '<form class="ts-toolbar" method="get" action="">'
             . '<input type="hidden" name="view" value="list">'
-            . '<input class="ts-input" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
+            . '<input class="ts-input ts-search" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($search !== '' ? '<a class="ts-link" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
-            . ($csrf !== null ? '<a class="ts-btn" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
+            . ($search !== '' ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . '<span class="ts-toolbar-spacer"></span>'
+            . ($csrf !== null ? '<a class="ts-btn ts-btn-primary" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
             . '</form>';
 
         if ($counts['shadowed'] > 0) {
@@ -5461,7 +5775,7 @@ final class PageView
                 . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
                 . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
-            $html .= '<table class="ts-table"><thead><tr>'
+            $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
@@ -5469,7 +5783,7 @@ final class PageView
             foreach ($rows as $row) {
                 $html .= self::listRow($row, $csrf);
             }
-            $html .= '</tbody></table>';
+            $html .= '</tbody></table></div>';
         }
 
         $html .= self::recoveryPanel($backup, $catalog, $csrf);
@@ -5497,7 +5811,7 @@ final class PageView
 
         $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
         $html = '<h3 class="ts-subtitle">Deleted templates · restorable from backup</h3>'
-            . '<table class="ts-table ts-recovery"><thead><tr>'
+            . '<div class="ts-table-scroll"><table class="ts-table ts-recovery"><thead><tr>'
             . '<th>Template</th><th>Versions</th><th>Newest backup</th><th>Size</th><th class="ts-actions-col">Actions</th>'
             . '</tr></thead><tbody>';
         foreach ($rows as $row) {
@@ -5519,7 +5833,7 @@ final class PageView
                 . '<td class="ts-actions-col">' . $actions . '</td>'
                 . '</tr>';
         }
-        return $html . '</tbody></table>'
+        return $html . '</tbody></table></div>'
             . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
     }
 
@@ -5531,7 +5845,7 @@ final class PageView
         }
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
-            . '<table class="ts-table ts-activity"><thead><tr>'
+            . '<div class="ts-table-scroll"><table class="ts-table ts-activity"><thead><tr>'
             . '<th>Time</th><th>Action</th><th>Template</th><th>Details</th>'
             . '</tr></thead><tbody>';
         foreach ($entries as $entry) {
@@ -5548,7 +5862,7 @@ final class PageView
                 . '<td class="ts-muted ts-wrap">' . self::esc(implode(' · ', $details)) . '</td>'
                 . '</tr>';
         }
-        return $html . '</tbody></table>';
+        return $html . '</tbody></table></div>';
     }
 
     private static function listRow(array $row, ?string $csrf): string
@@ -5594,7 +5908,7 @@ final class PageView
             . '<td>' . (int)$row['configCount'] . '</td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc($status) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
-            . '<td class="ts-actions-col">' . $actions . '</td>'
+            . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
             . '</tr>';
     }
 
@@ -5635,7 +5949,8 @@ final class PageView
         $readonly = $writable ? '' : ' readonly';
 
         $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
+        $html .= '<p class="ts-breadcrumb"><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
+        $html .= self::noticeBanner($get);
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
             . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
             . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
@@ -5694,16 +6009,25 @@ final class PageView
         if ($backups === []) {
             $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
         } else {
-            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+            $html .= '<p class="ts-muted">Newest first. Retention keeps the last '
+                . (int)Config::BACKUP_VERSIONS_PER_TEMPLATE . ' versions; delete one to free flash space sooner.</p>';
+            $html .= '<div class="ts-table-scroll"><table class="ts-table"><thead><tr>'
+                . '<th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
             foreach ($backups as $item) {
-                $html .= '<tr><td class="ts-mono">' . self::esc((string)$item['name']) . '</td>'
-                    . '<td>' . self::esc(self::bytes((int)$item['size'])) . '</td>'
+                $html .= '<tr><td class="ts-mono ts-wrap">' . self::esc((string)$item['name']) . '</td>'
+                    . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$item['size'])) . '</td>'
                     . '<td class="ts-nowrap">' . self::esc(date('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
-                    . '<td class="ts-actions-col"><button class="ts-btn" type="button" data-action="restore"'
-                    . ' data-id="' . self::esc($id) . '"'
-                    . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button></td></tr>';
+                    . '<td class="ts-actions-col"><div class="ts-row-actions">'
+                        . '<button class="ts-btn" type="button" data-action="restore"'
+                        . ' data-id="' . self::esc($id) . '"'
+                        . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button>'
+                        . '<button class="ts-btn ts-btn-danger" type="button" data-action="deletebackup"'
+                        . ' data-id="' . self::esc($id) . '"'
+                        . ' data-backup="' . self::esc((string)$item['name']) . '"'
+                        . ' data-name="' . self::esc((string)$entry['name']) . '"' . $disabled . '>Delete</button>'
+                    . '</div></td></tr>';
             }
-            $html .= '</tbody></table>';
+            $html .= '</tbody></table></div>';
         }
 
         $html .= '</section>';
@@ -5855,9 +6179,8 @@ final class PageView
             . '<div class="ts-actions">'
             . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
-            . '<span class="ts-muted">Preview validates without writing. Apply saves through the same backup and revision checks as the XML editor.</span>'
+            . '<span class="ts-muted">Preview opens the XML Apply would write, without saving. Apply goes through the same backup and revision checks as the XML editor.</span>'
             . '</div>'
-            . '<div id="ts-preview" class="ts-preview" hidden></div>'
             . '</form></details>';
 
         return $html;
@@ -6015,6 +6338,7 @@ final class PageView
         $html .= '<noscript><p class="ts-note ts-note-warn">JavaScript is disabled. The list and XML source are visible, but saving, duplicating and deleting require JavaScript.</p></noscript>';
         $html .= $body;
         $html .= self::confirmDialog();
+        $html .= self::previewDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -6060,6 +6384,51 @@ final class PageView
             . '<button class="ts-btn ts-btn-primary" value="ok" data-dialog-ok>Confirm</button>'
             . '</div>'
             . '</form></dialog>';
+    }
+
+    /**
+     * Preview dialog.
+     *
+     * Lives in the shell rather than inside the fields form because a second
+     * <form> cannot be nested in the first one: the browser would silently drop
+     * it. Same native <dialog> mechanism as the confirmation, so it is in-page,
+     * themed and dismissible with Escape; the width is capped so a long Config
+     * list scrolls inside the box instead of stretching the window.
+     */
+    private static function previewDialog(): string
+    {
+        return '<dialog id="ts-preview-dialog" class="ts-dialog ts-dialog-wide">'
+            . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
+            . '<h3 class="ts-dialog-title">Preview · nothing is written</h3>'
+            . '<p class="ts-dialog-body ts-preview-status" data-preview-status></p>'
+            . '<ul class="ts-preview-issues" data-preview-issues hidden></ul>'
+            . '<pre class="ts-preview-xml" data-preview-xml></pre>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
+            . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
+            . '</div>'
+            . '</form></dialog>';
+    }
+
+    /**
+     * One-shot banner for the view a mutation landed on.
+     *
+     * Only known keys are rendered, and the text is fixed: the query string is
+     * user input, so it never reaches the HTML directly.
+     */
+    private static function noticeBanner(array $get): string
+    {
+        $messages = [
+            'saved'         => 'Saved. The previous version is kept under Backups.',
+            'applied'       => 'Fields saved. The previous version is kept under Backups.',
+            'restored'      => 'Backup restored. The version it replaced was backed up first.',
+            'backupdeleted' => 'Backup deleted. The template itself was not touched.',
+        ];
+        $notice = (string)($get['notice'] ?? '');
+        if (!isset($messages[$notice])) {
+            return '';
+        }
+        return '<p class="ts-note ts-note-ok" role="status">' . self::esc($messages[$notice]) . '</p>';
     }
 
     /* ---------- helpers ---------- */
@@ -6174,6 +6543,16 @@ require_once __DIR__ . '/Api/Endpoint.php';
 require_once __DIR__ . '/Ui/PageView.php';
 require_once __DIR__ . '/Factory.php';
 
+]]>
+</INLINE>
+</FILE>
+<FILE Run="/bin/bash">
+<INLINE>
+<![CDATA[
+mkdir -p /usr/local/emhttp/plugins/template-studio/images
+echo 'iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAI90lEQVR42u2d/W9T1xnH/R/4P4jZ1q1biZv2p1Wiw9oPk4ZG5R8qFa0CTDda3rqmJbyM0ODyUqFO7dJ26g99oVY7VYM44EDTgiHBQAJOgMQEEiB9c8BrUCD0FgbRsqp69hyTiwyx43uOfR/fe/x8pY8iYh3f6+f5nHNvbg7g8XA4HA6Hw+FwOByOLfFvHgogYSSCJHKAKieVU4vYVI2CiNftDfcioakPBYyyHPWIz0WNH/QhOMsHgSkruEIMBpzb+FcGvUgEAcZWEkid05ofRAxuDilhBzT+HM76czjrzwFTEVJIZe4P/GFsfhhPIIwnwlQSA6G9JNSGz9YhaQQYR2AgIarme7n5jsXelaB2EzZ/09kUAowjMZA6GwUYiCDAOBqcoANeO5of5OK6hubyNr/pjBcxEGBcQ6CcAkS4oK4jXZbmz24640OAcSWl/2g4++VUBAHGlaRLbb6Xi+h6giUI0B9CgHE1EXUBNvbHEKDksa0DsP2zDHScN+DkNzeh0vn62qTSuAujt7Pn/07nKPzu9UGgrmMORikCkJ5sY+sI3Jj4AZyU3vSEsgS5+fj4WCUlCCg0vy+AABWxvnFwYoQA5ZJArAqPbT0DlHWdQn7vwOzGvjACFDS2psGpMQUolwRCdKq65pCQFuChxtMRBOzm11tSjlv2CwlQLglC7w8DRW1zSKsIkKA4ue3tl8HJuV+AckjQMWRQCwDyAmxAATbgYJsRxXCbAKVKIFY8itrmoiDAKRTgFNhN79c3XSlAqRJQ1DYXFQFITszpmUmAUiRwvgB/PQkUuF0AVQmo6mvCAtgogIoEjhfgVziIAl0EkJWAqr4m8gKs7wUKdBJARgKq+pqwAEQCWJWABdBYACsSOF+AdT1Aga4CFJOAqr4mLEAFBJhJAhcIkAQKdBegkARU9TWRFuCXa5NAQTUIkE8CqvqasAAVFuB+CVwgwAmgQDbj//nh1luHRnvX7BpJ1IUHWtzI0shX8drG0914bR6jqrO8AGtwIAEy6friRtqtTS/E7MZTvRR1VhDgOFAgM/N1a77JQ+t70nbX2fUCiGVfVwH8Tf3tzhOgAQcSYDVuvuZbwe46SwvwYEM3UGA14sZJZwHsrrPrBdi6L9Ota/MfbkrFHChAF1BgNcNXJsY0vgkctLvO8gKsxoEEyETHG8HajX1xrMOk3XXWQgDzWcCT7wy367DsZ2c+QfMVBTgGFFRrqOprIi/ASziQgKoVgKi+JgoCHAUKqleAo6RIC/ALHERBtYaqvibyAryIAwmoWgGI6muiIMARoKB6BThCCgvAAkgKUJ8ACqpWAKL6mrAALAALwAJI5OcvHAYKqjVU9TVhAVgAWQE6gQIddgWLzSpiv4L4lbV1ATpJkRfgLziQAN12BQs5LQlAVF8T1wvgpl3BQlQNBOgACnTcDCL2KxQXoIMUeQGex4EE6LoruKgARPU1kRbggecPAQW67gou9nmo6mviegHctCv4t38birlfgFU4kAAddwVHT40PFhW69SJEDl/Kfn1ie9L2OisIcBAo0G1XsLhUTUz+WPRfier54vo9f86MT8Dyd1O21VkLAZy6K1gs+WLWZ67/17DS/HwCiASajjlIgJVxoIBzJ0OZm7bWmQVweNZ9dM5ZAvwMB1HAuZNHGzptrbO8ACsOAAUcgBu3/wcfdo7A3JeP2lZnFsAlIrzV/qVTBNgPFHDy3BBevgFzNx6ZVqv5rx6HnuHr8MjqDuk6ywuwHAcSwCm8Gszf1n23Tms/Onv3tQ8709J1ZgFcLEHriX9Pe+3pN3rtFuBzoICjlp7hcak6ywuwDAcSwFFLZvw2PPLiQct1lhbgp8s+Awo4cknizP/jGz3SdWYBKpiWo9/A0r93wVPbOuH3jQeyXz/YfxG+vzUpNeP/sPWYcp3lBXgOBxKgcwZHvss2vGbhzrzUPrcbDpzOWH6/32w4rFxnBQHagQKdmy8aXKj5uYgVwkq27BxSrjMLQJyZZn6+leDy1VtF3zOeukIowLOfAgW6XvOtNt9k9bvF//sc8VxAtc4sAGHEDZ+sAGIVsBIyAX6CgyjQMeIuX1YAgZWo1llegKX7gIJqv/7LCvDwC/uV6swC6LICKNZZRYAUhQBDl77XTgDxkEe2+eK+QepXxli35MVrEO2+bJMAf96bQMBuxIfQLeIJn9VnACYnzo8pHUuIYKXOjhXgzb0XtbwMiCd8Vpv/yj/7lY8T7x+1S4C2GAJ28/i6g6BrxPOAYiuBTPPFc4BpTwf/ddZKnQ1pAWb9qS2MAAU7Dn6lrQTiCZ94yHO/COKaL7Psi6Ve1OrZf/RkZ72Zx9fFrdQ4oSJAkEoAgY43g+WMaHxuvfyr2qHhgz6r9W1WECDmRYAK8YGi3Ze403mSvHCt1PoGPSqZ9UwshQAlC17rgnjfaN7rXTVG1GHO2nhpdcXJrCjAnnoEqp05aw7kacwkLsGns19tXfrfTpZ6/jGPanCwjwW4Q3Pb+ZwbMiMrhfj+vE2dtkkgBCvDuYc8pWTWkj0JBJg92cZHu0bAv/LTe74vJBCvlTObPxkoxzkbKIC3RAF2B3xLdgOzG/wr9s342o74l2UTQAg10/EsEvaUI/hGCRbAGvOaOvAm9lvphmeuTd8RJFabEs7FQLzlEqDOt6QVGOtYkSB54So0x4ZQmkPZMfnuJTZ/ckb1HOo95Ywv1BpGgCmOf8XeaY1csP3I3dcKjRMy5PtpY6YxBUh47Ai+cYobXBwxawsJUEyc3FVArBBzGj6XPb6B+GwSIOpD8ABRYAqT7ycC/4o2S2OjXens/UDD+ydVjx/02Bnf4mgdYiDATGfO6vx/2cXqeP/ytlKOH/JQxLe4JYQAkx//8hg0vHcSosfSkDw/BpmrtyiOG/FQpmZxSx1iIMBUnJCnEqlZhBIsakkhwFQEAwl6KpmaRbu8SDMCDCkJxOdxSvBkAkiaG2M7OOt31XucmpqFu0I1C3emVfbFMzNiIGGsr9fjhuDJBpHI1IlzA9WJIWJSuaPxBWQI3LF3Z4JXh6KzXNSoeWoCubfpHA6Hw+FwOBwOx6H5P3pDqU08j08DAAAAAElFTkSuQmCC' | base64 -d > /usr/local/emhttp/plugins/template-studio/images/template-studio.png
+chmod 644 /usr/local/emhttp/plugins/template-studio/images/template-studio.png
+echo "template-studio: plugin icon installed"
 ]]>
 </INLINE>
 </FILE>

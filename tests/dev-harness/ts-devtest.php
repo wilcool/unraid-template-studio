@@ -217,7 +217,13 @@ ok('file removed again', !is_file($path));
 /* ------------------------------------------------------------------ audit */
 echo "\n=== 10. audit log ===\n";
 $log = Factory::log();
-$entries = $log->tail(50);
+// Only this run's entries: the log on flash also holds runs from earlier
+// sessions, and checking those would fail on a key an old build wrote.
+$runWindowStart = time() - 300;
+$entries = array_values(array_filter($log->tail(100), static function (array $e) use ($runWindowStart): bool {
+    $stamp = strtotime((string)($e['ts'] ?? ''));
+    return $stamp !== false && $stamp >= $runWindowStart;
+}));
 $actions = array_column($entries, 'action');
 ok('audit log recorded the run', in_array('create', $actions, true) && in_array('save', $actions, true) && in_array('delete', $actions, true), implode(',', array_slice($actions, 0, 8)));
 ok('audit log carries no file content', !str_contains(json_encode($entries), 'ghcr.io'));

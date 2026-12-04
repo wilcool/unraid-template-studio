@@ -181,12 +181,48 @@ final class BackupManager
         return ['bytes' => $bytes, 'sha256' => hash('sha256', $bytes), 'mtime' => $mtime === false ? 0 : $mtime];
     }
 
+    /**
+     * Remove one backup version.
+     *
+     * Same containment rules as read(): a resolved path outside the backup
+     * root, a symlink, or a name the policy rejects is refused rather than
+     * unlinked. Retention normally prunes old versions on its own; this exists
+     * so a user can drop a snapshot deliberately (flash space, a bad edit that
+     * should not be restorable).
+     *
+     * Only callers that still hold the template may delete a version — a
+     * deleted template's newest backup is what makes it recoverable, and
+     * Router keeps that invariant.
+     *
+     * @return array{name:string,size:int}
+     */
+    public function delete(string $templateId, string $backupName): array
+    {
+        if (!PathPolicy::isSafeBackupName($backupName)) {
+            throw TemplateStudioException::pathNotAllowed('backup-name');
+        }
+        $dir  = $this->dirFor($templateId);
+        $path = $dir . DIRECTORY_SEPARATOR . $backupName;
+        if (is_link($path) || !is_file($path)) {
+            throw TemplateStudioException::notFound('The backup file');
+        }
+        $real     = realpath($path);
+        $realRoot = realpath($this->root);
+        if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+            throw TemplateStudioException::pathNotAllowed('containment');
+        }
+        $size = @filesize($real);
+        if (!@unlink($real)) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The backup file could not be removed.');
+        }
+        return ['name' => $backupName, 'size' => $size === false ? 0 : $size];
+    }
+
     private function dirFor(string $templateId): string
     {
         if (!PathPolicy::isSafeId($templateId)) {
             throw TemplateStudioException::pathNotAllowed('template-id');
-        }
-        return $this->root . DIRECTORY_SEPARATOR . $templateId;
+        }        return $this->root . DIRECTORY_SEPARATOR . $templateId;
     }
 
     private function ensureDir(string $templateId): string

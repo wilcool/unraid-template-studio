@@ -13,73 +13,100 @@
 
 .ts-head {
   display: flex;
-  align-items: baseline;
-  gap: 18px;
+  align-items: center;
+  gap: 20px;
   flex-wrap: wrap;
-  margin: 0 0 10px;
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, .22);
 }
 
 .ts-h1 {
-  font-size: 20px;
+  font-size: 21px;
   margin: 0;
+  letter-spacing: -.01em;
 }
 
 .ts-nav {
   display: flex;
-  gap: 12px;
+  gap: 4px;
   font-size: 13px;
 }
 
 .ts-nav a {
   color: inherit;
-  opacity: .65;
+  opacity: .6;
   text-decoration: none;
-  padding-bottom: 2px;
+  padding: 5px 10px;
+  border-radius: 5px;
   border-bottom: 2px solid transparent;
 }
 
+.ts-nav a:hover { opacity: .9; background: rgba(128, 128, 128, .1); }
+
 .ts-nav a.is-active {
   opacity: 1;
-  border-bottom-color: currentColor;
+  border-bottom-color: #2f7fd1;
+  border-radius: 5px 5px 0 0;
 }
 
-.ts-section { margin-top: 12px; }
+.ts-section { margin-top: 14px; }
 
 .ts-cards {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .ts-card {
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 8px 14px;
-  min-width: 118px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .05);
+  padding: 10px 16px;
+  min-width: 128px;
 }
 
-.ts-card-value { font-size: 20px; font-weight: 600; line-height: 1.1; }
-.ts-card-label { font-size: 12px; opacity: .7; margin-top: 2px; }
+.ts-card-value { font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
+.ts-card-label { font-size: 12px; opacity: .65; margin-top: 2px; }
 
 .ts-toolbar {
   display: flex;
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-  margin: 0 0 12px;
+  margin: 0 0 14px;
 }
+
+.ts-toolbar-spacer { margin-left: auto; }
+.ts-toolbar-clear { font-size: 12px; }
 
 .ts-input {
   flex: 1 1 320px;
   max-width: 520px;
   min-width: 220px;
-  padding: 5px 8px;
-  border: 1px solid rgba(128, 128, 128, .5);
-  border-radius: 4px;
-  background: transparent;
+  height: 30px;
+  padding: 4px 9px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .05);
   color: inherit;
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
 }
+
+.ts-search { flex: 1 1 260px; max-width: 420px; min-width: 180px; }
+
+.ts-input:focus,
+.ts-textarea:focus,
+.ts-input:focus-visible {
+  outline: 2px solid rgba(47, 127, 209, .45);
+  outline-offset: 1px;
+  border-color: rgba(47, 127, 209, .7);
+}
+
+.ts-input::placeholder { color: inherit; opacity: .45; }
 
 /* File picker: keep the native control but constrain it like other inputs. */
 .ts-file {
@@ -90,7 +117,23 @@
 }
 
 .ts-activity td { font-size: 12px; }
-.ts-activity th { font-size: 12px; }
+.ts-activity th { font-size: 11px; }
+
+/* The one clickable in the New template form: style the native picker's
+   button like the rest of the controls instead of leaving it to the browser. */
+.ts-file::file-selector-button {
+  margin-right: 10px;
+  padding: 3px 11px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .07);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ts-file::file-selector-button:hover { background: rgba(128, 128, 128, .16); }
 
 /* Buttons and button-shaped links must look identical: Download, Edit and
    Cancel are <a class="ts-btn">, and the browser's own anchor box (inline,
@@ -100,60 +143,120 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   box-sizing: border-box;
   min-height: 28px;
-  padding: 3px 9px;
-  border: 1px solid rgba(128, 128, 128, .5);
-  border-radius: 4px;
-  background: transparent;
+  padding: 3px 11px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .07);
   color: inherit;
+  font: inherit;
   font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
 }
 
-.ts-btn:hover:not([disabled]) { background: rgba(128, 128, 128, .15); }
+.ts-btn:hover:not([disabled]) {
+  background: rgba(128, 128, 128, .16);
+  border-color: rgba(128, 128, 128, .65);
+}
+
+.ts-btn:active:not([disabled]) { background: rgba(128, 128, 128, .24); }
+
+.ts-btn:focus-visible {
+  outline: 2px solid rgba(47, 127, 209, .55);
+  outline-offset: 1px;
+}
+
 .ts-btn[disabled] { opacity: .45; cursor: not-allowed; }
 
 .ts-btn-primary {
   border-color: #2f7fd1;
-  color: #2f7fd1;
-  font-weight: 600;
+  background: #2f7fd1;
+  color: #fff;
 }
 
-.ts-btn-danger { border-color: #c0392b; color: #c0392b; }
+.ts-btn-primary:hover:not([disabled]) {
+  background: #2a72bd;
+  border-color: #2a72bd;
+}
+
+.ts-btn-danger { border-color: rgba(192, 57, 43, .45); color: #c0392b; background: rgba(192, 57, 43, .06); }
+
+.ts-btn-danger:hover:not([disabled]) {
+  background: rgba(192, 57, 43, .14);
+  border-color: rgba(192, 57, 43, .7);
+}
+
+/* Confirm buttons in the dialog: filled, so the destructive choice is the
+   one the eye lands on. */
+.ts-btn-danger-solid {
+  border-color: #c0392b;
+  background: #c0392b;
+  color: #fff;
+}
+
+.ts-btn-danger-solid:hover:not([disabled]) {
+  background: #a93226;
+  border-color: #a93226;
+}
+
+/* Row actions sit in a table cell; a flex row keeps their heights equal and
+   the gaps even (margins on inline-blocks drifted once a button wrapped). */
+.ts-row-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
 
 .ts-link { color: #2f7fd1; text-decoration: none; }
 .ts-link:hover { text-decoration: underline; }
 
-.ts-table {
+/* A wide table scrolls inside its own box instead of forcing the whole page
+   to scroll sideways on a narrow window. */
+.ts-table-scroll {
   width: 100%;
-  border-collapse: collapse;
+  overflow-x: auto;
   margin: 4px 0 14px;
 }
 
+.ts-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+}
+
+.ts-table-list { min-width: 760px; }
+
 .ts-table th,
 .ts-table td {
-  border-bottom: 1px solid rgba(128, 128, 128, .28);
-  padding: 6px 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, .22);
+  padding: 8px 10px;
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .ts-table th {
-  font-size: 12px;
+  font-size: 11px;
   text-transform: uppercase;
-  letter-spacing: .03em;
-  opacity: .65;
+  letter-spacing: .04em;
+  opacity: .6;
   font-weight: 600;
+  padding-top: 4px;
+  padding-bottom: 6px;
 }
 
 .ts-table tbody tr:hover { background: rgba(128, 128, 128, .07); }
+.ts-table tbody tr:last-child th,
+.ts-table tbody tr:last-child td { border-bottom: none; }
 
 .ts-actions-col { text-align: right; white-space: nowrap; }
-.ts-actions-col .ts-btn { margin-left: 4px; }
 
 .ts-name { font-weight: 600; }
 .ts-muted { opacity: .65; font-size: 12px; }
@@ -163,12 +266,12 @@
 
 .ts-badge {
   display: inline-block;
-  padding: 0 6px;
+  padding: 0 8px;
   margin: 2px 4px 0 0;
-  border: 1px solid rgba(128, 128, 128, .5);
-  border-radius: 3px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 10px;
   font-size: 11px;
-  line-height: 1.7;
+  line-height: 1.6;
   opacity: .85;
 }
 
@@ -182,13 +285,16 @@
 
 .ts-note {
   border-left: 3px solid rgba(128, 128, 128, .5);
-  padding: 6px 10px;
+  border-radius: 0 4px 4px 0;
+  background: rgba(128, 128, 128, .06);
+  padding: 7px 12px;
   margin: 10px 0;
   font-size: 13px;
-  opacity: .9;
+  opacity: .95;
 }
 
-.ts-note-warn { border-left-color: #d08b1f; }
+.ts-note-warn { border-left-color: #d08b1f; background: rgba(208, 139, 31, .08); }
+.ts-note-ok { border-left-color: #2e9e5b; background: rgba(46, 158, 91, .08); }
 
 .ts-empty {
   border: 1px dashed rgba(128, 128, 128, .5);
@@ -201,9 +307,19 @@
 .ts-flash-error { color: #d9534f; font-weight: 600; }
 .ts-flash-ok { color: #2e9e5b; font-weight: 600; }
 
-.ts-title { margin: 4px 0 2px; font-size: 18px; }
-.ts-subtitle { margin: 18px 0 4px; font-size: 15px; }
-.ts-label { display: block; font-weight: 600; margin: 14px 0 2px; }
+.ts-title { margin: 2px 0 4px; font-size: 19px; letter-spacing: -.01em; }
+.ts-subtitle {
+  margin: 20px 0 6px;
+  font-size: 14px;
+  letter-spacing: .01em;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(128, 128, 128, .18);
+}
+.ts-label { display: block; font-weight: 600; margin: 14px 0 3px; font-size: 13px; }
+
+.ts-breadcrumb { margin: 0 0 8px; font-size: 12px; }
+.ts-breadcrumb .ts-link { opacity: .75; }
+.ts-breadcrumb .ts-link:hover { opacity: 1; }
 
 .ts-summary { max-width: 720px; }
 .ts-summary th { width: 130px; }
@@ -263,10 +379,11 @@
 
 /* Phase 2 field editor */
 .ts-fields {
-  margin: 14px 0 18px;
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 0 12px 12px;
+  margin: 16px 0 20px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  padding: 0 14px 14px;
+  background: rgba(128, 128, 128, .025);
 }
 
 .ts-fields > summary {
@@ -292,7 +409,8 @@
 
 .ts-field > span {
   font-size: 12px;
-  opacity: .8;
+  opacity: .7;
+  letter-spacing: .01em;
 }
 
 .ts-field-wide {
@@ -329,10 +447,17 @@
 }
 
 .ts-config {
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 0 10px 8px;
-  background: rgba(128, 128, 128, .04);
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  padding: 0 12px 10px;
+  background: rgba(128, 128, 128, .045);
+}
+
+.ts-config:hover { border-color: rgba(128, 128, 128, .45); }
+
+.ts-config[open] {
+  background: rgba(128, 128, 128, .065);
+  border-color: rgba(128, 128, 128, .45);
 }
 
 .ts-config > summary {
@@ -383,12 +508,9 @@
   min-height: 24px;
   height: 24px;
   padding: 0 6px;
+  border-radius: 4px;
   font-size: 12px;
   line-height: 1;
-}
-
-.ts-btn-danger {
-  color: #b3261e;
 }
 
 /* A grid rather than flex: equal tracks keep the eight attributes aligned
@@ -430,10 +552,19 @@
   padding-right: 2px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .ts-config-body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .ts-toolbar-spacer { display: none; }
+  .ts-toolbar .ts-btn-primary { margin-left: auto; }
+}
+
+@media (max-width: 520px) {
+  .ts-config-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ts-dialog-form { padding: 14px; }
 }
 
 .ts-config-removed {
@@ -447,18 +578,27 @@
   opacity: .75;
 }
 
-/* Preview: the XML Apply would write, plus the issues it would report. */
-.ts-preview {
-  flex-basis: 100%;
-  margin-top: 12px;
-  border: 1px solid rgba(128, 128, 128, .35);
-  border-radius: 6px;
-  padding: 8px 10px;
+/* Preview dialog. The XML Apply would write, plus the issues it would report.
+   A wide, height-capped box: a long Config list scrolls inside it instead of
+   stretching the page, and the dialog never grows past the viewport. */
+/* Two classes: the base .ts-dialog rule below is declared later in this file,
+   and at equal specificity it would win and clamp the preview to 460 px. */
+.ts-dialog.ts-dialog-wide {
+  width: min(920px, calc(100vw - 40px));
+  max-width: 920px;
+}
+
+.ts-preview-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(78vh, 780px);
 }
 
 .ts-preview-status {
-  margin: 0 0 6px;
+  margin: 0;
   font-weight: 600;
+  font-size: 13px;
 }
 
 .ts-preview-ok {
@@ -470,22 +610,38 @@
 }
 
 .ts-preview-issues {
-  margin: 0 0 8px;
+  margin: 0;
   padding-left: 20px;
   font-size: 12px;
+  opacity: .85;
+  max-height: 20vh;
+  overflow: auto;
+}
+
+.ts-preview-issues[hidden] {
+  display: none;
 }
 
 .ts-preview-xml {
   margin: 0;
-  max-height: 260px;
+  flex: 1 1 auto;
+  min-height: 140px;
   overflow: auto;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: pre;
-  background: rgba(128, 128, 128, .08);
-  border-radius: 4px;
-  padding: 8px;
+  tab-size: 2;
+  background: rgba(128, 128, 128, .1);
+  border: 1px solid rgba(128, 128, 128, .25);
+  border-radius: 5px;
+  padding: 10px;
+}
+
+.ts-preview-form .ts-actions {
+  margin: 2px 0 0;
+  justify-content: flex-end;
+  flex: 0 0 auto;
 }
 
 .ts-fields-form .ts-actions {
@@ -505,26 +661,29 @@
    variables Unraid defines. */
 .ts-dialog {
   border: 1px solid rgba(128, 128, 128, .45);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 0;
-  width: min(460px, calc(100% - 32px));
+  width: min(460px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   background: Canvas;
   color: CanvasText;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .32);
+  overflow: hidden;
 }
 
 .ts-dialog::backdrop {
-  background: rgba(0, 0, 0, .45);
+  background: rgba(0, 0, 0, .5);
 }
 
 .ts-dialog-form {
   margin: 0;
-  padding: 16px 18px;
+  padding: 18px 20px;
 }
 
 .ts-dialog-title {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   font-size: 15px;
+  letter-spacing: -.01em;
 }
 
 .ts-dialog-body {

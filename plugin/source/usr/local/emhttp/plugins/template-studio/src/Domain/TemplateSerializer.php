@@ -31,6 +31,41 @@ final class TemplateSerializer
     }
 
     /**
+     * Serialise with one element per line and two-space indentation.
+     *
+     * Field edits append and move nodes, so the retained DOM has no whitespace
+     * text nodes where the new element landed: the old output put every
+     * <Config> on the same line as its neighbour and was painful to read in the
+     * source editor or a diff. Re-parsing with preserveWhiteSpace off drops the
+     * indentation-only text nodes, and formatOutput re-indents everything.
+     *
+     * Only whitespace-only nodes are dropped, so element text (descriptions,
+     * ExtraParams, unknown vendor content), comments and PIs survive intact.
+     * Whitespace inside a text node is never touched. If the round trip fails
+     * for any reason the unformatted bytes are returned instead: readable
+     * output is a nicety, never a reason to refuse a save.
+     */
+    public static function toXmlFormatted(TemplateDocument $doc): string
+    {
+        $raw = self::toXml($doc);
+
+        $formatted = new \DOMDocument('1.0', 'UTF-8');
+        $formatted->preserveWhiteSpace = false;
+        $formatted->formatOutput = true;
+
+        $previous = libxml_use_internal_errors(true);
+        $ok = $formatted->loadXML($raw, LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+        if (!$ok) {
+            return $raw;
+        }
+
+        $xml = $formatted->saveXML();
+        return is_string($xml) && trim($xml) !== '' ? $xml : $raw;
+    }
+
+    /**
      * Replace (or create) a direct child text element of <Container>.
      * Setting textContent discards that element's children only — this is an
      * explicit single-field edit, not a document rewrite.

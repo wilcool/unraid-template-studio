@@ -7,14 +7,18 @@ Single menu entry, three server-rendered views:
 | View | URL | Contents |
 | --- | --- | --- |
 | Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore; malformed files open as raw source for repair |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore and Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
 Progressive enhancement: list, summary, activity, XML and the fields form
-render without JavaScript; save, create, duplicate, delete, restore, apply,
-preview and field reordering require it (and CSRF).
+render without JavaScript; save, create, duplicate, delete, restore,
+deletebackup, apply, preview and field reordering require it (and CSRF).
+Successful mutations return to the list with a notice banner
+(`?view=list&notice=saved|applied|restored`) instead of reloading in place.
+The plugin installs a 128×128 PNG icon that both `.page` headers and the
+`.plg` reference, so the Plugins row and Tools card are branded.
 
 Not built: drag-and-drop ordering, undo/redo, CodeMirror-class source
 editing, ZIP export, multi-select batch actions, and the read-only form
@@ -133,9 +137,12 @@ a preview; only native Unraid Docker Manager can confirm final rendering
 and behavior.
 
 Implemented so far: the field editor's Preview button asks the server for the
-XML `apply` would write (dry run, no backup, no write) and shows the result
-with its validation errors and warnings. That previews the file, not the
-Unraid form; the form approximation above is not built.
+XML `apply` would write (dry run, no backup, no write) and opens it in a
+native `<dialog>` rendered at the page shell — it cannot sit inside the
+editor's own `<form>`. The dialog is capped at 920 px, shows the indented XML
+with its validation status and warnings, and offers Apply and Close. Both
+Preview and Apply use the same pretty-printed serialisation, so the file
+shown is exactly the file written; the form approximation above is not built.
 
 ## 8. Save behavior
 
@@ -145,6 +152,12 @@ Conflict
 Save must not proceed if XML is malformed. Semantic warnings may be
 allowed according to the selected validation profile. Show a diff or
 summary before overwriting when useful.
+
+Implemented: a successful Save navigates back to the template list with a
+"saved" notice; Apply, Restore and backup deletion use the same notice
+banner (`applied`, `restored`). Preview (§7) is the dry-run summary before an
+Apply — it reports `changed` against the normalised, indented serialisation,
+so a file that was only re-indented is not reported as a change.
 
 ## 9. Masked fields
 

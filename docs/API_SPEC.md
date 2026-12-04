@@ -21,8 +21,8 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   plugin's own header first, then the field (for direct/CLI calls).
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
-- Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`
-  (`POST` only).
+- Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
+  `deletebackup` (`POST` only).
 - Extra: `validate` (`POST`, returns validation instead of saving) and
   `preview` (`POST`, returns the XML `apply` would write, plus its
   validation, without writing or backing up).
@@ -58,7 +58,15 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - `preview` validates a fresh parse of the produced bytes — the same check
   `save` performs — so it cannot promise a write that would be refused. It
   returns `xml`, `valid`, `errors`, `warnings`, `changed` and the current
-  `revision`; it creates no backup and changes no file.
+  `revision`; it creates no backup and changes no file. `xml` is the indented
+  form `apply` writes, and `changed` compares against that same normalised
+  serialisation, not the raw bytes on flash — otherwise a file that was only
+  re-indented would report a change that did not happen.
+- `deletebackup` removes one version: `id`, `backup` and `confirmed` (same
+  values as `delete`). No revision is involved because the template file is
+  not touched. The template must still exist, so the newest backup of a
+  deleted template — the thing that makes it recoverable — cannot be dropped
+  through this action, and the response echoes the remaining `backups`.
 
 Implemented: every endpoint above except ZIP export, diff and settings.
 XML import is a UI flow (file picker reads locally, then `create` validates
@@ -177,6 +185,12 @@ Create a manual backup.
 ### POST /templates/{id}/backups/{backupId}/restore
 
 Restore a backup after creating a snapshot of the current version.
+
+### POST /templates/{id}/backups/{backupId}/delete
+
+Delete one backup version (`deletebackup`). Requires `confirmed=1`; the
+template file is untouched, and only a template that still exists may lose a
+version.
 
 ### GET /templates/{id}/diff/{backupId}
 

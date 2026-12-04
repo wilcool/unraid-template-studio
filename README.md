@@ -20,16 +20,19 @@ template roots, create from a starter or an imported `.xml`, edit the XML source
 with backup and revision checks, duplicate (including system templates),
 download, delete with a recoverable backup, restore, and review recent
 operations. Deleting a template keeps its backup, and the list view offers a
-"Deleted templates" panel that puts it back. Backed by 473 automated
-assertions plus 159 assertions run on the server itself, and a 14-action
-JSON API with CSRF on `api.php` (the page URL is HTML only: Unraid's layout
-wraps anything a page body echoes).
+"Deleted templates" panel that puts it back. Backed by 514 automated
+assertions plus 173 run on the server itself, and a 15-action JSON API
+(including `deletebackup`) with CSRF on `api.php` (the page URL is HTML only:
+Unraid's layout wraps anything a page body echoes).
 
 Phase 2 adds a field editor beside the source editor: metadata inputs and one
 card per Config entry (Type, Target, Mode, Default, Description, Display,
 Required, Mask), move up/down ordering, add (a new entry is an ordinary card
-appended after the last one) and remove entries, and a Preview
-that shows the XML that Apply would write without writing it. The browser
+appended after the last one) and remove entries, and a Preview that opens in a
+width-capped dialog with the indented XML Apply would write, without writing
+it. Apply writes that same formatted XML; a successful Save returns to the
+list with a notice. Individual backup versions can be deleted, and the plugin
+installs its own icon for the Plugins row and the Tools card. The browser
 sends a change set, never XML, so the server still edits the retained DOM and
 unknown content survives.
 
@@ -38,9 +41,12 @@ form preview, ZIP import/export, diff, batch operations, settings.
 
 On-device status: install, upgrade and uninstall verified on 7.4.1; CSRF
 verified end-to-end against the real WebGUI token; page rendering verified
-through Unraid's own build_pages() and eval pipeline. Not yet verified: a
-logged-in browser click-through, the Add Container selector, and browsers
-other than the one used for the render checks.
+through Unraid's own build_pages() and eval pipeline; `api.php` list/export
+and preview/apply verified over real HTTP, and the field editor's add →
+preview → apply flow exercised against the rendered page in headless Chrome.
+Not yet verified: a logged-in browser click-through by a human, the Add
+Container selector, and browsers other than the one used for the render
+checks.
 
 ## Repository layout
 

@@ -45,7 +45,12 @@ ok('the page is registered in $site', isset($site['TemplateStudio']));
 $page = $site['TemplateStudio'] ?? [];
 ok('the page belongs to the group page, not Tools directly', ($page['Menu'] ?? '') === 'TemplateStudioGroup', (string)($page['Menu'] ?? ''));
 ok('Title is Templates', ($page['Title'] ?? '') === 'Templates', (string)($page['Title'] ?? ''));
-ok('Icon is set', ($page['Icon'] ?? '') === 'cog', (string)($page['Icon'] ?? ''));
+// A PNG icon (not a Font Awesome name) is what the plugin list and the Tools
+// card both look for; without it Unraid shows the generic puzzle piece.
+ok('Icon is the shipped png', ($page['Icon'] ?? '') === 'template-studio.png', (string)($page['Icon'] ?? ''));
+ok('the icon file exists where process_icon looks', is_file('/usr/local/emhttp/plugins/template-studio/images/template-studio.png'));
+$groupIcon = $site['TemplateStudioGroup']['Icon'] ?? '';
+ok('the Tools card uses the png too', $groupIcon === 'template-studio.png', $groupIcon);
 ok('the body was split off the header', str_contains((string)($page['text'] ?? ''), 'bootstrap.php'));
 ok('root points at the plugin dir', ($page['root'] ?? '') === 'plugins/template-studio', (string)($page['root'] ?? ''));
 

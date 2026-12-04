@@ -90,6 +90,7 @@ final class PageView
         }
 
         $html  = '<section class="ts-section">';
+        $html .= self::noticeBanner($get);
         $html .= '<div class="ts-cards">';
         foreach ([
             ['Templates', (string)count($rows)],
@@ -104,10 +105,11 @@ final class PageView
 
         $html .= '<form class="ts-toolbar" method="get" action="">'
             . '<input type="hidden" name="view" value="list">'
-            . '<input class="ts-input" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
+            . '<input class="ts-input ts-search" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($search !== '' ? '<a class="ts-link" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
-            . ($csrf !== null ? '<a class="ts-btn" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
+            . ($search !== '' ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . '<span class="ts-toolbar-spacer"></span>'
+            . ($csrf !== null ? '<a class="ts-btn ts-btn-primary" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
             . '</form>';
 
         if ($counts['shadowed'] > 0) {
@@ -120,7 +122,7 @@ final class PageView
                 . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
                 . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
-            $html .= '<table class="ts-table"><thead><tr>'
+            $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
@@ -128,7 +130,7 @@ final class PageView
             foreach ($rows as $row) {
                 $html .= self::listRow($row, $csrf);
             }
-            $html .= '</tbody></table>';
+            $html .= '</tbody></table></div>';
         }
 
         $html .= self::recoveryPanel($backup, $catalog, $csrf);
@@ -156,7 +158,7 @@ final class PageView
 
         $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
         $html = '<h3 class="ts-subtitle">Deleted templates · restorable from backup</h3>'
-            . '<table class="ts-table ts-recovery"><thead><tr>'
+            . '<div class="ts-table-scroll"><table class="ts-table ts-recovery"><thead><tr>'
             . '<th>Template</th><th>Versions</th><th>Newest backup</th><th>Size</th><th class="ts-actions-col">Actions</th>'
             . '</tr></thead><tbody>';
         foreach ($rows as $row) {
@@ -178,7 +180,7 @@ final class PageView
                 . '<td class="ts-actions-col">' . $actions . '</td>'
                 . '</tr>';
         }
-        return $html . '</tbody></table>'
+        return $html . '</tbody></table></div>'
             . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
     }
 
@@ -190,7 +192,7 @@ final class PageView
         }
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
-            . '<table class="ts-table ts-activity"><thead><tr>'
+            . '<div class="ts-table-scroll"><table class="ts-table ts-activity"><thead><tr>'
             . '<th>Time</th><th>Action</th><th>Template</th><th>Details</th>'
             . '</tr></thead><tbody>';
         foreach ($entries as $entry) {
@@ -207,7 +209,7 @@ final class PageView
                 . '<td class="ts-muted ts-wrap">' . self::esc(implode(' · ', $details)) . '</td>'
                 . '</tr>';
         }
-        return $html . '</tbody></table>';
+        return $html . '</tbody></table></div>';
     }
 
     private static function listRow(array $row, ?string $csrf): string
@@ -253,7 +255,7 @@ final class PageView
             . '<td>' . (int)$row['configCount'] . '</td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc($status) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
-            . '<td class="ts-actions-col">' . $actions . '</td>'
+            . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
             . '</tr>';
     }
 
@@ -294,7 +296,8 @@ final class PageView
         $readonly = $writable ? '' : ' readonly';
 
         $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
+        $html .= '<p class="ts-breadcrumb"><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
+        $html .= self::noticeBanner($get);
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
             . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
             . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
@@ -353,16 +356,25 @@ final class PageView
         if ($backups === []) {
             $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
         } else {
-            $html .= '<table class="ts-table"><thead><tr><th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+            $html .= '<p class="ts-muted">Newest first. Retention keeps the last '
+                . (int)Config::BACKUP_VERSIONS_PER_TEMPLATE . ' versions; delete one to free flash space sooner.</p>';
+            $html .= '<div class="ts-table-scroll"><table class="ts-table"><thead><tr>'
+                . '<th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
             foreach ($backups as $item) {
-                $html .= '<tr><td class="ts-mono">' . self::esc((string)$item['name']) . '</td>'
-                    . '<td>' . self::esc(self::bytes((int)$item['size'])) . '</td>'
+                $html .= '<tr><td class="ts-mono ts-wrap">' . self::esc((string)$item['name']) . '</td>'
+                    . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$item['size'])) . '</td>'
                     . '<td class="ts-nowrap">' . self::esc(date('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
-                    . '<td class="ts-actions-col"><button class="ts-btn" type="button" data-action="restore"'
-                    . ' data-id="' . self::esc($id) . '"'
-                    . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button></td></tr>';
+                    . '<td class="ts-actions-col"><div class="ts-row-actions">'
+                        . '<button class="ts-btn" type="button" data-action="restore"'
+                        . ' data-id="' . self::esc($id) . '"'
+                        . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button>'
+                        . '<button class="ts-btn ts-btn-danger" type="button" data-action="deletebackup"'
+                        . ' data-id="' . self::esc($id) . '"'
+                        . ' data-backup="' . self::esc((string)$item['name']) . '"'
+                        . ' data-name="' . self::esc((string)$entry['name']) . '"' . $disabled . '>Delete</button>'
+                    . '</div></td></tr>';
             }
-            $html .= '</tbody></table>';
+            $html .= '</tbody></table></div>';
         }
 
         $html .= '</section>';
@@ -514,9 +526,8 @@ final class PageView
             . '<div class="ts-actions">'
             . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
-            . '<span class="ts-muted">Preview validates without writing. Apply saves through the same backup and revision checks as the XML editor.</span>'
+            . '<span class="ts-muted">Preview opens the XML Apply would write, without saving. Apply goes through the same backup and revision checks as the XML editor.</span>'
             . '</div>'
-            . '<div id="ts-preview" class="ts-preview" hidden></div>'
             . '</form></details>';
 
         return $html;
@@ -674,6 +685,7 @@ final class PageView
         $html .= '<noscript><p class="ts-note ts-note-warn">JavaScript is disabled. The list and XML source are visible, but saving, duplicating and deleting require JavaScript.</p></noscript>';
         $html .= $body;
         $html .= self::confirmDialog();
+        $html .= self::previewDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -719,6 +731,51 @@ final class PageView
             . '<button class="ts-btn ts-btn-primary" value="ok" data-dialog-ok>Confirm</button>'
             . '</div>'
             . '</form></dialog>';
+    }
+
+    /**
+     * Preview dialog.
+     *
+     * Lives in the shell rather than inside the fields form because a second
+     * <form> cannot be nested in the first one: the browser would silently drop
+     * it. Same native <dialog> mechanism as the confirmation, so it is in-page,
+     * themed and dismissible with Escape; the width is capped so a long Config
+     * list scrolls inside the box instead of stretching the window.
+     */
+    private static function previewDialog(): string
+    {
+        return '<dialog id="ts-preview-dialog" class="ts-dialog ts-dialog-wide">'
+            . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
+            . '<h3 class="ts-dialog-title">Preview · nothing is written</h3>'
+            . '<p class="ts-dialog-body ts-preview-status" data-preview-status></p>'
+            . '<ul class="ts-preview-issues" data-preview-issues hidden></ul>'
+            . '<pre class="ts-preview-xml" data-preview-xml></pre>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
+            . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
+            . '</div>'
+            . '</form></dialog>';
+    }
+
+    /**
+     * One-shot banner for the view a mutation landed on.
+     *
+     * Only known keys are rendered, and the text is fixed: the query string is
+     * user input, so it never reaches the HTML directly.
+     */
+    private static function noticeBanner(array $get): string
+    {
+        $messages = [
+            'saved'         => 'Saved. The previous version is kept under Backups.',
+            'applied'       => 'Fields saved. The previous version is kept under Backups.',
+            'restored'      => 'Backup restored. The version it replaced was backed up first.',
+            'backupdeleted' => 'Backup deleted. The template itself was not touched.',
+        ];
+        $notice = (string)($get['notice'] ?? '');
+        if (!isset($messages[$notice])) {
+            return '';
+        }
+        return '<p class="ts-note ts-note-ok" role="status">' . self::esc($messages[$notice]) . '</p>';
     }
 
     /* ---------- helpers ---------- */

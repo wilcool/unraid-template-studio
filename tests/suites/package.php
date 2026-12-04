@@ -53,13 +53,23 @@ TsTest::ok('the remove block keeps the flash state directory', !(bool)preg_match
 
 $embedded = substr_count($plg, '<FILE Name=');
 $sourceFiles = 0;
+$binaryFiles = 0;
 $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator('plugin/source', FilesystemIterator::SKIP_DOTS));
 foreach ($iterator as $file) {
-    if ($file->isFile()) {
-        $sourceFiles++;
+    if (!$file->isFile()) {
+        continue;
     }
+    // A PNG cannot ride in CDATA (XML 1.0 forbids its control bytes); the icon
+    // is installed from a base64 Run block instead.
+    if (strtolower($file->getExtension()) === 'png') {
+        $binaryFiles++;
+        continue;
+    }
+    $sourceFiles++;
 }
-TsTest::eq('every source file is embedded in the plg', $sourceFiles, $embedded);
+TsTest::eq('every text source file is embedded in the plg', $sourceFiles, $embedded);
+TsTest::ok('the binary icon is installed by its own block', $binaryFiles === 1
+    && str_contains($plg, 'base64 -d > /usr/local/emhttp/plugins/template-studio/images/template-studio.png'));
 
 TsTest::ok('the plg has no CDATA terminator inside embedded files', !str_contains($plg, ']]></INLINE>]]'));
 
@@ -87,6 +97,7 @@ TsTest::section('packaging: internal links are absolute');
 $uiPath = 'plugin/source/usr/local/emhttp/plugins/template-studio/src/Ui/PageView.php';
 $ui = (string)file_get_contents($uiPath);
 $js = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
+$css = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
 $config = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Config.php');
 
 TsTest::ok('no query-only href is emitted', !preg_match('/href="\?/', $ui));
@@ -121,6 +132,23 @@ TsTest::ok('the endpoint reads that header first', str_contains($csrf, 'HTTP_X_T
 TsTest::ok('the download link uses the API path', str_contains($ui, 'Config::API_PATH . \'?action=export'));
 
 /*
+ * The plugin row and the Tools card both fall back to a generic icon unless
+ * the .plg names a PNG that exists at plugins/<name>/images/<icon>. The list
+ * showed the default puzzle piece with no icon attribute at all.
+ */
+TsTest::section('packaging: plugin icon');
+
+TsTest::ok('the plg names a png icon', (bool)preg_match('/<PLUGIN[^>]*icon="template-studio\.png"/s', $plg));
+TsTest::ok('the icon ships with the plugin', is_file('plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png'));
+TsTest::ok('the Tools card uses the same icon', str_contains(
+    (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/TemplateStudioGroup.page'),
+    'Icon="template-studio.png"'
+));
+$png = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png');
+TsTest::ok('the icon is a real PNG at 128x128', str_starts_with($png, "\x89PNG\r\n\x1a\n")
+    && str_contains($png, "IHDR") && substr($png, 16, 8) === pack('N2', 128, 128));
+
+/*
  * Times are stored as UTC ISO-8601 and displayed in the server's timezone.
  * Rendering the stored string with a literal " UTC" suffix showed the wrong
  * clock on every server that is not set to UTC, which is nearly all of them.
@@ -139,5 +167,13 @@ TsTest::eq('the plg launch target is the page path without a space', 'Tools/Temp
 TsTest::section('packaging: confirmations stay in the page');
 
 TsTest::ok('no browser confirm() is used', !str_contains($js, 'window.confirm'));
+TsTest::ok('new entries are sent as attribute objects', str_contains($js, 'entries.push({ attributes: attributes })'));
+TsTest::ok('apply and restore report through a notice instead of a reload', str_contains($js, 'notice=applied')
+    && str_contains($js, 'notice=restored'));
+TsTest::ok('save returns to the list', str_contains($js, "go('?view=list&notice=saved')"));
+TsTest::ok('the preview dialog is width-capped', str_contains($css, '.ts-dialog-wide')
+    && str_contains($css, 'max-width: 920px'));
+TsTest::ok('the preview dialog ships its own form', str_contains($ui, 'data-preview-apply')
+    && str_contains($ui, 'data-preview-close'));
 TsTest::ok('the shell renders an in-page dialog', str_contains($ui, 'id="ts-dialog"'));
 TsTest::ok('the dialog uses a method="dialog" form', str_contains($ui, 'method="dialog"'));

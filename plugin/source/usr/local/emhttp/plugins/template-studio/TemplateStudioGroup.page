@@ -1,7 +1,7 @@
 Menu="Tools"
 Type="menu"
 Title="Template Studio"
-Icon="cog"
+Icon="template-studio.png"
 Tag="fa-cog"
 Markdown="false"
 ---

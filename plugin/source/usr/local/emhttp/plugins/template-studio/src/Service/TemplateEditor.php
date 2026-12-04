@@ -136,7 +136,11 @@ final class TemplateEditor
             $this->reorder($doc, $order, $nodes, $removed);
         }
 
-        return TemplateSerializer::toXml($doc);
+        // An edit always writes through this editor, so this is the one place
+        // that can promise a readable file: a new <Config> appended to an
+        // unformatted document used to land on the same line as the previous
+        // one, which made every Apply produce a wall of text.
+        return TemplateSerializer::toXmlFormatted($doc);
     }
 
     /* ------------------------------------------------------------------ */

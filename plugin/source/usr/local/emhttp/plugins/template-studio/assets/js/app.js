@@ -61,7 +61,7 @@
       dlg.querySelector('[data-dialog-body]').textContent = options.body || '';
       var ok = dlg.querySelector('[data-dialog-ok]');
       ok.textContent = options.confirmText || 'Confirm';
-      ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger' : 'ts-btn-primary');
+      ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger-solid' : 'ts-btn-primary');
       dlg.returnValue = 'cancel';
       dlg.addEventListener('close', function once() {
         dlg.removeEventListener('close', once);
@@ -193,17 +193,24 @@
     return payload;
   }
 
-  /** Config cards added in the browser, in the order they appear. */
+  /**
+   * Config cards added in the browser, in the order they appear.
+   *
+   * Each card is sent as `{attributes: {...}}`, which is what the server's
+   * editor expects. Sending the attributes at the top level produced
+   * "A new Config needs a Name and a Target" for a card that had both: the
+   * server read `entry.attributes` and found nothing.
+   */
   function newEntries(form) {
     var entries = [];
     Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), function (card) {
-      var entry = {};
+      var attributes = {};
       Array.prototype.forEach.call(card.querySelectorAll('[data-new]'), function (input) {
         if (input.value !== '') {
-          entry[input.getAttribute('data-new')] = input.value;
+          attributes[input.getAttribute('data-new')] = input.value;
         }
       });
-      entries.push(entry);
+      entries.push({ attributes: attributes });
     });
     return entries;
   }
@@ -275,13 +282,16 @@
       setFlash('Nothing changed.');
       return;
     }
-    request('apply', params, function (data) {
-      setFlash('Fields saved. Previous version backed up as ' + (data.backup || '') + '.', 'ok');
-      window.location.reload();
+    request('apply', params, function () {
+      // Reload through the edit view instead of location.reload(): a reload
+      // drops the flash, so a successful Apply looked like a no-op.
+      go('?view=edit&id=' + encodeURIComponent(params.id) + '&notice=applied');
     });
   }
 
-  // Dry run: no backup, no write. Shows the XML that Apply would produce.
+  // Dry run: no backup, no write. The XML Apply would produce is shown in a
+  // dialog, not inline: a long Config list pushed the buttons off screen and
+  // made the page jump.
   function previewFields() {
     var form = document.getElementById('ts-fields');
     var params = fieldsRequest('preview');
@@ -291,43 +301,45 @@
     if (!newEntriesValid(form)) {
       return;
     }
-    var panel = document.getElementById('ts-preview');
+    var dlg = document.getElementById('ts-preview-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the preview dialog.', 'error');
+      return;
+    }
     setFlash('Building a preview…');
     request('preview', params, function (data) {
-      if (!panel) {
-        return;
-      }
-      panel.textContent = '';
-      var status = document.createElement('p');
-      status.className = 'ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
-      status.textContent = data.valid ? 'Valid' : 'Not valid — Apply would be refused';
+      var status = dlg.querySelector('[data-preview-status]');
+      status.className = 'ts-dialog-body ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
+      status.textContent = data.valid
+        ? 'Valid — Apply fields would write this.'
+        : 'Not valid — Apply fields would be refused.';
       if (!data.changed) {
-        status.textContent += ' · no changes';
-      }
-      panel.appendChild(status);
-
-      var issues = (data.errors || []).concat(data.warnings || []);
-      if (issues.length) {
-        var list = document.createElement('ul');
-        list.className = 'ts-preview-issues';
-        issues.forEach(function (issue) {
-          var item = document.createElement('li');
-          item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
-          list.appendChild(item);
-        });
-        panel.appendChild(list);
+        status.textContent += ' No changes since the file on flash.';
       }
 
-      var pre = document.createElement('pre');
-      pre.className = 'ts-preview-xml';
-      pre.textContent = data.xml || '';
-      panel.appendChild(pre);
-      panel.hidden = false;
-      // The panel opens below the buttons; bring it into view so the click has
-      // a visible effect even when the form is scrolled.
-      if (panel.scrollIntoView) {
-        panel.scrollIntoView({ block: 'nearest' });
-      }
+      var issues = dlg.querySelector('[data-preview-issues]');
+      issues.textContent = '';
+      var list = (data.errors || []).concat(data.warnings || []);
+      list.forEach(function (issue) {
+        var item = document.createElement('li');
+        item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        issues.appendChild(item);
+      });
+      issues.hidden = list.length === 0;
+
+      dlg.querySelector('[data-preview-xml]').textContent = data.xml || '';
+      // Applying an unchanged or invalid document is either pointless or
+      // refused, so do not offer it.
+      dlg.querySelector('[data-preview-apply]').disabled = !data.valid || !data.changed;
+
+      dlg.returnValue = 'close';
+      dlg.addEventListener('close', function once() {
+        dlg.removeEventListener('close', once);
+        if (dlg.returnValue === 'apply') {
+          applyFields();
+        }
+      });
+      dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
     });
   }
@@ -425,19 +437,10 @@
       return;
     }
     setFlash('Saving…');
-    request('save', params, function (data) {
-      var form = document.getElementById('ts-editor');
-      if (form && data.revision) {
-        form.elements.revision.value = data.revision;
-      }
-      var message = 'Saved.';
-      if (data.backup) {
-        message += ' Previous version backed up as ' + data.backup + '.';
-      }
-      if (data.warnings && data.warnings.length) {
-        message += ' ' + data.warnings.length + ' warning(s).';
-      }
-      setFlash(message, 'ok');
+    request('save', params, function () {
+      // Save leaves the source editor for the list, matching what a file-backed
+      // editor does: the write is done, and the row now carries the revision.
+      go('?view=list&notice=saved');
     });
   }
 
@@ -663,11 +666,39 @@
         request('restore', {
           id: button.getAttribute('data-id'),
           backup: backup
-        }, function (data) {
-          setFlash(recovered
-            ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
-            : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
-          window.location.reload();
+        }, function () {
+          // Reloading the same document used to drop the message, so a restore
+          // looked like nothing happened.
+          if (recovered) {
+            go('?view=list&notice=restored');
+          } else {
+            go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=restored');
+          }
+        });
+      });
+      return;
+    }
+    if (action === 'deletebackup') {
+      var backupName = button.getAttribute('data-backup') || '';
+      var templateName = button.getAttribute('data-name') || 'the template';
+      button.disabled = true;
+      confirmDialog({
+        title: 'Delete this backup?',
+        body: backupName + ' will be removed from flash. ' + templateName
+          + ' itself is not touched, and the other versions stay.',
+        confirmText: 'Delete backup',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('deletebackup', {
+          id: button.getAttribute('data-id'),
+          backup: backupName,
+          confirmed: '1'
+        }, function () {
+          go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=backupdeleted');
         });
       });
     }

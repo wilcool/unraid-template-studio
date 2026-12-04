@@ -2,7 +2,8 @@
 
 Date: 2026-12-05
 Server: `192.168.2.6` (hostname `Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli)
-Plugin build: local `.plg`, 29 files embedded, installed with `plugin install`
+Plugin build: local `.plg`, 29 files embedded plus a base64-installed PNG
+icon, installed with `plugin install`
 
 This document replaces the earlier "pending on-device checks" placeholders. It
 records only what was actually executed on the server, and separates it from
@@ -17,12 +18,14 @@ a working copy:
 | Harness | Scope | Result |
 | --- | --- | --- |
 | `ts-devtest.php` | services + UI render on real `/boot` paths | 68 / 68 |
-| `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline, plus the Tools card group | 28 / 28 |
+| `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline, plus the Tools card group and the installed icon | 30 / 30 |
 | `ts-webgui-json.php` | `api.php` returns JSON; the page does not, and points the script at the API | 5 + 4 |
 | `ts-csrf.php` | `Api\Endpoint` with the real `var.ini` token | 14 / 14 |
-| `ts-phase2.php` | field editor: apply, preview, ordering, add, UI render | 40 / 40 |
+| `ts-phase2.php` | field editor: apply, preview, ordering, add, indented XML, backup deletion, UI render | 52 / 52 |
 
-Total: **159 assertions, 0 failures.**
+Total: **173 assertions, 0 failures** (68 + 30 + 52 + 14 + 5 + 4). An
+earlier pass in the same day recorded 159; the extra 14 are this round's
+checks for the dialog, formatted XML, `deletebackup` and the icon.
 
 ### Over-the-wire check (the part harnesses cannot see)
 
@@ -43,6 +46,36 @@ deleted afterwards:
 - `POST create`, `preview` and `apply` over HTTP: a template with one `<Config>`
   plus two entries in the `add` group ended up with all three in file order
   (`Data`, `WebUI`, `Config`), then was deleted again.
+- This round repeated the wire check against the browser-shaped payload:
+  `preview` with two new entries wrapped as
+  `[{attributes:{…}},{attributes:{…}}]` returned `200` with indented XML
+  (no more `INVALID_REQUEST`), and `apply` wrote the same formatted bytes.
+  `list` answered `200 application/json` and `export` still carried
+  `Content-Disposition: attachment`. The session and the probe template were
+  deleted afterwards; the 20 pre-existing user templates stayed untouched.
+
+### Browser probe (headless Chrome on the rendered edit page)
+
+The full WebGUI page cannot be loaded headlessly (its own scripts terminate
+the renderer), so the `#ts-app` fragment with its inlined CSS/JS was extracted
+from a real authenticated `GET` and driven with `chrome --headless
+--virtual-time-budget --dump-dom`. All 20 checks passed:
+
+- two "Add an entry" clicks produce two ordinary cards appended after the
+  last existing entry;
+- Preview opens a `<dialog>` (not an inline panel), shows the returned XML and
+  a valid status, and is width-capped (measured 716 px in an 800 px viewport,
+  i.e. `min(920px, 100vw - 40px)`);
+- Preview posts to `api.php` and the captured payload carries both new
+  entries as `{attributes:{…}}` objects — the exact shape that had failed;
+- the backup list exposes two `deletebackup` buttons with an in-page
+  confirmation;
+- Download / New Template / Edit / Cancel share the same 28 px button box and
+  the primary action is filled.
+
+This closes the "field editor never clicked in a browser" gap from the
+previous pass for these interactions; it is still a scripted probe, not a
+human click-through in a logged-in session.
 
 ### Functional coverage (`ts-devtest.php`)
 
@@ -71,11 +104,14 @@ deleted afterwards:
 ### Platform coverage (`ts-webgui.php`, `ts-webgui-json.php`, `ts-csrf.php`)
 
 - `build_pages('plugins/template-studio/*.page')` registers the page with
-  `Menu="Tools"`, `Title="Template Studio"`, `Icon="cog"`.
+  `Menu="Tools"`, `Title="Template Studio"`, `Icon="template-studio.png"`;
+  the base64-installed PNG is present at
+  `plugins/template-studio/images/template-studio.png`.
 - The body survives Unraid's Markdown pass and evals into real HTML with the
   live `$var['csrf_token']` embedded, inline CSS/JS present, no PHP notice.
-- `?format=json` and `api.php` both return a valid envelope from a clean
-  process; neither exposes a filesystem path.
+- `api.php` returns a valid JSON envelope from a clean process; the page URL
+  is HTML-only and hands `Config::API_PATH` to the script. Neither exposes a
+  filesystem path.
 - CSRF: missing token → `401`, wrong token → `401`, header-only token → `401`,
   no file written in any of those cases; the real form-field token → `200` and
   the file is created. A mutation over `GET` is refused. Reads work without a
@@ -97,6 +133,23 @@ deleted afterwards:
   `data-config-entry` per entry, move up/down controls, all eight documented
   attributes (Type, Target, Mode, Default, Description, Display, Required,
   Mask) and the add-an-entry block, with no PHP notice.
+
+Added in this round (`ts-phase2.php` 40 → 52, `ts-webgui.php` 28 → 30):
+
+- **Formatted XML**: `apply` and `preview` return indented serialisation;
+  `preview.changed` compares against that same normalised form, so a
+  re-indent-only file is not reported as a change.
+- **Backup deletion**: `deletebackup` refuses a missing `confirmed`, a
+  path-like backup name and a deleted template; with confirmation it removes
+  exactly one version, leaves the template file byte-identical, and returns
+  the remaining list.
+- **Preview dialog**: the shell renders `id="ts-preview-dialog"` with its own
+  `method="dialog"` form, the wide rule wins over the base `.ts-dialog`, and
+  `save` returns to `?view=list&notice=saved`.
+- **New-entry payload**: `add` entries are `{attributes:{…}}`, so two new
+  cards no longer trigger `INVALID_REQUEST` on Preview.
+- **Icon**: the `.plg`, both `.page` headers and the installed PNG agree on
+  `template-studio.png`, and the file is a real 128×128 PNG.
 
 ### Lifecycle
 
@@ -130,6 +183,12 @@ deleted afterwards:
 | 17 | **Download / Edit / Cancel looked wrong.** They are `<a class="ts-btn">` and the anchor's own box (inline, content-box, baseline-aligned) did not match a `<button>`'s, so heights and text position differed. | A screenshot-free DOM test sees the same classes on both; only computed layout shows the difference. |
 | 18 | **Every displayed time was labelled UTC.** The stored ISO string was printed verbatim with a " UTC" suffix, so on a server set to Asia/Shanghai every row was 8 hours off. | Unit tests ran on a host whose timezone made the output look plausible; the audit log is stored in UTC by design, and storing was confused with displaying. |
 | 19 | **"Add to list" then Apply added only the last entry** (follow-on of 12): the queue was rendered but the payload read the four draft inputs instead of the queue. | Same as 12. Replaced by the clone-a-card design: `add` is read from the cards, so N cards mean N entries. |
+| 20 | **Backups had no delete.** The backup list offered Restore only; a version once created could never be removed from the UI. | A functional gap, not a rendering bug: no off-device test asks for a delete affordance. Added the POST-only `deletebackup` action with `confirmed`, a safe backup name and a "template must still exist" rule, so the newest backup of a deleted template stays recoverable. |
+| 21 | **Preview after adding an entry failed** with "A new Config needs a Name and a Target. [INVALID_REQUEST]". The browser pushed bare attribute objects into the `add` group, while the server reads `{attributes:{…}}`. | The API tests build the payload server-side in the correct shape; only the browser's `newEntries()` produced the wrong one. Fixed by wrapping attributes, and pinned with a headless-browser payload assertion. |
+| 22 | **Apply wrote one long XML line.** `saveXML()` output was not indented, and `preview.changed` compared against the raw flash bytes, so a mere re-indentation looked like a change. | Fixtures are already formatted, so the serializer's raw output looked identical in tests. Added a `DOMDocument` pass with `preserveWhiteSpace=false` / `formatOutput=true`, and normalised the `changed` comparison to the same pretty-printed form. |
+| 23 | **Preview was an inline panel and its width cap did not apply.** A dialog cannot be nested in the editor `<form>`, and `.ts-dialog-wide` was declared before the later, equal-specificity `.ts-dialog` rule, so the base 460 px width won. | A static CSS diff shows both rules present; only computed layout (or a browser) reveals which one wins. Moved the dialog to the page shell and raised specificity to `.ts-dialog.ts-dialog-wide`. |
+| 24 | **Save did not return to the list; Download / New Template / Edit / Cancel had mismatched boxes; overall styling was loose.** | All visual/polish properties invisible to service-layer assertions. Save now navigates to `?view=list&notice=saved`, anchors share a 28 px inline-flex button box, and the table/card/badge/breadcrumb/responsive rules were tightened. |
+| 25 | **The plugin had no icon in the Plugins row.** Naming `icon="template-studio.png"` in the `.plg` is not enough — the PNG must exist at `plugins/<name>/images/`. Shipping it through the normal `<INLINE><![CDATA[…]]></INLINE>` block made the whole `.plg` unparseable: XML 1.0 forbids the control bytes in a PNG header, so `plugin install` silently kept the previous version. | `make-plg.sh`'s `]]>` guard does not catch arbitrary control bytes, and a text-only packaging test never tried a binary file. Fixed by skipping `*.png` in the CDATA loop and installing the icon as base64 in a `<FILE Run="/bin/bash">` block; both `.page` headers now name the PNG. Two harness assumptions had to follow: the duplicate audit key moved to the activity whitelist (`from_origin` → `origin`) and the webgui assertion stopped expecting `cog`. |
 
 Fixes: backups now encode the original filename
 (`<stamp>-<seq>-<hash>-<filename>`), `Restore` reconstructs a deleted template
@@ -141,22 +200,29 @@ includes seconds. `TemplateEditor::MODES` now accepts the documented union
 (`rw`, `ro`, `tcp`, `udp`, empty), a new entry defaults its Mode from its type
 (`rw` for Path, `tcp` for Port), and the editor suite covers every value.
 
-`tests/suites/package.php` and the writer/API/editor suites guard all seven.
+This round's fixes add `deletebackup` to the router / backup manager, wrap
+new-entry attributes in `app.js`, pretty-print in `TemplateSerializer`,
+render the preview `<dialog>` at the shell, return to the list on save, and
+install the icon via base64. `tests/suites/package.php`, `api.php`,
+`editor.php` and the dev harnesses guard all of the above.
 
 ## 3. Still not verified
 
-- A logged-in browser click-through: buttons, `confirm()` dialogs, flash
-  messages, reload behaviour after restore/delete.
+- A logged-in browser click-through **by a human**: buttons, the native
+  `<dialog>` confirmations, flash and notice banners, and the return-to-list
+  after save/restore/delete. The scripted headless probe covers add → preview
+  → payload → dialog and the backup-delete affordance, but not a real
+  session with a person driving it.
 - CSP: whether the inlined `<script>` is accepted in every browser profile.
   Unraid sets `Content-Security-Policy: block-all-mixed-content`, which does
   not block inline script, but this was not exercised in a browser.
 - The template appearing in Docker → Add Container (dockerMan reads the same
   directory; the file is valid XML with `<Name>`, `<Repository>`, `<Network>`,
   but the selector itself was not opened).
-- The field editor's browser interactions: move up/down, remove, Add and
-  Preview were rendered and exercised server-side, but not clicked in a
-  browser. `app.js` was syntax-checked with `node --check`, not executed
-  against the DOM.
+- The field editor's move up/down and remove controls: Add, Preview and the
+  resulting payload were exercised against the rendered DOM in headless
+  Chrome (see the browser probe above), but reorder/remove clicks were not
+  scripted. `app.js` also passes `node --check`.
 - That reordered entries appear in that order in Add Container — verified in
   the file, not in dockerMan's form.
 - Multi-network templates (7.4 fixture A4) and non-ASCII template names.
@@ -176,4 +242,6 @@ ssh root@<server> 'php /tmp/ts-devtest.php && php /tmp/ts-webgui.php &&
 
 The harnesses write only `ts-selftest-*` / `ts-csrf-probe*` names in the user
 root and clean up after themselves; `ts-devtest.php` removes leftovers from an
-interrupted earlier run before it starts.
+interrupted earlier run before it starts. The current set totals 173
+assertions, all passing on the 7.4.1 server, and a clean run leaves the user
+template count unchanged (20 before and after).

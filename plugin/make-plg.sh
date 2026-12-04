@@ -52,6 +52,7 @@ cat <<EOF
 <PLUGIN name="&name;" author="&author;" version="&version;"
         min="7.0.0"
         launch="&launch;"
+        icon="template-studio.png"
         support="https://github.com/wilcool/unraid-template-studio/issues"
         project="https://github.com/wilcool/unraid-template-studio">
 
@@ -84,7 +85,7 @@ cat <<'EOF'
 <INLINE>
 <![CDATA[
 rm -rf /usr/local/emhttp/plugins/template-studio
-mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js}}
+mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js},images}
 echo "template-studio: prepared webGui plugin directory"
 ]]>
 </INLINE>
@@ -107,11 +108,37 @@ echo "template-studio: plugin code removed; backups and logs under /boot/config/
 </FILE>
 EOF
 
-# Emit every file in the source tree, preserving relative paths.
+# Emit every text file in the source tree, preserving relative paths.
+# PNGs cannot go through CDATA: XML 1.0 forbids the control bytes a PNG header
+# contains, so the whole .plg failed to parse and `plugin install` left the
+# previous version in place. The icon is shipped as base64 in a Run block
+# below instead.
 while IFS= read -r rel; do
   rel="${rel#./}"
+  case "$rel" in
+    *.png) continue ;;
+  esac
   emit_file "$DEST/$rel" "$SRC/$rel"
 done < <(cd "$SRC" && find . -type f | sort)
+
+# The plugin icon. Unraid's plugin manager looks for
+# plugins/<name>/images/<icon> when the .plg names icon="template-studio.png";
+# without the file the row falls back to the generic puzzle piece.
+ICON="$SRC/images/template-studio.png"
+if [ -f "$ICON" ]; then
+cat <<EOF
+<FILE Run="/bin/bash">
+<INLINE>
+<![CDATA[
+mkdir -p $DEST/images
+echo '$(base64 -w0 "$ICON")' | base64 -d > $DEST/images/template-studio.png
+chmod 644 $DEST/images/template-studio.png
+echo "template-studio: plugin icon installed"
+]]>
+</INLINE>
+</FILE>
+EOF
+fi
 
 echo "</PLUGIN>"
 } > "$OUT"
