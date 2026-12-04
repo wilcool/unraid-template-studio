@@ -37,7 +37,7 @@ emit_file() {
 
 # Version includes the minute so repeated local rebuilds still look like a new
 # release to Unraid's update check. Override with VERSION=... for real releases.
-VERSION="${VERSION:-$(date +%Y.%m.%d.%H%M)}"
+VERSION="${VERSION:-$(date +%Y.%m.%d.%H%M%S)}"
 
 {
 cat <<EOF
@@ -86,6 +86,22 @@ cat <<'EOF'
 rm -rf /usr/local/emhttp/plugins/template-studio
 mkdir -p /usr/local/emhttp/plugins/template-studio/{src/{Api,Catalog,Domain,Error,Fs,Service,Ui},assets/{css,js}}
 echo "template-studio: prepared webGui plugin directory"
+]]>
+</INLINE>
+</FILE>
+
+<!--
+  Uninstall. Without a Method="remove" element, `plugin remove` would delete
+  the .plg and leave the code in /usr/local/emhttp/plugins/template-studio
+  behind (verified on 7.4.1). Only the plugin code is removed: user templates
+  live under dockerMan, and our own backups/logs under
+  /boot/config/plugins/template-studio are deliberately kept.
+-->
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+<![CDATA[
+rm -rf /usr/local/emhttp/plugins/template-studio
+echo "template-studio: plugin code removed; backups and logs under /boot/config/plugins/template-studio were kept"
 ]]>
 </INLINE>
 </FILE>

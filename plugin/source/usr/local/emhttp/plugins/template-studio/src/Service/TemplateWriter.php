@@ -95,7 +95,7 @@ final class TemplateWriter
             throw TemplateStudioException::validation('The template is not valid.', $result);
         }
 
-        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+        $backupFile = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
@@ -143,7 +143,7 @@ final class TemplateWriter
         }
 
         // Deletion is always recoverable (AGENTS.md rule 8).
-        $backupFile = $this->backup->create($entry['id'], $confirm['bytes']);
+        $backupFile = $this->backup->create($entry['id'], $entry['filename'], $confirm['bytes']);
         $this->fs->delete($entry['origin'], $entry['filename']);
 
         $this->catalog->refresh();
@@ -214,6 +214,10 @@ final class TemplateWriter
      */
     public function restore(string $id, string $backupName): array
     {
+        if (!$this->catalog->has($id)) {
+            return $this->recoverDeleted($id, $backupName);
+        }
+
         $entry = $this->catalog->get($id);
         if (!$this->fs->isWritableOrigin($entry['origin'])) {
             throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only.');
@@ -227,7 +231,7 @@ final class TemplateWriter
         }
 
         $current = $this->fs->read($entry['origin'], $entry['filename']);
-        $currentBackup = $this->backup->create($entry['id'], $current['bytes']);
+        $currentBackup = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
@@ -250,6 +254,65 @@ final class TemplateWriter
             'filename' => $entry['filename'],
             'revision' => $revision,
             'backup'   => $currentBackup['name'],
+        ];
+    }
+
+    /**
+     * Put a deleted template back from its backup.
+     *
+     * The catalog has no row for a deleted file, so the destination is
+     * reconstructed from the ID (origin prefix) and the backup name (which
+     * carries the original filename). The write is create-only: if the name
+     * was re-used in the meantime we refuse instead of overwriting it.
+     */
+    private function recoverDeleted(string $id, string $backupName): array
+    {
+        $filename = $this->backup->filenameFor($backupName);
+        if ($filename === null) {
+            throw new TemplateStudioException(
+                'NOT_FOUND',
+                'This backup predates filename tracking, so its original filename is unknown.',
+                ['reason' => 'legacy-backup']
+            );
+        }
+        if (!PathPolicy::isSafeFilename($filename)) {
+            throw TemplateStudioException::pathNotAllowed('backup-filename');
+        }
+
+        $origin = str_starts_with($id, 'u-') ? Config::ORIGIN_USER : Config::ORIGIN_SYSTEM;
+        if (!$this->fs->isWritableOrigin($origin)) {
+            throw new TemplateStudioException('FORBIDDEN', 'That template cannot be restored into an editable root.');
+        }
+
+        $snapshot = $this->backup->read($id, $backupName);
+        $doc      = $this->parser->parseString($snapshot['bytes'], $filename);
+        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The backup is not a valid template.', $result);
+        }
+
+        $revision = $this->fs->writeAtomic(
+            $origin,
+            $filename,
+            TemplateSerializer::toXml($doc),
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY, $origin, $filename, null, true)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('restore', [
+            'origin'    => $origin,
+            'filename'  => $filename,
+            'revision'  => $revision,
+            'backup'    => $backupName,
+            'recovered' => true,
+        ]);
+
+        return [
+            'id'        => $id,
+            'filename'  => $filename,
+            'revision'  => $revision,
+            'backup'    => $backupName,
+            'recovered' => true,
         ];
     }
 

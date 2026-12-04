@@ -13,8 +13,11 @@ User-template directory is correctly identified and permission-tested.
 
 ## Phase 1 --- MVP Template Manager
 
-Status (2026-12-05): Phase 1 is implemented end to end; on-device
-verification of the page, CSRF token and install/uninstall is still pending.
+Status (2026-12-05): Phase 1 is implemented end to end and verified on a real
+Unraid 7.4.1 server — install, upgrade, uninstall, page rendering through
+Unraid's own pipeline, both JSON entry points and CSRF with the live token.
+Not yet verified: a logged-in browser click-through, the Add Container
+selector, multi-network templates (A4). See `docs/DEVICE_TEST_7.4.1.md`.
 
 | Feature | Status |
 | --- | --- |
@@ -22,12 +25,12 @@ verification of the page, CSRF token and install/uninstall is still pending.
 | Catalog: list, search, origin tagging, stable ID, revision | done (service) |
 | Parser / serializer with unknown-node preservation | done |
 | Syntax + semantic validation (basic/compatibility/strict) | done |
-| Automatic/manual backup, retention, restore | done (service + UI) |
+| Automatic/manual backup, retention, restore, restore-after-delete | done (service + UI) |
 | Create / edit / duplicate / delete with revision checks | done (service + UI) |
 | Operation log with secret redaction | done (service + recent-activity panel) |
 | Dashboard counts, list UI, search | done (basic) |
 | Source-mode editor with validate/save, malformed-file recovery | done |
-| JSON API (list/get/export/validate/backups/activity/create/save/duplicate/delete/restore) | done |
+| JSON API (list/get/export/validate/backups/activity/recoverable/create/save/duplicate/delete/restore) | done |
 | XML import (file picker → create) and single-file export | done |
 | Visual builder, ZIP export, diff, batch ops | not built |
 

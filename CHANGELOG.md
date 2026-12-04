@@ -4,6 +4,37 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Verified on hardware — Unraid 7.4.1
+111 assertions executed on a real server against the installed plugin, 0
+failures: install, import, list, save, stale-save rejection, restore, delete,
+recovery of a delete, hostile input, audit redaction, page rendering through
+Unraid's own pipeline, both JSON entry points, CSRF with the live token, and
+uninstall. See `docs/DEVICE_TEST_7.4.1.md`.
+
+### Fixed (found only on hardware)
+- A deleted template was unrecoverable: `restore`/`backups` returned
+  `NOT_FOUND` once the catalog row was gone. Backups now encode the original
+  filename (`<stamp>-<seq>-<hash>-<filename>`), `restore` rebuilds the
+  destination from the ID prefix plus that filename and writes create-only, and
+  a new `recoverable` action plus a "Deleted templates" panel on the list view
+  surface them. Violated AGENTS rule 8.
+- "Newest backup" could be the oldest: names were compared with `strcmp`, so
+  versions created in the same second tied on content hash. Ordering now
+  compares the parsed (timestamp, sequence) pair, and the sequence is allocated
+  per second rather than only on name collision.
+- The page rendered as escaped source in a browser: Unraid passes `.page`
+  bodies through Markdown before `eval`, which HTML-escaped the opening
+  `<?php` of a body that never closes `?>`. The header now sets
+  `Markdown="false"`.
+- `__DIR__` in the page pointed at `dynamix/include/DefaultPageLayout/`, where
+  the WebGUI evals the body, so the bootstrap require would fail. The page now
+  resolves the plugin through `$docroot`.
+- `plugin remove` left the code directory behind because the `.plg` had no
+  `Method="remove"` block. Added; uninstall now removes code and keeps the
+  flash state directory.
+- Build versions were minute-resolution, so `plugin install` skipped a rebuild
+  made in the same minute ("not reinstalling same version"). Now seconds.
+
 ### Added — Phase 1 completion
 - Malformed templates now open in the editor as raw source instead of an
   error page: `TemplateCatalog::open()` tolerates parse failures only,

@@ -227,14 +227,19 @@
     }
     if (action === 'restore') {
       var backup = button.getAttribute('data-backup') || '';
-      if (!window.confirm('Restore ' + backup + '?\n\nThe current file is backed up first.')) {
+      var recovered = button.getAttribute('data-recovered') === '1';
+      if (!window.confirm(recovered
+        ? 'Put ' + (button.getAttribute('data-name') || 'this template') + ' back from ' + backup + '?'
+        : 'Restore ' + backup + '?\n\nThe current file is backed up first.')) {
         return;
       }
       request('restore', {
         id: button.getAttribute('data-id'),
         backup: backup
       }, function (data) {
-        setFlash('Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
+        setFlash(recovered
+          ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
+          : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
         window.location.reload();
       });
     }

@@ -22,6 +22,7 @@ use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
@@ -29,7 +30,7 @@ final class Router
     public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'validate', 'backups', 'activity',
+        'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore',
     ];
 
@@ -63,6 +64,7 @@ final class Router
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
             'activity'  => $this->activity($input),
+            'recoverable' => $this->recoverable($input),
             'create'    => $this->create($input),
             'save'      => $this->save($input),
             'duplicate' => $this->duplicate($input),
@@ -141,9 +143,16 @@ final class Router
             // Re-whitelist on read: the file is on flash and could have been
             // edited outside the plugin. Only these keys are ever returned.
             $safe = [];
-            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision'] as $key) {
-                if (isset($entry[$key]) && (is_string($entry[$key]) || is_int($entry[$key]))) {
-                    $safe[$key] = is_string($entry[$key]) ? substr($entry[$key], 0, 200) : $entry[$key];
+            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision', 'recovered'] as $key) {
+                if (!isset($entry[$key])) {
+                    continue;
+                }
+                if (is_bool($entry[$key])) {
+                    $safe[$key] = $entry[$key];
+                } elseif (is_int($entry[$key])) {
+                    $safe[$key] = $entry[$key];
+                } elseif (is_string($entry[$key])) {
+                    $safe[$key] = substr($entry[$key], 0, 200);
                 }
             }
             if ($safe !== []) {
@@ -219,9 +228,27 @@ final class Router
 
     private function listBackups(array $input): array
     {
-        $id = $this->requireId($input);
-        $this->catalog->get($id);
-        return ['backups' => $this->backup->list($id)];
+        $id       = $this->requireId($input);
+        $template = $this->catalog->has($id) ? $this->catalog->get($id) : null;
+        $backups  = $this->backup->list($id);
+
+        return [
+            'template'    => $template,
+            'deleted'     => $template === null && $backups !== [],
+            'recoverable' => $this->backup->filenameFor($backups[0]['name'] ?? '') !== null,
+            'backups'     => $backups,
+        ];
+    }
+
+    /**
+     * Templates that were deleted but still have backups on flash.
+     * Rule 8 of AGENTS.md: a deletion must stay recoverable, so the UI needs
+     * a way to list them after the row is gone.
+     */
+    private function recoverable(array $input): array
+    {
+        $rows = (new RecoveryIndex($this->catalog, $this->backup))->rows();
+        return ['rows' => $rows, 'counts' => ['total' => count($rows)]];
     }
 
     private function create(array $input): array

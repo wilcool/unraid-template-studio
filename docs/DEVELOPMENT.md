@@ -26,6 +26,7 @@ plugin/
     src/Catalog/                template catalog (ID -> file resolution)
     src/Service/                write transaction, audit log
     src/Api/                    router, HTTP shell, CSRF, JSON envelope
+    src/Service/RecoveryIndex.php  deleted-but-restorable templates
     src/Ui/PageView.php         list / editor / new / diagnostics views
     src/Factory.php             per-request composition root
     src/DiagnosticsView.php     Phase 0 page (presentation only)
@@ -33,7 +34,7 @@ plugin/
 tests/
   run.php                       test entry point (runs every suite)
   support.php                   assertion harness (no PHPUnit)
-  suites/                       phase0, filesystem, parser, catalog, writer, api
+  suites/                       phase0, filesystem, parser, catalog, writer, api, package
   fixtures/xml/                 corpus (synthetic + real-world)
 ```
 
@@ -41,6 +42,25 @@ tests/
 renders HTML. Keep that split — it is what makes the parser testable without
 capturing output. Phase 1 services never emit output and never read
 `$_GET`/`$_POST`; only `src/Api/Endpoint.php` touches superglobals.
+
+### Unraid page and packaging contract (verified on 7.4.1)
+
+These four rules broke the plugin on real hardware while every service-level
+test passed. `tests/suites/package.php` guards them.
+
+1. A `.page` body goes through Unraid's Markdown parser before `eval` unless
+   the header sets `Markdown="false"`. A body that opens with `<?php` and
+   never closes `?>` gets its opening tag HTML-escaped, so the browser
+   renders source text instead of the UI.
+2. The body is evaled from `dynamix/include/DefaultPageLayout/evalContent.php`,
+   so `__DIR__` resolves to that directory. Resolve the plugin through
+   `$docroot`, which `webGui/template.php` sets.
+3. `plugin remove` only executes `<FILE>` elements tagged `Method="remove"`.
+   Without one, uninstall deletes the `.plg` and leaves the code directory in
+   `/usr/local/emhttp/plugins/` behind.
+4. Build the version with seconds (`%Y.%m.%d.%H%M%S`): a minute-resolution
+   version makes `plugin install` skip a same-minute rebuild with
+   "not reinstalling same version".
 
 The `source/` tree mirrors the install target one-to-one:
 `plugin/source/usr/local/emhttp/plugins/template-studio/` is copied to
@@ -75,7 +95,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 316 assertions; exit 1 on any failure
+php tests/run.php                  # 380 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz

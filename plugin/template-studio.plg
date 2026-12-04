@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.0124">
+<!ENTITY version    "2026.12.05.015003">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.0124
+### 2026.12.05.015003
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -43,12 +43,29 @@ echo "template-studio: prepared webGui plugin directory"
 ]]>
 </INLINE>
 </FILE>
+
+<!--
+  Uninstall. Without a Method="remove" element, `plugin remove` would delete
+  the .plg and leave the code in /usr/local/emhttp/plugins/template-studio
+  behind (verified on 7.4.1). Only the plugin code is removed: user templates
+  live under dockerMan, and our own backups/logs under
+  /boot/config/plugins/template-studio are deliberately kept.
+-->
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+<![CDATA[
+rm -rf /usr/local/emhttp/plugins/template-studio
+echo "template-studio: plugin code removed; backups and logs under /boot/config/plugins/template-studio were kept"
+]]>
+</INLINE>
+</FILE>
 <FILE Name="/usr/local/emhttp/plugins/template-studio/TemplateStudio.page">
 <INLINE>
 <![CDATA[
 Menu="Tools"
 Title="Template Studio"
 Icon="cog"
+Markdown="false"
 ---
 <?php
 /*
@@ -61,8 +78,18 @@ Icon="cog"
  *
  * Page files stay at the plugin root because Unraid's menu scanner looks for
  * *.page at the top level. All logic lives under src/.
+ *
+ * DO NOT use __DIR__ here. The WebGUI evals this body from
+ * dynamix/include/DefaultPageLayout/evalContent.php, so __DIR__ would resolve
+ * to that directory instead of the plugin directory. $docroot is the path
+ * Unraid itself sets in webGui/template.php (verified on 7.4.1).
+ *
+ * The header sets Markdown="false": otherwise Unraid runs the body through
+ * Markdown before eval, and a body whose PHP block is never closed gets its
+ * opening tag HTML-escaped, so the page renders source text instead of UI.
  */
-require_once __DIR__ . '/src/bootstrap.php';
+$tsRoot = rtrim((string)($docroot ?? '/usr/local/emhttp'), '/') . '/plugins/template-studio';
+require_once $tsRoot . '/src/bootstrap.php';
 
 if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
     \TemplateStudio\Api\Endpoint::run();
@@ -587,14 +614,19 @@ require_once __DIR__ . '/src/bootstrap.php';
     }
     if (action === 'restore') {
       var backup = button.getAttribute('data-backup') || '';
-      if (!window.confirm('Restore ' + backup + '?\n\nThe current file is backed up first.')) {
+      var recovered = button.getAttribute('data-recovered') === '1';
+      if (!window.confirm(recovered
+        ? 'Put ' + (button.getAttribute('data-name') || 'this template') + ' back from ' + backup + '?'
+        : 'Restore ' + backup + '?\n\nThe current file is backed up first.')) {
         return;
       }
       request('restore', {
         id: button.getAttribute('data-id'),
         backup: backup
       }, function (data) {
-        setFlash('Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
+        setFlash(recovered
+          ? 'Restored ' + (data.filename || 'the template') + ' from backup.'
+          : 'Restored. Current version backed up as ' + (data.backup || '') + '.', 'ok');
         window.location.reload();
       });
     }
@@ -853,6 +885,7 @@ use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
@@ -860,7 +893,7 @@ final class Router
     public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'validate', 'backups', 'activity',
+        'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore',
     ];
 
@@ -894,6 +927,7 @@ final class Router
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
             'activity'  => $this->activity($input),
+            'recoverable' => $this->recoverable($input),
             'create'    => $this->create($input),
             'save'      => $this->save($input),
             'duplicate' => $this->duplicate($input),
@@ -972,9 +1006,16 @@ final class Router
             // Re-whitelist on read: the file is on flash and could have been
             // edited outside the plugin. Only these keys are ever returned.
             $safe = [];
-            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision'] as $key) {
-                if (isset($entry[$key]) && (is_string($entry[$key]) || is_int($entry[$key]))) {
-                    $safe[$key] = is_string($entry[$key]) ? substr($entry[$key], 0, 200) : $entry[$key];
+            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision', 'recovered'] as $key) {
+                if (!isset($entry[$key])) {
+                    continue;
+                }
+                if (is_bool($entry[$key])) {
+                    $safe[$key] = $entry[$key];
+                } elseif (is_int($entry[$key])) {
+                    $safe[$key] = $entry[$key];
+                } elseif (is_string($entry[$key])) {
+                    $safe[$key] = substr($entry[$key], 0, 200);
                 }
             }
             if ($safe !== []) {
@@ -1050,9 +1091,27 @@ final class Router
 
     private function listBackups(array $input): array
     {
-        $id = $this->requireId($input);
-        $this->catalog->get($id);
-        return ['backups' => $this->backup->list($id)];
+        $id       = $this->requireId($input);
+        $template = $this->catalog->has($id) ? $this->catalog->get($id) : null;
+        $backups  = $this->backup->list($id);
+
+        return [
+            'template'    => $template,
+            'deleted'     => $template === null && $backups !== [],
+            'recoverable' => $this->backup->filenameFor($backups[0]['name'] ?? '') !== null,
+            'backups'     => $backups,
+        ];
+    }
+
+    /**
+     * Templates that were deleted but still have backups on flash.
+     * Rule 8 of AGENTS.md: a deletion must stay recoverable, so the UI needs
+     * a way to list them after the row is gone.
+     */
+    private function recoverable(array $input): array
+    {
+        $rows = (new RecoveryIndex($this->catalog, $this->backup))->rows();
+        return ['rows' => $rows, 'counts' => ['total' => count($rows)]];
     }
 
     private function create(array $input): array
@@ -1282,6 +1341,25 @@ final class TemplateCatalog
             }
         }
         throw TemplateStudioException::notFound('The template');
+    }
+
+    /**
+     * Does this ID currently resolve to a file?
+     *
+     * Used by restore(): a deleted template has no row, but its backups are
+     * still on flash and it must remain recoverable.
+     */
+    public function has(string $id): bool
+    {
+        if (!PathPolicy::isSafeId($id)) {
+            return false;
+        }
+        foreach ($this->all() as $row) {
+            if ($row['id'] === $id) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** User entry wins for a filename; used by create/duplicate checks. */
@@ -2757,23 +2835,37 @@ final class BackupManager
         return $this->root;
     }
 
-    /** @return array{name:string,size:int,sha256:string} */
-    public function create(string $templateId, string $bytes): array
+    /**
+     * Snapshot one template version.
+     *
+     * The filename is part of the backup name so a deleted template can be
+     * restored later: once the file is gone the catalog has no row left, and
+     * the name is the only surviving record of where it used to live.
+     *
+     * @return array{name:string,size:int,sha256:string}
+     */
+    public function create(string $templateId, string $filename, string $bytes): array
     {
+        if (!PathPolicy::isSafeFilename($filename)) {
+            throw TemplateStudioException::pathNotAllowed('backup-filename');
+        }
         $dir = $this->ensureDir($templateId);
         $stamp = gmdate('Ymd\THis\Z');
+        $seq   = $this->nextSeq($dir, $stamp);
         $hash  = substr(hash('sha256', $bytes), 0, 8);
 
-        $name = $stamp . '-' . $hash . '.xml';
+        // <stamp>-<seq>-<hash>-<filename>. The sequence keeps same-second
+        // backups in creation order: a content hash alone does not sort
+        // chronologically (two different versions in one second would tie).
+        $name = sprintf('%s-%04d-%s-%s', $stamp, $seq, $hash, $filename);
         $path = $dir . DIRECTORY_SEPARATOR . $name;
-        $suffix = 1;
         while (file_exists($path)) {
-            $name = $stamp . '-' . $hash . '-' . $suffix . '.xml';
-            $path = $dir . DIRECTORY_SEPARATOR . $name;
-            $suffix++;
-            if ($suffix > 9999) {
+            $seq++;
+            if ($seq > 9999) {
                 throw new TemplateStudioException('BACKUP_FAILED', 'A backup file name could not be allocated.');
             }
+            $name = sprintf('%s-%04d-%s-%s', $stamp, $seq, $hash, $filename);
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
         }
 
         FilesystemAdapter::writeFileAtomic($path, $bytes);
@@ -2781,6 +2873,51 @@ final class BackupManager
         $this->pruneTotalBytes();
 
         return ['name' => $name, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /**
+     * The template filename recorded inside a backup name, if any.
+     * Legacy names (no filename) return null.
+     */
+    public function filenameFor(string $backupName): ?string
+    {
+        $parsed = PathPolicy::parseBackupName($backupName);
+        return $parsed['filename'] ?? null;
+    }
+
+    /** Next free sequence number for this second, so ordering stays stable. */
+    private function nextSeq(string $dir, string $stamp): int
+    {
+        $max = 0;
+        foreach (@scandir($dir) ?: [] as $name) {
+            $parsed = PathPolicy::parseBackupName($name);
+            if ($parsed !== null && $parsed['stamp'] === $stamp && $parsed['seq'] > $max) {
+                $max = $parsed['seq'];
+            }
+        }
+        return $max + 1;
+    }
+
+    /** Newest backup name for an ID, or null when there is none. */
+    public function latest(string $templateId): ?string
+    {
+        $entries = $this->list($templateId);
+        return $entries === [] ? null : $entries[0]['name'];
+    }
+
+    /** IDs that still have backup directories on flash. */
+    public function templateIds(): array
+    {
+        $ids = [];
+        foreach (@scandir($this->root) ?: [] as $name) {
+            if ($name === '.' || $name === '..' || !PathPolicy::isSafeId($name)) {
+                continue;
+            }
+            if (is_dir($this->root . DIRECTORY_SEPARATOR . $name) && !is_link($this->root . DIRECTORY_SEPARATOR . $name)) {
+                $ids[] = $name;
+            }
+        }
+        return $ids;
     }
 
     /**
@@ -2811,8 +2948,16 @@ final class BackupManager
                 'sha256' => $hash === false ? '' : $hash,
             ];
         }
-        // Newest first: the filename starts with a sortable UTC timestamp.
-        usort($out, static fn(array $a, array $b): int => strcmp($b['name'], $a['name']));
+        // Newest first: compare the parsed (timestamp, sequence) pair, not the
+        // raw name — with mixed legacy names, strcmp would misorder versions
+        // created within the same second.
+        usort($out, static function (array $a, array $b): int {
+            $pa = PathPolicy::parseBackupName($a['name']);
+            $pb = PathPolicy::parseBackupName($b['name']);
+            $ka = [$pa['stamp'] ?? '', $pa['seq'] ?? 0];
+            $kb = [$pb['stamp'] ?? '', $pb['seq'] ?? 0];
+            return $kb <=> $ka ?: strcmp($b['name'], $a['name']);
+        });
         return $out;
     }
 
@@ -3228,8 +3373,17 @@ final class PathPolicy
      */
     public const FILENAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\.xml$/';
 
-    /** Backup entries produced by BackupManager. */
-    public const BACKUP_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[0-9]{1,4})?\.xml$/';
+    /**
+     * Backup entries produced by BackupManager:
+     *   <UTC stamp>-<content hash8>[~<seq>]-<original filename>
+     *
+     * The original filename is encoded in the name on purpose. A deleted
+     * template has no catalog row left, so the filename is the only way to
+     * put it back (AGENTS.md rule 8: deletion must be recoverable). The
+     * legacy form without a filename is still accepted so an older backup
+     * stays listed and readable; it simply cannot be auto-recovered.
+     */
+    public const BACKUP_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-(?:[0-9]{4}-)?[a-f0-9]{8}(?:~[0-9]{1,4})?(?:\.xml|-[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\.xml)?$/';
 
     /** Catalog IDs: origin prefix + hash, lowercase. */
     public const ID_PATTERN = '/^[us]-[a-f0-9]{12}$/';
@@ -3261,6 +3415,32 @@ final class PathPolicy
     public static function isSafeBackupName(string $name): bool
     {
         return preg_match(self::BACKUP_PATTERN, $name) === 1;
+    }
+
+    /**
+     * Split a backup name into its parts.
+     *
+     * @return array{stamp:string,hash:string,seq:int,filename:?string}|null
+     *         null when the name is not a backup name at all.
+     */
+    public static function parseBackupName(string $name): ?array
+    {
+        $pattern = '/^(?<stamp>[0-9]{8}T[0-9]{6}Z)-(?:(?<order>[0-9]{4})-)?(?<hash>[a-f0-9]{8})(?:~(?<seq>[0-9]{1,4}))?(?:-(?<filename>[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\.xml))?$/';
+        if (preg_match($pattern, $name, $m) !== 1) {
+            return null;
+        }
+        $seq = 0;
+        if (isset($m['order']) && $m['order'] !== '') {
+            $seq = (int)$m['order'];
+        } elseif (isset($m['seq']) && $m['seq'] !== '') {
+            $seq = (int)$m['seq'];
+        }
+        return [
+            'stamp'    => $m['stamp'],
+            'hash'     => $m['hash'],
+            'seq'      => $seq,
+            'filename' => isset($m['filename']) && $m['filename'] !== '' ? $m['filename'] : null,
+        ];
     }
 
     public static function isSafeId(string $id): bool
@@ -3415,6 +3595,73 @@ final class AuditLog
 ]]>
 </INLINE>
 </FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/RecoveryIndex.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Deleted-but-recoverable templates.
+ *
+ * A delete removes the template from templates-user but keeps its backups on
+ * flash (AGENTS.md rule 8). Once the file is gone the catalog has no row, so
+ * the only evidence left is the backup directory: this class turns that into
+ * rows the UI and API can offer as "restore".
+ *
+ * The original filename comes from the backup name (BackupManager encodes it
+ * there precisely so a deletion stays recoverable). Backups written before
+ * that change have no filename and are reported as not recoverable rather
+ * than silently guessing a destination.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Config;
+use TemplateStudio\Fs\BackupManager;
+
+final class RecoveryIndex
+{
+    public function __construct(
+        private readonly TemplateCatalog $catalog,
+        private readonly BackupManager $backup,
+    ) {}
+
+    /**
+     * @return list<array{id:string,filename:?string,backup:string,versions:int,size:int,mtime:int,origin:string,recoverable:bool}>
+     */
+    public function rows(): array
+    {
+        $rows = [];
+        foreach ($this->backup->templateIds() as $id) {
+            if ($this->catalog->has($id)) {
+                continue;
+            }
+            $newest = $this->backup->latest($id);
+            if ($newest === null) {
+                continue;
+            }
+            $entries  = $this->backup->list($id);
+            $filename = $this->backup->filenameFor($newest);
+            $rows[] = [
+                'id'          => $id,
+                'filename'    => $filename,
+                'backup'      => $newest,
+                'versions'    => count($entries),
+                'size'        => $entries[0]['size'] ?? 0,
+                'mtime'       => $entries[0]['mtime'] ?? 0,
+                'origin'      => str_starts_with($id, 'u-') ? Config::ORIGIN_USER : Config::ORIGIN_SYSTEM,
+                'recoverable' => $filename !== null,
+            ];
+        }
+        usort($rows, static fn(array $a, array $b): int => $b['mtime'] <=> $a['mtime']);
+        return $rows;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
 <FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php">
 <INLINE>
 <![CDATA[
@@ -3515,7 +3762,7 @@ final class TemplateWriter
             throw TemplateStudioException::validation('The template is not valid.', $result);
         }
 
-        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+        $backupFile = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
@@ -3563,7 +3810,7 @@ final class TemplateWriter
         }
 
         // Deletion is always recoverable (AGENTS.md rule 8).
-        $backupFile = $this->backup->create($entry['id'], $confirm['bytes']);
+        $backupFile = $this->backup->create($entry['id'], $entry['filename'], $confirm['bytes']);
         $this->fs->delete($entry['origin'], $entry['filename']);
 
         $this->catalog->refresh();
@@ -3634,6 +3881,10 @@ final class TemplateWriter
      */
     public function restore(string $id, string $backupName): array
     {
+        if (!$this->catalog->has($id)) {
+            return $this->recoverDeleted($id, $backupName);
+        }
+
         $entry = $this->catalog->get($id);
         if (!$this->fs->isWritableOrigin($entry['origin'])) {
             throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only.');
@@ -3647,7 +3898,7 @@ final class TemplateWriter
         }
 
         $current = $this->fs->read($entry['origin'], $entry['filename']);
-        $currentBackup = $this->backup->create($entry['id'], $current['bytes']);
+        $currentBackup = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
@@ -3670,6 +3921,65 @@ final class TemplateWriter
             'filename' => $entry['filename'],
             'revision' => $revision,
             'backup'   => $currentBackup['name'],
+        ];
+    }
+
+    /**
+     * Put a deleted template back from its backup.
+     *
+     * The catalog has no row for a deleted file, so the destination is
+     * reconstructed from the ID (origin prefix) and the backup name (which
+     * carries the original filename). The write is create-only: if the name
+     * was re-used in the meantime we refuse instead of overwriting it.
+     */
+    private function recoverDeleted(string $id, string $backupName): array
+    {
+        $filename = $this->backup->filenameFor($backupName);
+        if ($filename === null) {
+            throw new TemplateStudioException(
+                'NOT_FOUND',
+                'This backup predates filename tracking, so its original filename is unknown.',
+                ['reason' => 'legacy-backup']
+            );
+        }
+        if (!PathPolicy::isSafeFilename($filename)) {
+            throw TemplateStudioException::pathNotAllowed('backup-filename');
+        }
+
+        $origin = str_starts_with($id, 'u-') ? Config::ORIGIN_USER : Config::ORIGIN_SYSTEM;
+        if (!$this->fs->isWritableOrigin($origin)) {
+            throw new TemplateStudioException('FORBIDDEN', 'That template cannot be restored into an editable root.');
+        }
+
+        $snapshot = $this->backup->read($id, $backupName);
+        $doc      = $this->parser->parseString($snapshot['bytes'], $filename);
+        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The backup is not a valid template.', $result);
+        }
+
+        $revision = $this->fs->writeAtomic(
+            $origin,
+            $filename,
+            TemplateSerializer::toXml($doc),
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY, $origin, $filename, null, true)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('restore', [
+            'origin'    => $origin,
+            'filename'  => $filename,
+            'revision'  => $revision,
+            'backup'    => $backupName,
+            'recovered' => true,
+        ]);
+
+        return [
+            'id'        => $id,
+            'filename'  => $filename,
+            'revision'  => $revision,
+            'backup'    => $backupName,
+            'recovered' => true,
         ];
     }
 
@@ -3780,6 +4090,7 @@ use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\RecoveryIndex;
 
 final class PageView
 {
@@ -3801,7 +4112,7 @@ final class PageView
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
                 'diagnostics' => self::diagnosticsView(),
-                default       => self::listView($get, $catalog, $csrf, $log),
+                default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
         } catch (TemplateStudioException $e) {
             $body = self::errorPanel($e->errorCode, $e->getMessage());
@@ -3827,7 +4138,7 @@ final class PageView
 
     /* ---------- views ---------- */
 
-    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf, AuditLog $log): string
+    private static function listView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log): string
     {
         $search = trim((string)($get['search'] ?? ''));
         $rows   = $catalog->list($search !== '' ? $search : null);
@@ -3885,6 +4196,7 @@ final class PageView
             $html .= '</tbody></table>';
         }
 
+        $html .= self::recoveryPanel($backup, $catalog, $csrf);
         $html .= self::activityPanel($log);
 
         $html .= '</section>';
@@ -3896,6 +4208,45 @@ final class PageView
      * values, and only a fixed set of context keys is rendered, so this panel
      * cannot leak a template's contents (SECURITY.md §7).
      */
+    /**
+     * Deleted templates whose backups are still on flash (AGENTS.md rule 8).
+     * Rendered only when there is something to recover.
+     */
+    private static function recoveryPanel(BackupManager $backup, TemplateCatalog $catalog, ?string $csrf): string
+    {
+        $rows = (new RecoveryIndex($catalog, $backup))->rows();
+        if ($rows === []) {
+            return '';
+        }
+
+        $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
+        $html = '<h3 class="ts-subtitle">Deleted templates · restorable from backup</h3>'
+            . '<table class="ts-table ts-recovery"><thead><tr>'
+            . '<th>Template</th><th>Versions</th><th>Newest backup</th><th>Size</th><th class="ts-actions-col">Actions</th>'
+            . '</tr></thead><tbody>';
+        foreach ($rows as $row) {
+            $filename = $row['filename'];
+            $label    = $filename ?? $row['id'];
+            $actions  = $row['recoverable']
+                ? '<button class="ts-btn" type="button" data-action="restore"'
+                    . ' data-id="' . self::esc($row['id']) . '"'
+                    . ' data-backup="' . self::esc($row['backup']) . '"'
+                    . ' data-recovered="1"'
+                    . ' data-name="' . self::esc($label) . '"' . $disabled . '>Restore</button>'
+                : '<span class="ts-muted">filename not recorded</span>';
+            $html .= '<tr>'
+                . '<td><div class="ts-name ts-mono">' . self::esc($label) . '</div>'
+                . '<div class="ts-muted">' . self::esc($row['origin']) . '</div></td>'
+                . '<td>' . (int)$row['versions'] . '</td>'
+                . '<td class="ts-mono ts-wrap">' . self::esc($row['backup']) . '</td>'
+                . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$row['size'])) . '</td>'
+                . '<td class="ts-actions-col">' . $actions . '</td>'
+                . '</tr>';
+        }
+        return $html . '</tbody></table>'
+            . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
+    }
+
     private static function activityPanel(AuditLog $log): string
     {
         $entries = $log->tail(10);
@@ -4285,6 +4636,7 @@ require_once __DIR__ . '/Domain/TemplateSerializer.php';
 require_once __DIR__ . '/Domain/TemplateValidator.php';
 require_once __DIR__ . '/Catalog/TemplateCatalog.php';
 require_once __DIR__ . '/Service/AuditLog.php';
+require_once __DIR__ . '/Service/RecoveryIndex.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Api/Csrf.php';
 require_once __DIR__ . '/Api/JsonResponse.php';

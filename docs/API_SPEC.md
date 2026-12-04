@@ -8,7 +8,8 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 
 - Transport: `TemplateStudio.page?format=json&action=…` (always works) or
   `api.php?format=json&action=…` (direct). Both are form-encoded.
-- Reads: `list`, `get`, `export`, `backups`, `activity` (`GET` or `POST`).
+- Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
+  (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore` (`POST` only).
 - Extra: `validate` (`POST`, returns validation instead of saving).
 - Every mutation requires a valid `csrf_token`; failures return
@@ -18,7 +19,16 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   editor can offer a repair path. `export` remains byte-exact.
 - `activity` returns the newest audit-log entries, re-whitelisted on read
   (`ts`, `action`, `origin`, `filename`, `from_filename`, `profile`,
-  `backup`, `revision`). Config values are never logged in the first place.
+  `backup`, `revision`, `recovered`). Config values are never logged in the
+  first place.
+- `backups` still answers for a deleted template: `template` is `null`,
+  `deleted` is `true`, and `recoverable` says whether the newest backup
+  records the original filename.
+- `recoverable` lists templates whose file is gone but whose backups remain,
+  so a deletion is undone without touching the flash by hand (rule 8).
+- `restore` accepts a deleted template: the destination is rebuilt from the
+  ID prefix (origin) and the backup name (filename), and the write is
+  create-only — it never overwrites a file that has been re-created since.
 
 Implemented: every endpoint above except ZIP export, diff and settings.
 XML import is a UI flow (file picker reads locally, then `create` validates

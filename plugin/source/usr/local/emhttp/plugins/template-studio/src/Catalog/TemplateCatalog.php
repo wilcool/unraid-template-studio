@@ -119,6 +119,25 @@ final class TemplateCatalog
         throw TemplateStudioException::notFound('The template');
     }
 
+    /**
+     * Does this ID currently resolve to a file?
+     *
+     * Used by restore(): a deleted template has no row, but its backups are
+     * still on flash and it must remain recoverable.
+     */
+    public function has(string $id): bool
+    {
+        if (!PathPolicy::isSafeId($id)) {
+            return false;
+        }
+        foreach ($this->all() as $row) {
+            if ($row['id'] === $id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** User entry wins for a filename; used by create/duplicate checks. */
     public function findByFilename(string $filename): ?array
     {

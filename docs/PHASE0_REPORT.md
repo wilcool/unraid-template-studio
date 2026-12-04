@@ -179,6 +179,9 @@ docs/DEVELOPMENT.md            构建/安装/检查流程
 | A4 | 7.4 多网络模板的 XML 表示 | 在 7.4 上建双网络容器，导出模板比对 | **高**（F7） |
 | A5 | `Display="hidden"` 是否仍被接受 | 导入含 hidden 的模板观察原生 UI | 低 |
 | A6 | 页面内 `_()` 翻译函数在插件页可用 | 真机页面无 fatal | 低 |
+| A9 | `.page` 正文会先经 Markdown 处理 | 7.4.1 实测：未闭合 `?>` 时 `<?php` 被转义 → 需 `Markdown="false"` | **高**（已修复） |
+| A10 | 页面 eval 上下文中的 `__DIR__` | 7.4.1 实测：指向 `DefaultPageLayout/`，须改用 Unraid 提供的 docroot 变量 | **高**（已修复） |
+| A11 | CSRF token 的真实来源 | 7.4.1 实测：`var.ini csrf_token`（`state/var.ini`） | 低（已确认） |
 | A7 | `launch="Tools/Template Studio"` 跳转正确 | 安装后自动跳转 | 低 |
 | A8 | PLG `name` 与目录名一致的约束强度 | 安装后检查 `/boot/config/plugins/template-studio` | 低 |
 
@@ -215,4 +218,4 @@ docs/DEVELOPMENT.md            构建/安装/检查流程
 5. `TemplateValidator`（basic / compatibility / strict）+ `AuditLog` ✅
 6. API 端点（CSRF 表单字段、错误码对齐 `docs/API_SPEC.md`）✅（11 个 action，含 validate/export/activity）
 7. 模板列表 / Dashboard / 可视化编辑器 UI — 列表、搜索、新建、导入、源码编辑器（含损坏文件恢复）、备份恢复、最近操作 ✅；可视化字段编辑器 ⏳ Phase 2
-8. 真机验证：安装/卸载、页面加载、CSRF 实际行为、内联脚本是否会触发 CSP ⏳
+8. 真机验证：安装/卸载、页面加载、CSRF ✅ 2026-12-05 于 Unraid 7.4.1 完成（111 断言，见 `docs/DEVICE_TEST_7.4.1.md`）；浏览器内点击流程与 CSP 仍待人工确认 ⏳

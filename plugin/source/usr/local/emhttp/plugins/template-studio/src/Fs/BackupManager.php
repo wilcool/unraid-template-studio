@@ -27,23 +27,37 @@ final class BackupManager
         return $this->root;
     }
 
-    /** @return array{name:string,size:int,sha256:string} */
-    public function create(string $templateId, string $bytes): array
+    /**
+     * Snapshot one template version.
+     *
+     * The filename is part of the backup name so a deleted template can be
+     * restored later: once the file is gone the catalog has no row left, and
+     * the name is the only surviving record of where it used to live.
+     *
+     * @return array{name:string,size:int,sha256:string}
+     */
+    public function create(string $templateId, string $filename, string $bytes): array
     {
+        if (!PathPolicy::isSafeFilename($filename)) {
+            throw TemplateStudioException::pathNotAllowed('backup-filename');
+        }
         $dir = $this->ensureDir($templateId);
         $stamp = gmdate('Ymd\THis\Z');
+        $seq   = $this->nextSeq($dir, $stamp);
         $hash  = substr(hash('sha256', $bytes), 0, 8);
 
-        $name = $stamp . '-' . $hash . '.xml';
+        // <stamp>-<seq>-<hash>-<filename>. The sequence keeps same-second
+        // backups in creation order: a content hash alone does not sort
+        // chronologically (two different versions in one second would tie).
+        $name = sprintf('%s-%04d-%s-%s', $stamp, $seq, $hash, $filename);
         $path = $dir . DIRECTORY_SEPARATOR . $name;
-        $suffix = 1;
         while (file_exists($path)) {
-            $name = $stamp . '-' . $hash . '-' . $suffix . '.xml';
-            $path = $dir . DIRECTORY_SEPARATOR . $name;
-            $suffix++;
-            if ($suffix > 9999) {
+            $seq++;
+            if ($seq > 9999) {
                 throw new TemplateStudioException('BACKUP_FAILED', 'A backup file name could not be allocated.');
             }
+            $name = sprintf('%s-%04d-%s-%s', $stamp, $seq, $hash, $filename);
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
         }
 
         FilesystemAdapter::writeFileAtomic($path, $bytes);
@@ -51,6 +65,51 @@ final class BackupManager
         $this->pruneTotalBytes();
 
         return ['name' => $name, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /**
+     * The template filename recorded inside a backup name, if any.
+     * Legacy names (no filename) return null.
+     */
+    public function filenameFor(string $backupName): ?string
+    {
+        $parsed = PathPolicy::parseBackupName($backupName);
+        return $parsed['filename'] ?? null;
+    }
+
+    /** Next free sequence number for this second, so ordering stays stable. */
+    private function nextSeq(string $dir, string $stamp): int
+    {
+        $max = 0;
+        foreach (@scandir($dir) ?: [] as $name) {
+            $parsed = PathPolicy::parseBackupName($name);
+            if ($parsed !== null && $parsed['stamp'] === $stamp && $parsed['seq'] > $max) {
+                $max = $parsed['seq'];
+            }
+        }
+        return $max + 1;
+    }
+
+    /** Newest backup name for an ID, or null when there is none. */
+    public function latest(string $templateId): ?string
+    {
+        $entries = $this->list($templateId);
+        return $entries === [] ? null : $entries[0]['name'];
+    }
+
+    /** IDs that still have backup directories on flash. */
+    public function templateIds(): array
+    {
+        $ids = [];
+        foreach (@scandir($this->root) ?: [] as $name) {
+            if ($name === '.' || $name === '..' || !PathPolicy::isSafeId($name)) {
+                continue;
+            }
+            if (is_dir($this->root . DIRECTORY_SEPARATOR . $name) && !is_link($this->root . DIRECTORY_SEPARATOR . $name)) {
+                $ids[] = $name;
+            }
+        }
+        return $ids;
     }
 
     /**
@@ -81,8 +140,16 @@ final class BackupManager
                 'sha256' => $hash === false ? '' : $hash,
             ];
         }
-        // Newest first: the filename starts with a sortable UTC timestamp.
-        usort($out, static fn(array $a, array $b): int => strcmp($b['name'], $a['name']));
+        // Newest first: compare the parsed (timestamp, sequence) pair, not the
+        // raw name — with mixed legacy names, strcmp would misorder versions
+        // created within the same second.
+        usort($out, static function (array $a, array $b): int {
+            $pa = PathPolicy::parseBackupName($a['name']);
+            $pb = PathPolicy::parseBackupName($b['name']);
+            $ka = [$pa['stamp'] ?? '', $pa['seq'] ?? 0];
+            $kb = [$pb['stamp'] ?? '', $pb['seq'] ?? 0];
+            return $kb <=> $ka ?: strcmp($b['name'], $a['name']);
+        });
         return $out;
     }
 

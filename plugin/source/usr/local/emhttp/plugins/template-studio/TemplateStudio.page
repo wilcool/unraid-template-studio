@@ -1,6 +1,7 @@
 Menu="Tools"
 Title="Template Studio"
 Icon="cog"
+Markdown="false"
 ---
 <?php
 /*
@@ -13,8 +14,18 @@ Icon="cog"
  *
  * Page files stay at the plugin root because Unraid's menu scanner looks for
  * *.page at the top level. All logic lives under src/.
+ *
+ * DO NOT use __DIR__ here. The WebGUI evals this body from
+ * dynamix/include/DefaultPageLayout/evalContent.php, so __DIR__ would resolve
+ * to that directory instead of the plugin directory. $docroot is the path
+ * Unraid itself sets in webGui/template.php (verified on 7.4.1).
+ *
+ * The header sets Markdown="false": otherwise Unraid runs the body through
+ * Markdown before eval, and a body whose PHP block is never closed gets its
+ * opening tag HTML-escaped, so the page renders source text instead of UI.
  */
-require_once __DIR__ . '/src/bootstrap.php';
+$tsRoot = rtrim((string)($docroot ?? '/usr/local/emhttp'), '/') . '/plugins/template-studio';
+require_once $tsRoot . '/src/bootstrap.php';
 
 if ((string)($_GET['format'] ?? $_POST['format'] ?? '') === 'json') {
     \TemplateStudio\Api\Endpoint::run();

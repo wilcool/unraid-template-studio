@@ -11,20 +11,27 @@ Docker container templates.
 Phase 0 (discovery and compatibility spike) is complete off-device:
 target versions and plugin integration conventions are verified, an XML
 fixture corpus exists, and a minimal read-only diagnostics plugin is
-built. On-device install/uninstall verification is still pending — see
-[docs/PHASE0_REPORT.md](docs/PHASE0_REPORT.md).
+built. The plugin has since been installed, exercised and uninstalled on a
+real Unraid 7.4.1 server — see [docs/DEVICE_TEST_7.4.1.md](docs/DEVICE_TEST_7.4.1.md).
 
 Phase 1 now has an end-to-end loop behind one Tools page: list and search both
 template roots, create from a starter or an imported `.xml`, edit the XML source
 (including repairing a malformed file that opens as raw source), validate, save
 with backup and revision checks, duplicate (including system templates),
 download, delete with a recoverable backup, restore, and review recent
-operations. Backed by 316 automated assertions and an 11-action JSON API with
-CSRF.
+operations. Deleting a template keeps its backup, and the list view offers a
+"Deleted templates" panel that puts it back. Backed by 380 automated
+assertions plus 111 assertions run on the server itself, and a 12-action
+JSON API with CSRF.
 
 Still **not** implemented: visual field builder, ZIP import/export, diff, batch
-operations, settings. Everything above is verified off-device; on-device
-behaviour (CSRF, inline-script CSP, install/uninstall) remains unverified.
+operations, settings.
+
+On-device status: install, upgrade and uninstall verified on 7.4.1; CSRF
+verified end-to-end against the real WebGUI token; page rendering verified
+through Unraid's own build_pages() and eval pipeline. Not yet verified: a
+logged-in browser click-through, the Add Container selector, and browsers
+other than the one used for the render checks.
 
 ## Repository layout
 

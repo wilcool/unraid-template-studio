@@ -11,7 +11,9 @@ use TemplateStudio\Domain\TemplateParser;
 use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateWriter;
 
 TsTest::section('writer: create');
@@ -201,7 +203,7 @@ TsTest::section('writer: backup retention');
 $retentionBase = TsTest::tempDir('retention');
 $smallBackup   = new BackupManager($retentionBase . '/backups', 3, 16777216);
 for ($i = 0; $i < 6; $i++) {
-    $smallBackup->create('u-0123456789ab', '<Container version="2"><Name>v' . $i . '</Name></Container>');
+    $smallBackup->create('u-0123456789ab', 'v.xml', '<Container version="2"><Name>v' . $i . '</Name></Container>');
     usleep(1000);
 }
 TsTest::eq('retention keeps only the configured number of versions', 3, count($smallBackup->list('u-0123456789ab')));
@@ -210,3 +212,74 @@ TsTest::throwsCode(
     'PATH_NOT_ALLOWED',
     fn() => $smallBackup->list('../escape')
 );
+
+TsTest::section('writer: a deletion stays recoverable');
+
+$rcBase   = TsTest::tempDir('recovery');
+$rcUser   = $rcBase . '/user';
+$rcSystem = $rcBase . '/system';
+@mkdir($rcUser, 0700, true);
+@mkdir($rcSystem, 0700, true);
+
+$rcFs      = new FilesystemAdapter(['user' => $rcUser, 'system' => $rcSystem]);
+$rcParser  = new TemplateParser();
+$rcCatalog = new TemplateCatalog($rcFs, $rcParser);
+$rcBackup  = new BackupManager($rcBase . '/backups');
+$rcLog     = new AuditLog($rcBase . '/logs/operations.jsonl');
+$rcWriter  = new TemplateWriter($rcFs, $rcCatalog, $rcParser, new TemplateValidator(), $rcBackup, $rcLog);
+
+$rcXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>gone</Name><Repository>example/gone</Repository><Network>bridge</Network></Container>';
+
+$gone = $rcWriter->create('gone.xml', $rcXml);
+$rcWriter->delete($gone['id'], $gone['revision']);
+TsTest::ok('the deleted template is gone from the user root', !$rcFs->exists('user', 'gone.xml'));
+
+$newest = $rcBackup->latest($gone['id']);
+TsTest::eq('the backup name records the original filename', 'gone.xml', $rcBackup->filenameFor((string)$newest));
+
+$rows = (new RecoveryIndex($rcCatalog, $rcBackup))->rows();
+TsTest::eq('the recovery index lists exactly one deleted template', 1, count($rows));
+TsTest::eq('the recovery row names the file it can restore', 'gone.xml', $rows[0]['filename'] ?? null);
+TsTest::ok('the recovery row is marked recoverable', ($rows[0]['recoverable'] ?? false) === true);
+
+$back = $rcWriter->restore($gone['id'], (string)$newest);
+TsTest::eq('restore reports the recovered filename', 'gone.xml', $back['filename']);
+TsTest::ok('restore reports that it recovered a deleted template', ($back['recovered'] ?? false) === true);
+TsTest::ok('the file is back on disk', $rcFs->exists('user', 'gone.xml'));
+TsTest::ok('the recovered file parses back to the same template', str_contains((string)file_get_contents($rcUser . '/gone.xml'), '<Name>gone</Name>'));
+TsTest::ok('the catalog sees the recovered template again', $rcCatalog->has($gone['id']));
+TsTest::ok('the recovery index is empty once it is restored', (new RecoveryIndex($rcCatalog, $rcBackup))->rows() === []);
+
+// A backup written before filenames were recorded cannot guess a destination.
+$legacyName = '20260101T000000Z-deadbeef.xml';
+@mkdir($rcBase . '/backups/' . $gone['id'], 0755, true);
+file_put_contents($rcBase . '/backups/' . $gone['id'] . '/' . $legacyName, $rcXml);
+$rcWriter->delete($gone['id'], (string)$rcCatalog->get($gone['id'])['revision']);
+TsTest::throwsCode(
+    'a legacy backup without a filename is refused instead of guessing',
+    'NOT_FOUND',
+    fn() => $rcWriter->restore($gone['id'], $legacyName)
+);
+TsTest::ok('the refused legacy restore writes nothing', !$rcFs->exists('user', 'gone.xml'));
+
+TsTest::eq('parseBackupName splits the sequence suffix', 2, (PathPolicy::parseBackupName('20260101T000000Z-abcdef12~2-x.xml')['seq'] ?? 0));
+TsTest::eq('parseBackupName reads the filename', 'x.xml', PathPolicy::parseBackupName('20260101T000000Z-abcdef12~2-x.xml')['filename'] ?? null);
+TsTest::ok('a legacy backup name is still accepted for listing', PathPolicy::isSafeBackupName('20260101T000000Z-abcdef12.xml'));
+TsTest::ok('an unsafe backup name is rejected', !PathPolicy::isSafeBackupName('../../../etc/passwd'));
+
+TsTest::section('writer: same-second backups keep their order');
+
+$orderBase = TsTest::tempDir('order');
+$orderBk   = new BackupManager($orderBase . '/backups');
+$orderId   = 'u-0123456789ab';
+$n1 = $orderBk->create($orderId, 'a.xml', '<Container version="2"><Name>v1</Name></Container>')['name'];
+$n2 = $orderBk->create($orderId, 'a.xml', '<Container version="2"><Name>v2</Name></Container>')['name'];
+$n3 = $orderBk->create($orderId, 'a.xml', '<Container version="2"><Name>v3</Name></Container>')['name'];
+
+TsTest::eq('the sequence increments within one second', 3, PathPolicy::parseBackupName($n3)['seq'] ?? 0);
+$ordered = array_column($orderBk->list($orderId), 'name');
+TsTest::eq('the newest same-second backup is listed first', $n3, $ordered[0]);
+TsTest::eq('the middle one follows', $n2, $ordered[1]);
+TsTest::eq('the oldest is last', $n1, $ordered[2]);
+TsTest::eq('latest() returns the newest by time, not by hash', $n3, $orderBk->latest($orderId));

@@ -22,6 +22,7 @@ use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\RecoveryIndex;
 
 final class PageView
 {
@@ -43,7 +44,7 @@ final class PageView
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
                 'diagnostics' => self::diagnosticsView(),
-                default       => self::listView($get, $catalog, $csrf, $log),
+                default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
         } catch (TemplateStudioException $e) {
             $body = self::errorPanel($e->errorCode, $e->getMessage());
@@ -69,7 +70,7 @@ final class PageView
 
     /* ---------- views ---------- */
 
-    private static function listView(array $get, TemplateCatalog $catalog, ?string $csrf, AuditLog $log): string
+    private static function listView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log): string
     {
         $search = trim((string)($get['search'] ?? ''));
         $rows   = $catalog->list($search !== '' ? $search : null);
@@ -127,6 +128,7 @@ final class PageView
             $html .= '</tbody></table>';
         }
 
+        $html .= self::recoveryPanel($backup, $catalog, $csrf);
         $html .= self::activityPanel($log);
 
         $html .= '</section>';
@@ -138,6 +140,45 @@ final class PageView
      * values, and only a fixed set of context keys is rendered, so this panel
      * cannot leak a template's contents (SECURITY.md §7).
      */
+    /**
+     * Deleted templates whose backups are still on flash (AGENTS.md rule 8).
+     * Rendered only when there is something to recover.
+     */
+    private static function recoveryPanel(BackupManager $backup, TemplateCatalog $catalog, ?string $csrf): string
+    {
+        $rows = (new RecoveryIndex($catalog, $backup))->rows();
+        if ($rows === []) {
+            return '';
+        }
+
+        $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
+        $html = '<h3 class="ts-subtitle">Deleted templates · restorable from backup</h3>'
+            . '<table class="ts-table ts-recovery"><thead><tr>'
+            . '<th>Template</th><th>Versions</th><th>Newest backup</th><th>Size</th><th class="ts-actions-col">Actions</th>'
+            . '</tr></thead><tbody>';
+        foreach ($rows as $row) {
+            $filename = $row['filename'];
+            $label    = $filename ?? $row['id'];
+            $actions  = $row['recoverable']
+                ? '<button class="ts-btn" type="button" data-action="restore"'
+                    . ' data-id="' . self::esc($row['id']) . '"'
+                    . ' data-backup="' . self::esc($row['backup']) . '"'
+                    . ' data-recovered="1"'
+                    . ' data-name="' . self::esc($label) . '"' . $disabled . '>Restore</button>'
+                : '<span class="ts-muted">filename not recorded</span>';
+            $html .= '<tr>'
+                . '<td><div class="ts-name ts-mono">' . self::esc($label) . '</div>'
+                . '<div class="ts-muted">' . self::esc($row['origin']) . '</div></td>'
+                . '<td>' . (int)$row['versions'] . '</td>'
+                . '<td class="ts-mono ts-wrap">' . self::esc($row['backup']) . '</td>'
+                . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$row['size'])) . '</td>'
+                . '<td class="ts-actions-col">' . $actions . '</td>'
+                . '</tr>';
+        }
+        return $html . '</tbody></table>'
+            . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
+    }
+
     private static function activityPanel(AuditLog $log): string
     {
         $entries = $log->tail(10);

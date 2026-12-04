@@ -288,3 +288,39 @@ TsTest::eq('activity limit is clamped to a minimum of 1', 1, count($router->hand
 $activityPage = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log);
 TsTest::ok('list page shows recent activity', str_contains($activityPage, 'Recent activity'));
 TsTest::ok('activity panel shows the action', str_contains($activityPage, 'ts-activity'));
+
+TsTest::section('api: deleted templates stay recoverable');
+
+$goneXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>api-gone</Name><Repository>example/api-gone</Repository><Network>bridge</Network></Container>';
+$gone = $router->handle('POST', 'create', ['filename' => 'api-gone.xml', 'xml' => $goneXml]);
+$router->handle('POST', 'delete', ['id' => $gone['id'], 'revision' => $gone['revision'], 'confirmed' => '1']);
+
+$goneBackups = $router->handle('GET', 'backups', ['id' => $gone['id']]);
+TsTest::ok('backups still lists after the delete', ($goneBackups['deleted'] ?? false) === true);
+TsTest::eq('the deleted template has no catalog row', null, $goneBackups['template']);
+TsTest::ok('the backup can be restored', ($goneBackups['recoverable'] ?? false) === true);
+
+$recoverable = $router->handle('GET', 'recoverable', []);
+$ids = array_column($recoverable['rows'], 'id');
+TsTest::ok('recoverable lists the deleted template', in_array($gone['id'], $ids, true));
+$goneRow = null;
+foreach ($recoverable['rows'] as $row) {
+    if ($row['id'] === $gone['id']) {
+        $goneRow = $row;
+    }
+}
+TsTest::eq('recoverable names the filename to restore', 'api-gone.xml', $goneRow['filename'] ?? null);
+$liveIds = array_column($catalog->list(), 'id');
+TsTest::ok('recoverable never lists a live template', array_intersect($ids, $liveIds) === []);
+
+$notRecoverable = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('list page offers the deleted template', str_contains($notRecoverable, 'data-recovered="1"'));
+TsTest::ok('list page shows the recovery panel', str_contains($notRecoverable, 'Deleted templates'));
+
+$recovered = $router->handle('POST', 'restore', ['id' => $gone['id'], 'backup' => $goneBackups['backups'][0]['name']]);
+TsTest::eq('restore recreates the deleted file', 'api-gone.xml', $recovered['filename'] ?? null);
+TsTest::ok('restore reports it was a recovery', ($recovered['recovered'] ?? false) === true);
+TsTest::ok('the file is back on disk', is_file($user . '/api-gone.xml'));
+TsTest::ok('recoverable no longer lists it', !in_array($gone['id'], array_column($router->handle('GET', 'recoverable', [])['rows'], 'id'), true));
+TsTest::ok('the restored template is listed again', in_array($gone['id'], array_column($router->handle('GET', 'list', [])['templates'], 'id'), true));
