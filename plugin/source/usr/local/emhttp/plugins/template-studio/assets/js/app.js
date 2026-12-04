@@ -159,6 +159,11 @@
         var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
+        // A validation failure carries the concrete issues; surface them in
+        // the source editor's issue box instead of only a one-line flash.
+        if (error.code === 'VALIDATION_FAILED' && error.details) {
+          showValidationIssues(error.details);
+        }
         return;
       }
       onSuccess(result.json.data || {});
@@ -484,6 +489,70 @@
     });
   }
 
+  // Render validation errors/warnings into the source editor's issue box.
+  function showValidationIssues(details) {
+    var target = document.getElementById('ts-validation');
+    if (!target) {
+      return;
+    }
+    target.textContent = '';
+    var errors = (details && details.errors) || [];
+    var warnings = (details && details.warnings) || [];
+    var list = document.createElement('ul');
+    errors.forEach(function (issue) {
+      var item = document.createElement('li');
+      item.textContent = (issue.code || 'error') + ': ' + (issue.message || '');
+      item.className = 'ts-status-bad';
+      list.appendChild(item);
+    });
+    warnings.forEach(function (issue) {
+      var item = document.createElement('li');
+      item.textContent = (issue.code || 'warning') + ': ' + (issue.message || '');
+      list.appendChild(item);
+    });
+    if (list.childNodes.length) {
+      target.appendChild(list);
+    } else {
+      target.textContent = 'No errors reported.';
+    }
+  }
+
+  // Source XML preview: validate the current textarea and show the indented
+  // form the save would write, without writing anything.
+  function sourcePreview() {
+    var form = document.getElementById('ts-editor');
+    var dlg = document.getElementById('ts-source-preview-dialog');
+    if (!form || !dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the preview dialog.', 'error');
+      return;
+    }
+    var xml = form.elements.xml.value;
+    setFlash('Building a preview…');
+    request('validate', { xml: xml }, function (data) {
+      var validation = data.validation || {};
+      var status = dlg.querySelector('[data-source-preview-status]');
+      status.className = 'ts-dialog-body ts-preview-status '
+        + (validation.valid ? 'ts-preview-ok' : 'ts-preview-bad');
+      status.textContent = validation.valid
+        ? 'Valid (' + (validation.profile || '') + ' profile). This is the indented XML a save would write.'
+        : 'Not valid — this is how the XML parses, and a save would be refused.';
+
+      var issues = dlg.querySelector('[data-source-preview-issues]');
+      issues.textContent = '';
+      var list = (validation.errors || []).concat(validation.warnings || []);
+      list.forEach(function (issue) {
+        var item = document.createElement('li');
+        item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        issues.appendChild(item);
+      });
+      issues.hidden = list.length === 0;
+
+      dlg.querySelector('[data-source-preview-xml]').textContent = data.xml || xml;
+      dlg.showModal();
+      setFlash('Preview ready. Nothing was written.', 'ok');
+    });
+  }
+
   // Enter inside the new-template form must not reload the page and lose input.
   var newForm = document.getElementById('ts-new');
   if (newForm) {
@@ -588,6 +657,10 @@
 
     if (action === 'save') {
       saveEditor();
+      return;
+    }
+    if (action === 'source-preview') {
+      sourcePreview();
       return;
     }
     if (action === 'apply') {
@@ -702,6 +775,28 @@
           confirmed: '1'
         }, function () {
           go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=backupdeleted');
+        });
+      });
+    }
+    if (action === 'purgedeleted') {
+      var templateId = button.getAttribute('data-id');
+      var forgetName = button.getAttribute('data-name') || 'this template';
+      button.disabled = true;
+      confirmDialog({
+        title: 'Forget this deleted template?',
+        body: 'All backups of ' + forgetName + ' will be removed from flash. It will no longer be restorable.',
+        confirmText: 'Delete backups',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('purgedeleted', {
+          id: templateId,
+          confirmed: '1'
+        }, function () {
+          go('?view=list&notice=purged');
         });
       });
     }

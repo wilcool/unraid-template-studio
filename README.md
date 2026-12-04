@@ -21,10 +21,11 @@ backup and revision checks (validation happens in the same step), duplicate
 (including system templates, with an editable copy name), download, delete
 with a recoverable backup, restore, and review recent operations — the list
 and activity panel are both paged. Deleting a template keeps its backup, and
-the list view offers a "Deleted templates" panel that puts it back. Backed by
-536 automated assertions plus 173 run on the server itself, and a 15-action
-JSON API (including `deletebackup`) with CSRF on `api.php` (the page URL is
-HTML only: Unraid's layout wraps anything a page body echoes).
+the list view offers a "Deleted templates" panel that puts it back — or, once
+a restore is no longer wanted, a Delete action that forgets it for good. Backed
+by 547 automated assertions plus 173 run on the server itself, and a 16-action
+JSON API (including `deletebackup` and `purgedeleted`) with CSRF on `api.php`
+(the page URL is HTML only: Unraid's layout wraps anything a page body echoes).
 
 Phase 2 adds a field editor beside the source editor: metadata inputs and one
 card per Config entry (Type, Target, Mode, Default, Description, Display,
@@ -35,7 +36,9 @@ it. Apply writes that same formatted XML; a successful Save returns to the
 list with a notice. Individual backup versions can be deleted, and the plugin
 installs its own icon for the Plugins row and the Tools card. The list shows a
 de-prefixed display name (`my-mi-gpt-copy.xml` → "mi-gpt-copy") and the WebUI
-field suggests `http://[IP]:[PORT:8080]`. The browser sends a change set,
+field suggests `http://[IP]:[PORT:8080]`. The four list actions are one style
+and wrap two per row, and the source editor has its own Preview (indented XML
+plus the full validation result). The browser sends a change set,
 never XML, so the server still edits the retained DOM and unknown content
 survives.
 

@@ -29,19 +29,19 @@ use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
-        'deletebackup',
+        'deletebackup', 'purgedeleted',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -83,6 +83,7 @@ final class Router
             'apply'     => $this->applyFields($input),
             'preview'   => $this->previewFields($input),
             'deletebackup' => $this->deleteBackup($input),
+            'purgedeleted' => $this->purgeDeleted($input),
         };
     }
 
@@ -236,6 +237,9 @@ final class Router
                 'sourceOnly'      => $doc->isSourceOnly(),
                 'unknownElements' => $doc->unknownElements(),
             ],
+            // The same indented form the editor would write on save, so the
+            // source preview shows exactly what lands on flash.
+            'xml'        => TemplateSerializer::toXmlFormatted($doc),
         ];
     }
 
@@ -340,6 +344,50 @@ final class Router
             'backup'  => $removed['name'],
             'size'    => $removed['size'],
             'backups' => $this->backup->list($id),
+        ];
+    }
+
+    /**
+     * Forget a deleted template: remove all of its backups from flash.
+     *
+     * The Deleted-templates panel lists templates whose file is gone but whose
+     * backups remain, so a delete stays recoverable. This action is the other
+     * half: once the user is sure, drop those backups too. It is refused unless
+     * the template is actually gone — deleting backups of a live template must
+     * go through `deletebackup`, which never removes the newest version.
+     */
+    private function purgeDeleted(array $input): array
+    {
+        $id        = $this->requireId($input);
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Forgetting a deleted template requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+
+        if ($this->catalog->has($id)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That template still exists; delete its backups from its own page instead.', ['reason' => 'not-deleted']);
+        }
+
+        // Capture the original filename before the backups are gone, so the
+        // activity panel can name what was forgotten.
+        $filename = null;
+        $latest   = $this->backup->latest($id);
+        if ($latest !== null) {
+            $filename = $this->backup->filenameFor($latest);
+        }
+
+        $removed = $this->backup->purge($id);
+
+        $this->log->record('forget-deleted', [
+            'filename' => $filename ?? $id,
+            'versions' => $removed['versions'],
+        ]);
+
+        return [
+            'id'       => $id,
+            'versions' => $removed['versions'],
+            'bytes'    => $removed['bytes'],
+            'rows'     => (new RecoveryIndex($this->catalog, $this->backup))->rows(),
         ];
     }
 

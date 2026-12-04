@@ -6,15 +6,16 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Duplicate/Download, backup list with Restore and Delete-one-version; malformed files open as raw source for repair |
+| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Preview/Duplicate/Download, backup list with Restore and Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
 Progressive enhancement: list, summary, activity, XML and the fields form
 render without JavaScript; save, create, duplicate, delete, restore,
-deletebackup, apply, preview and field reordering require it (and CSRF).
+deletebackup, purgedeleted, apply, preview and field reordering require it
+(and CSRF).
 Successful mutations return to the list with a notice banner
 (`?view=list&notice=saved|applied|restored`) instead of reloading in place.
 The plugin installs a 128×128 PNG icon that both `.page` headers and the
@@ -25,12 +26,20 @@ and `.xml` suffix are dropped, so `my-mi-gpt-copy.xml` reads "mi-gpt-copy".
 This is independent of the `<Container><Name>` inside the file (which the
 editor title still shows verbatim), so a duplicate that forgot to update its
 name is still recognisable in the list. Duplicate opens an in-page dialog
-where the copy's container name can be set before it is written; without one,
-the name is re-derived from the new filename.
+where the copy's container name can be set before it is written; the filename
+then follows as `my-<name>.xml` (sanitised), so naming a copy `mi-gpt-copy222`
+lands on `my-mi-gpt-copy222.xml`. Without a name, the copy keeps a `-copy`
+filename and re-derives its `<Name>` from it.
 
-Source XML has no separate Validate button: Save parses and validates before
-writing, and a malformed file is refused there with the error shown next to
-the buttons.
+Source XML has a **Preview** button that parses the textarea and shows the
+indented XML a save would write, plus the full validation result, without
+writing. Save parses and validates before writing, and a malformed file is
+refused there with the concrete error/warning list shown next to the buttons
+(not just a one-line message).
+
+The **Deleted templates** panel has both Restore and a Delete action; the
+latter (`purgedeleted`) drops every backup of a deleted template so flash
+space can be reclaimed once a restore is no longer wanted.
 
 Not built: drag-and-drop ordering, undo/redo, CodeMirror-class source
 editing, ZIP export, multi-select batch actions, and the read-only form

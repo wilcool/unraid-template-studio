@@ -176,8 +176,8 @@ $catalog->refresh();
 $sysId = TemplateCatalog::idFor('system', 'sys-source.xml');
 
 $dup = $writer->duplicate($sysId, null, 'copied-name');
-TsTest::eq('duplicate picks a copy filename', 'sys-source-copy.xml', $dup['filename']);
-TsTest::ok('duplicate lands in the user root', $fs->exists('user', 'sys-source-copy.xml'));
+TsTest::eq('duplicate derives my-<name>.xml from the name', 'my-copied-name.xml', $dup['filename']);
+TsTest::ok('duplicate lands in the user root', $fs->exists('user', 'my-copied-name.xml'));
 TsTest::eq('duplicate applies the new name', 'copied-name', $catalog->get($dup['id'])['name']);
 TsTest::ok(
     'system source is left untouched',
@@ -185,7 +185,7 @@ TsTest::ok(
 );
 
 $dup2 = $writer->duplicate($sysId);
-TsTest::eq('second duplicate avoids the taken filename', 'sys-source-copy-2.xml', $dup2['filename']);
+TsTest::eq('unnamed duplicate keeps the -copy filename', 'sys-source-copy.xml', $dup2['filename']);
 
 TsTest::throwsCode(
     'system templates cannot be saved in place',

@@ -132,7 +132,10 @@ passed. `tests/suites/package.php` guards them.
    `echo '<base64>' | base64 -d > …/images/template-studio.png`. Name it in
    the `.plg` (`icon="template-studio.png"`) and in both `.page` headers, and
    create the `images/` directory in the install Run block. The `]]>`
-   guard alone does not catch arbitrary control bytes.
+   guard alone does not catch arbitrary control bytes. **CI's embedded-file
+   count must therefore exclude `*.png`** (`find … ! -name '*.png'`): the icon
+   is not a `<FILE Name=…>` entry, so counting it made the `package` job fail
+   with 29 embedded vs 30 on disk.
 
 Ten rules in total; `tests/suites/package.php` guards all of them.
 
@@ -171,7 +174,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 536 assertions; exit 1 on any failure
+php tests/run.php                  # 547 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
@@ -236,7 +239,7 @@ and on manual dispatch:
 | Job | What it enforces |
 | --- | --- |
 | `verify` (PHP 8.2 / 8.3 / 8.4) | `php -l` on every PHP file and the `.page`, `Menu=` header present, `php tests/run.php`, `bash -n` on build scripts, ShellCheck at error severity |
-| `package` | `make-plg.sh` + `build.sh` succeed, PLG is valid XML, `.txz` really is xz, embedded file count equals source file count, no CRLF and no `]]>` in the source tree; uploads both artifacts |
+| `package` | `make-plg.sh` + `build.sh` succeed, PLG is valid XML, `.txz` really is xz, embedded `<FILE Name=` count equals the source file count excluding `*.png`, no CRLF and no `]]>` in the source tree; uploads both artifacts |
 
 The `package` job is the only place that proves the build works end to end.
 A green `verify` alone does not mean the plugin installs.

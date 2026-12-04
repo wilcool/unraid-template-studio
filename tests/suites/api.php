@@ -137,6 +137,7 @@ TsTest::section('api: validate');
 $good = $router->handle('POST', 'validate', ['xml' => $xssXml]);
 TsTest::ok('valid document reported valid', $good['validation']['valid'] === true);
 TsTest::eq('summary reports config count', 1, $good['summary']['configCount']);
+TsTest::ok('validate returns the indented XML for the preview', isset($good['xml']) && str_contains($good['xml'], "\n  <"));
 
 $bad = $router->handle('POST', 'validate', ['xml' => '<?xml version="1.0"?><Container><Name>unclosed</Container>']);
 TsTest::ok('malformed document is a validation result, not an exception', $bad['validation']['valid'] === false);
@@ -387,6 +388,35 @@ TsTest::ok('restore reports it was a recovery', ($recovered['recovered'] ?? fals
 TsTest::ok('the file is back on disk', is_file($user . '/api-gone.xml'));
 TsTest::ok('recoverable no longer lists it', !in_array($gone['id'], array_column($router->handle('GET', 'recoverable', [])['rows'], 'id'), true));
 TsTest::ok('the restored template is listed again', in_array($gone['id'], array_column($router->handle('GET', 'list', [])['templates'], 'id'), true));
+
+TsTest::section('api: forget a deleted template (purge its backups)');
+
+$forgetXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>api-forget</Name><Repository>example/api-forget</Repository><Network>bridge</Network></Container>';
+$forget = $router->handle('POST', 'create', ['filename' => 'api-forget.xml', 'xml' => $forgetXml]);
+$router->handle('POST', 'delete', ['id' => $forget['id'], 'revision' => $forget['revision'], 'confirmed' => '1']);
+
+TsTest::ok('the forgotten candidate is recoverable', in_array($forget['id'], array_column($router->handle('GET', 'recoverable', [])['rows'], 'id'), true));
+
+TsTest::throwsCode(
+    'forgetting requires confirmation',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'purgedeleted', ['id' => $forget['id']])
+);
+
+$purged = $router->handle('POST', 'purgedeleted', ['id' => $forget['id'], 'confirmed' => '1']);
+TsTest::ok('purge reports removed versions', ($purged['versions'] ?? 0) >= 1);
+TsTest::ok('recoverable no longer lists the forgotten template', !in_array($forget['id'], array_column($router->handle('GET', 'recoverable', [])['rows'], 'id'), true));
+TsTest::ok('forgotten backups are gone from disk', $router->handle('GET', 'backups', ['id' => $forget['id']])['backups'] === []);
+
+TsTest::throwsCode(
+    'a live template cannot be purged this way',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'purgedeleted', ['id' => $gone['id'], 'confirmed' => '1'])
+);
+
+$purgeUi = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('the recovery panel offers a Delete action', str_contains($purgeUi, 'data-action="purgedeleted"'));
 
 TsTest::section('api: structured field edit (apply)');
 

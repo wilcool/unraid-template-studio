@@ -22,10 +22,10 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
-  `deletebackup` (`POST` only).
-- Extra: `validate` (`POST`, returns validation instead of saving) and
-  `preview` (`POST`, returns the XML `apply` would write, plus its
-  validation, without writing or backing up).
+  `deletebackup`, `purgedeleted` (`POST` only).
+- Extra: `validate` (`POST`, returns validation plus the indented `xml`,
+  instead of saving) and `preview` (`POST`, returns the XML `apply` would
+  write, plus its validation, without writing or backing up).
 - Every mutation requires a valid `csrf_token`; failures return
   `401 UNAUTHORIZED` and change nothing. `preview` writes nothing but is
   `POST`-only too, because it carries the same `fields` payload.
@@ -67,11 +67,24 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   not touched. The template must still exist, so the newest backup of a
   deleted template — the thing that makes it recoverable — cannot be dropped
   through this action, and the response echoes the remaining `backups`.
+- `purgedeleted` forgets a deleted template: `id` and `confirmed`. It removes
+  every backup version (and the now-empty directory) of a template that is
+  **gone** from the catalog, and refuses a live template with `INVALID_REQUEST`
+  (use `deletebackup` from its own page instead). It returns `versions`,
+  `bytes` and the remaining `rows` of the recovery index. This is the other
+  half of rule 8 — a delete stays recoverable, and this is how a user chooses
+  to give that up.
+- `validate` returns `validation`, `summary` and `xml`; `xml` is the indented
+  (`formatOutput`) form the editor would write on save, so the source preview
+  shows exactly what lands on flash. On a malformed document it returns a
+  `malformed-xml` validation result (not a transport error) and no `xml`.
 - `list` rows carry a `displayName` derived from the filename (the `my-`
   prefix and `.xml` suffix are dropped), distinct from `name`, which is the
   `<Container><Name>` verbatim. `duplicate` accepts an optional `name`; when
-  omitted, the copy re-derives its `<Name>` from the new filename so a
-  duplicate is recognisable by name rather than inheriting the source's.
+  a name is given (and no `filename`), the filename is derived from it as
+  `my-<name>.xml` (sanitised to one safe path segment), so name and filename
+  stay in step. When `name` is omitted, the copy keeps a `-copy` filename and
+  re-derives its `<Name>` from that filename.
 
 Implemented: every endpoint above except ZIP export, diff and settings.
 XML import is a UI flow (file picker reads locally, then `create` validates

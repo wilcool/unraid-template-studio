@@ -4,10 +4,32 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Fixed — duplicate naming, actions layout, source validation, and CI
+- **Duplicate now keeps name and filename in step.** Naming a copy
+  `mi-gpt-copy222` produces `my-mi-gpt-copy222.xml` (the `my-` convention is
+  applied and the name is sanitised to one safe path segment), instead of a
+  `-copy.xml` filename that no longer matched what the list showed.
+- **The four list actions are now visually identical and wrap two per row.**
+  Edit/Duplicate/Download/Delete share one button style (the red `ts-btn-danger`
+  was dropped so none stands out) and lay out as a 2×2 grid, so the Actions
+  column stays narrow instead of four buttons jamming into one line.
+- **The Source XML editor now previews and reports validation properly.** A new
+  Preview button parses the textarea, shows the indented XML a save would write
+  and the full validation result (nothing is written). Save's validation
+  failures now surface the concrete error/warning list next to the buttons,
+  not just a one-line message.
+- **The Deleted-templates panel can now forget a template.** A Delete action
+  runs the new `purgedeleted` action, which removes every backup of a
+  deleted template (and only a deleted template — a live one is refused) so
+  flash space can be reclaimed once a restore is no longer wanted.
+- **GitHub Actions passes again.** The `package` job counted embedded files
+  with `grep '<FILE Name='`, which the base64-shipped PNG icon is not, so the
+  count (29) never matched the source tree (30). The check now excludes
+  `*.png`, matching how `make-plg.sh` actually embeds the icon.
+
 ### Fixed — list usability and a stale plugin status
-- **Row actions no longer wrap.** Four buttons (Edit/Duplicate/Download/Delete)
-  broke onto two lines because `.ts-row-actions` wrapped; it is now a single
-  non-wrapping flex row.
+- **Row actions wrap two per row** (2×2) so the Actions column stays narrow;
+  earlier they were a single non-wrapping row.
 - **Status reads "OK", not "ok", and keeps its distance from the "N warn"
   badge** — the status word is uppercased and given an 8 px gap.
 - **A duplicate's container name is now editable before it is written.** Clicking

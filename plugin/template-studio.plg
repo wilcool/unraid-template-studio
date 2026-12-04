@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.042240">
+<!ENTITY version    "2026.12.05.044333">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.042240
+### 2026.12.05.044333
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -367,14 +367,15 @@ require_once __DIR__ . '/src/bootstrap.php';
   border-color: #a93226;
 }
 
-/* Row actions sit in a table cell; a flex row keeps their heights equal and
-   the gaps even (margins on inline-blocks drifted once a button wrapped).
-   No wrap: four actions must stay on one line, never break into two rows. */
+/* Row actions sit in a table cell. They wrap two per row (2x2 for the four
+   list actions) so the column stays narrow, and every button is the same size:
+   equal 1fr tracks keep the four buttons aligned instead of ragged. */
 .ts-row-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  justify-content: flex-end;
-  flex-wrap: nowrap;
+  justify-content: end;
+  justify-items: stretch;
 }
 
 .ts-link { color: #2f7fd1; text-decoration: none; }
@@ -1045,6 +1046,11 @@ require_once __DIR__ . '/src/bootstrap.php';
         var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
+        // A validation failure carries the concrete issues; surface them in
+        // the source editor's issue box instead of only a one-line flash.
+        if (error.code === 'VALIDATION_FAILED' && error.details) {
+          showValidationIssues(error.details);
+        }
         return;
       }
       onSuccess(result.json.data || {});
@@ -1370,6 +1376,70 @@ require_once __DIR__ . '/src/bootstrap.php';
     });
   }
 
+  // Render validation errors/warnings into the source editor's issue box.
+  function showValidationIssues(details) {
+    var target = document.getElementById('ts-validation');
+    if (!target) {
+      return;
+    }
+    target.textContent = '';
+    var errors = (details && details.errors) || [];
+    var warnings = (details && details.warnings) || [];
+    var list = document.createElement('ul');
+    errors.forEach(function (issue) {
+      var item = document.createElement('li');
+      item.textContent = (issue.code || 'error') + ': ' + (issue.message || '');
+      item.className = 'ts-status-bad';
+      list.appendChild(item);
+    });
+    warnings.forEach(function (issue) {
+      var item = document.createElement('li');
+      item.textContent = (issue.code || 'warning') + ': ' + (issue.message || '');
+      list.appendChild(item);
+    });
+    if (list.childNodes.length) {
+      target.appendChild(list);
+    } else {
+      target.textContent = 'No errors reported.';
+    }
+  }
+
+  // Source XML preview: validate the current textarea and show the indented
+  // form the save would write, without writing anything.
+  function sourcePreview() {
+    var form = document.getElementById('ts-editor');
+    var dlg = document.getElementById('ts-source-preview-dialog');
+    if (!form || !dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the preview dialog.', 'error');
+      return;
+    }
+    var xml = form.elements.xml.value;
+    setFlash('Building a preview…');
+    request('validate', { xml: xml }, function (data) {
+      var validation = data.validation || {};
+      var status = dlg.querySelector('[data-source-preview-status]');
+      status.className = 'ts-dialog-body ts-preview-status '
+        + (validation.valid ? 'ts-preview-ok' : 'ts-preview-bad');
+      status.textContent = validation.valid
+        ? 'Valid (' + (validation.profile || '') + ' profile). This is the indented XML a save would write.'
+        : 'Not valid — this is how the XML parses, and a save would be refused.';
+
+      var issues = dlg.querySelector('[data-source-preview-issues]');
+      issues.textContent = '';
+      var list = (validation.errors || []).concat(validation.warnings || []);
+      list.forEach(function (issue) {
+        var item = document.createElement('li');
+        item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        issues.appendChild(item);
+      });
+      issues.hidden = list.length === 0;
+
+      dlg.querySelector('[data-source-preview-xml]').textContent = data.xml || xml;
+      dlg.showModal();
+      setFlash('Preview ready. Nothing was written.', 'ok');
+    });
+  }
+
   // Enter inside the new-template form must not reload the page and lose input.
   var newForm = document.getElementById('ts-new');
   if (newForm) {
@@ -1474,6 +1544,10 @@ require_once __DIR__ . '/src/bootstrap.php';
 
     if (action === 'save') {
       saveEditor();
+      return;
+    }
+    if (action === 'source-preview') {
+      sourcePreview();
       return;
     }
     if (action === 'apply') {
@@ -1588,6 +1662,28 @@ require_once __DIR__ . '/src/bootstrap.php';
           confirmed: '1'
         }, function () {
           go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=backupdeleted');
+        });
+      });
+    }
+    if (action === 'purgedeleted') {
+      var templateId = button.getAttribute('data-id');
+      var forgetName = button.getAttribute('data-name') || 'this template';
+      button.disabled = true;
+      confirmDialog({
+        title: 'Forget this deleted template?',
+        body: 'All backups of ' + forgetName + ' will be removed from flash. It will no longer be restorable.',
+        confirmText: 'Delete backups',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('purgedeleted', {
+          id: templateId,
+          confirmed: '1'
+        }, function () {
+          go('?view=list&notice=purged');
         });
       });
     }
@@ -1869,19 +1965,19 @@ use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
-        'deletebackup',
+        'deletebackup', 'purgedeleted',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -1923,6 +2019,7 @@ final class Router
             'apply'     => $this->applyFields($input),
             'preview'   => $this->previewFields($input),
             'deletebackup' => $this->deleteBackup($input),
+            'purgedeleted' => $this->purgeDeleted($input),
         };
     }
 
@@ -2076,6 +2173,9 @@ final class Router
                 'sourceOnly'      => $doc->isSourceOnly(),
                 'unknownElements' => $doc->unknownElements(),
             ],
+            // The same indented form the editor would write on save, so the
+            // source preview shows exactly what lands on flash.
+            'xml'        => TemplateSerializer::toXmlFormatted($doc),
         ];
     }
 
@@ -2180,6 +2280,50 @@ final class Router
             'backup'  => $removed['name'],
             'size'    => $removed['size'],
             'backups' => $this->backup->list($id),
+        ];
+    }
+
+    /**
+     * Forget a deleted template: remove all of its backups from flash.
+     *
+     * The Deleted-templates panel lists templates whose file is gone but whose
+     * backups remain, so a delete stays recoverable. This action is the other
+     * half: once the user is sure, drop those backups too. It is refused unless
+     * the template is actually gone — deleting backups of a live template must
+     * go through `deletebackup`, which never removes the newest version.
+     */
+    private function purgeDeleted(array $input): array
+    {
+        $id        = $this->requireId($input);
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Forgetting a deleted template requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+
+        if ($this->catalog->has($id)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That template still exists; delete its backups from its own page instead.', ['reason' => 'not-deleted']);
+        }
+
+        // Capture the original filename before the backups are gone, so the
+        // activity panel can name what was forgotten.
+        $filename = null;
+        $latest   = $this->backup->latest($id);
+        if ($latest !== null) {
+            $filename = $this->backup->filenameFor($latest);
+        }
+
+        $removed = $this->backup->purge($id);
+
+        $this->log->record('forget-deleted', [
+            'filename' => $filename ?? $id,
+            'versions' => $removed['versions'],
+        ]);
+
+        return [
+            'id'       => $id,
+            'versions' => $removed['versions'],
+            'bytes'    => $removed['bytes'],
+            'rows'     => (new RecoveryIndex($this->catalog, $this->backup))->rows(),
         ];
     }
 
@@ -4194,6 +4338,47 @@ final class BackupManager
         return ['name' => $backupName, 'size' => $size === false ? 0 : $size];
     }
 
+    /**
+     * Remove every backup version of a template and the now-empty directory.
+     *
+     * This is the explicit "forget a deleted template" path from the
+     * Deleted-templates panel: once a template is gone from the catalog, the
+     * user may choose to drop its backups too rather than keep them on flash
+     * forever. It only ever touches the backup directory for one ID, never a
+     * template file (there is none — that is the point).
+     *
+     * @return array{id:string,versions:int,bytes:int}
+     */
+    public function purge(string $templateId): array
+    {
+        $dir = $this->dirFor($templateId);
+        if (!is_dir($dir)) {
+            return ['id' => $templateId, 'versions' => 0, 'bytes' => 0];
+        }
+
+        $entries = $this->list($templateId);
+        $bytes   = 0;
+        foreach ($entries as $entry) {
+            $path = $dir . DIRECTORY_SEPARATOR . $entry['name'];
+            if (is_link($path) || !is_file($path)) {
+                continue;
+            }
+            $real     = realpath($path);
+            $realRoot = realpath($this->root);
+            if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+                continue;
+            }
+            if (@unlink($real)) {
+                $bytes += (int)$entry['size'];
+            }
+        }
+        // Drop the directory when it is empty; ignore failures — a leftover
+        // empty dir is harmless.
+        @rmdir($dir);
+
+        return ['id' => $templateId, 'versions' => count($entries), 'bytes' => $bytes];
+    }
+
     private function dirFor(string $templateId): string
     {
         if (!PathPolicy::isSafeId($templateId)) {
@@ -5452,7 +5637,9 @@ final class TemplateWriter
 
         $filename = $newFilename !== null && trim($newFilename) !== ''
             ? $newFilename
-            : $this->copyFilename($entry['filename']);
+            : (($newName !== null && trim($newName) !== '')
+                ? $this->filenameFromName(trim($newName))
+                : $this->copyFilename($entry['filename']));
         PathPolicy::assertSafeFilename($filename);
         $filename = $this->uniqueFilename($filename);
 
@@ -5677,6 +5864,30 @@ final class TemplateWriter
         return $base . '-copy.xml';
     }
 
+    /**
+     * Turn a container name into the user-template filename Unraid expects:
+     * my-<name>.xml. Duplicating "mi-gpt-copy222" therefore lands on
+     * my-mi-gpt-copy222.xml instead of a -copy.xml name that no longer
+     * matches what the list shows.
+     *
+     * The name is sanitised to a single safe path segment (leading alphanumeric,
+     * no trailing dot/space, only [A-Za-z0-9._ -]) before the my- convention is
+     * applied, and a leading my- on the input is not doubled.
+     */
+    private function filenameFromName(string $name): string
+    {
+        $base = preg_replace('/\.xml$/i', '', $name) ?? $name;
+        $base = preg_replace('/[^A-Za-z0-9._ -]/', '-', $base) ?? 'template';
+        $base = preg_replace('/^my-/i', '', $base);
+        $base = preg_replace('/^[^A-Za-z0-9]+/', '', $base);
+        $base = preg_replace('/[. ]+$/', '', $base);
+        if (!preg_match('/^[A-Za-z0-9]/', $base)) {
+            $base = 'template' . ($base !== '' ? '-' . $base : '');
+        }
+        $base = rtrim(substr($base, 0, 60), '. ');
+        return 'my-' . $base . '.xml';
+    }
+
     /** Phase 2 uses this for visual edits; kept here so writes stay in one place. */
     public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
     {
@@ -5859,11 +6070,16 @@ final class PageView
             $filename = $row['filename'];
             $label    = $filename ?? $row['id'];
             $actions  = $row['recoverable']
-                ? '<button class="ts-btn" type="button" data-action="restore"'
+                ? '<div class="ts-row-actions">'
+                    . '<button class="ts-btn" type="button" data-action="restore"'
                     . ' data-id="' . self::esc($row['id']) . '"'
                     . ' data-backup="' . self::esc($row['backup']) . '"'
                     . ' data-recovered="1"'
                     . ' data-name="' . self::esc($label) . '"' . $disabled . '>Restore</button>'
+                    . '<button class="ts-btn" type="button" data-action="purgedeleted"'
+                    . ' data-id="' . self::esc($row['id']) . '"'
+                    . ' data-name="' . self::esc($label) . '"' . $disabled . '>Delete</button>'
+                    . '</div>'
                 : '<span class="ts-muted">filename not recorded</span>';
             $html .= '<tr>'
                 . '<td><div class="ts-name ts-mono">' . self::esc($label) . '</div>'
@@ -5998,7 +6214,7 @@ final class PageView
         $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc($name) . '"' . $disabled . '>Duplicate</button>';
         $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         if ($writable) {
-            $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
+            $actions .= '<button class="ts-btn" type="button" data-action="delete"'
                 . ' data-id="' . self::esc($id) . '"'
                 . ' data-revision="' . self::esc((string)$row['revision']) . '"'
                 . ' data-name="' . self::esc($name) . '"' . $disabled . '>Delete</button>';
@@ -6104,6 +6320,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
+        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
@@ -6446,6 +6663,7 @@ final class PageView
         $html .= self::confirmDialog();
         $html .= self::previewDialog();
         $html .= self::renameDialog();
+        $html .= self::sourcePreviewDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -6538,7 +6756,26 @@ final class PageView
     }
 
     /**
-     * One-shot banner for the view a mutation landed on.
+     * Source preview dialog: what the Source XML textarea would become on save,
+     * re-parsed and re-indented by the server, plus the validation result.
+     * Lives in the shell (like the field preview) because the source <form>
+     * cannot nest a second form.
+     */
+    private static function sourcePreviewDialog(): string
+    {
+        return '<dialog id="ts-source-preview-dialog" class="ts-dialog ts-dialog-wide">'
+            . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
+            . '<h3 class="ts-dialog-title">Preview · Source XML</h3>'
+            . '<p class="ts-dialog-body ts-preview-status" data-source-preview-status></p>'
+            . '<ul class="ts-preview-issues" data-source-preview-issues hidden></ul>'
+            . '<pre class="ts-preview-xml" data-source-preview-xml></pre>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
+            . '</div>'
+            . '</form></dialog>';
+    }
+
+    /**
      *
      * Only known keys are rendered, and the text is fixed: the query string is
      * user input, so it never reaches the HTML directly.
@@ -6550,6 +6787,7 @@ final class PageView
             'applied'       => 'Fields saved. The previous version is kept under Backups.',
             'restored'      => 'Backup restored. The version it replaced was backed up first.',
             'backupdeleted' => 'Backup deleted. The template itself was not touched.',
+            'purged'        => 'Deleted template forgotten. Its backups were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');
         if (!isset($messages[$notice])) {

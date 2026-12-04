@@ -84,8 +84,11 @@ jobs:
           [ "$magic" = "fd377a585a00" ] \
             || { echo "::error::.txz is not xz-compressed (magic $magic)"; exit 1; }
 
+          # PNGs cannot go through CDATA (their header bytes are not valid in
+          # XML 1.0), so the icon is shipped as base64 in a Run block instead
+          # of a <FILE Name=...> entry. The count therefore excludes them.
           embedded="$(grep -c '<FILE Name=' plugin/template-studio.plg)"
-          ondisk="$(find "$PLUGIN_SRC" -type f | wc -l)"
+          ondisk="$(find "$PLUGIN_SRC" -type f ! -name '*.png' | wc -l)"
           [ "$embedded" -eq "$ondisk" ] \
             || { echo "::error::PLG embeds $embedded files, source tree has $ondisk"; exit 1; }
 

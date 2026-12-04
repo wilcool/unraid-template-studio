@@ -167,11 +167,16 @@ final class PageView
             $filename = $row['filename'];
             $label    = $filename ?? $row['id'];
             $actions  = $row['recoverable']
-                ? '<button class="ts-btn" type="button" data-action="restore"'
+                ? '<div class="ts-row-actions">'
+                    . '<button class="ts-btn" type="button" data-action="restore"'
                     . ' data-id="' . self::esc($row['id']) . '"'
                     . ' data-backup="' . self::esc($row['backup']) . '"'
                     . ' data-recovered="1"'
                     . ' data-name="' . self::esc($label) . '"' . $disabled . '>Restore</button>'
+                    . '<button class="ts-btn" type="button" data-action="purgedeleted"'
+                    . ' data-id="' . self::esc($row['id']) . '"'
+                    . ' data-name="' . self::esc($label) . '"' . $disabled . '>Delete</button>'
+                    . '</div>'
                 : '<span class="ts-muted">filename not recorded</span>';
             $html .= '<tr>'
                 . '<td><div class="ts-name ts-mono">' . self::esc($label) . '</div>'
@@ -306,7 +311,7 @@ final class PageView
         $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc($name) . '"' . $disabled . '>Duplicate</button>';
         $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         if ($writable) {
-            $actions .= '<button class="ts-btn ts-btn-danger" type="button" data-action="delete"'
+            $actions .= '<button class="ts-btn" type="button" data-action="delete"'
                 . ' data-id="' . self::esc($id) . '"'
                 . ' data-revision="' . self::esc((string)$row['revision']) . '"'
                 . ' data-name="' . self::esc($name) . '"' . $disabled . '>Delete</button>';
@@ -412,6 +417,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
+        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
@@ -754,6 +760,7 @@ final class PageView
         $html .= self::confirmDialog();
         $html .= self::previewDialog();
         $html .= self::renameDialog();
+        $html .= self::sourcePreviewDialog();
         $html .= '</div>';
 
         // Assets are inlined on purpose: whether the WebGUI executes or serves
@@ -846,7 +853,26 @@ final class PageView
     }
 
     /**
-     * One-shot banner for the view a mutation landed on.
+     * Source preview dialog: what the Source XML textarea would become on save,
+     * re-parsed and re-indented by the server, plus the validation result.
+     * Lives in the shell (like the field preview) because the source <form>
+     * cannot nest a second form.
+     */
+    private static function sourcePreviewDialog(): string
+    {
+        return '<dialog id="ts-source-preview-dialog" class="ts-dialog ts-dialog-wide">'
+            . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
+            . '<h3 class="ts-dialog-title">Preview · Source XML</h3>'
+            . '<p class="ts-dialog-body ts-preview-status" data-source-preview-status></p>'
+            . '<ul class="ts-preview-issues" data-source-preview-issues hidden></ul>'
+            . '<pre class="ts-preview-xml" data-source-preview-xml></pre>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
+            . '</div>'
+            . '</form></dialog>';
+    }
+
+    /**
      *
      * Only known keys are rendered, and the text is fixed: the query string is
      * user input, so it never reaches the HTML directly.
@@ -858,6 +884,7 @@ final class PageView
             'applied'       => 'Fields saved. The previous version is kept under Backups.',
             'restored'      => 'Backup restored. The version it replaced was backed up first.',
             'backupdeleted' => 'Backup deleted. The template itself was not touched.',
+            'purged'        => 'Deleted template forgotten. Its backups were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');
         if (!isset($messages[$notice])) {

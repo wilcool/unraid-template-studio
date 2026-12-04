@@ -206,14 +206,15 @@
   border-color: #a93226;
 }
 
-/* Row actions sit in a table cell; a flex row keeps their heights equal and
-   the gaps even (margins on inline-blocks drifted once a button wrapped).
-   No wrap: four actions must stay on one line, never break into two rows. */
+/* Row actions sit in a table cell. They wrap two per row (2x2 for the four
+   list actions) so the column stays narrow, and every button is the same size:
+   equal 1fr tracks keep the four buttons aligned instead of ragged. */
 .ts-row-actions {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-  justify-content: flex-end;
-  flex-wrap: nowrap;
+  justify-content: end;
+  justify-items: stretch;
 }
 
 .ts-link { color: #2f7fd1; text-decoration: none; }

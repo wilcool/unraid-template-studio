@@ -218,6 +218,47 @@ final class BackupManager
         return ['name' => $backupName, 'size' => $size === false ? 0 : $size];
     }
 
+    /**
+     * Remove every backup version of a template and the now-empty directory.
+     *
+     * This is the explicit "forget a deleted template" path from the
+     * Deleted-templates panel: once a template is gone from the catalog, the
+     * user may choose to drop its backups too rather than keep them on flash
+     * forever. It only ever touches the backup directory for one ID, never a
+     * template file (there is none — that is the point).
+     *
+     * @return array{id:string,versions:int,bytes:int}
+     */
+    public function purge(string $templateId): array
+    {
+        $dir = $this->dirFor($templateId);
+        if (!is_dir($dir)) {
+            return ['id' => $templateId, 'versions' => 0, 'bytes' => 0];
+        }
+
+        $entries = $this->list($templateId);
+        $bytes   = 0;
+        foreach ($entries as $entry) {
+            $path = $dir . DIRECTORY_SEPARATOR . $entry['name'];
+            if (is_link($path) || !is_file($path)) {
+                continue;
+            }
+            $real     = realpath($path);
+            $realRoot = realpath($this->root);
+            if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+                continue;
+            }
+            if (@unlink($real)) {
+                $bytes += (int)$entry['size'];
+            }
+        }
+        // Drop the directory when it is empty; ignore failures — a leftover
+        // empty dir is harmless.
+        @rmdir($dir);
+
+        return ['id' => $templateId, 'versions' => count($entries), 'bytes' => $bytes];
+    }
+
     private function dirFor(string $templateId): string
     {
         if (!PathPolicy::isSafeId($templateId)) {

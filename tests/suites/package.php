@@ -195,8 +195,12 @@ TsTest::ok('duplicate still works without <dialog> (fallback)', str_contains($js
 // The WebUI field suggests the documented placeholder.
 TsTest::ok('the WebUI field shows the http://[IP]:[PORT:8080] placeholder', str_contains($ui, 'http://[IP]:[PORT:8080]'));
 
-// Source XML has no separate Validate button: Save validates before writing.
+// Source XML has no separate Validate button: Save validates before writing,
+// and a Preview button validates + shows the indented XML without writing.
 TsTest::ok('the source editor drops the Validate button', !str_contains($ui, 'data-action="validate"'));
+TsTest::ok('the source editor offers a Preview button', str_contains($ui, 'data-action="source-preview"'));
+TsTest::ok('the shell renders a source preview dialog', str_contains($ui, 'id="ts-source-preview-dialog"'));
+TsTest::ok('the source preview asks for validation', str_contains($js, "request('validate'"));
 
 TsTest::section('packaging: paging and display names');
 
@@ -204,7 +208,8 @@ TsTest::ok('the page size is a fixed constant', str_contains($config, 'PAGE_SIZE
 TsTest::ok('the list view paginates with a pager', str_contains($ui, 'self::pagerHtml'));
 TsTest::ok('the activity panel is paged independently', str_contains($ui, "'activity'"));
 TsTest::ok('the pager renders Previous/Next links', str_contains($ui, 'Previous') && str_contains($ui, 'Next'));
-TsTest::ok('row actions never wrap to two lines', str_contains($css, '.ts-row-actions') && !preg_match('/\.ts-row-actions[^{]*\{[^}]*flex-wrap:\s*wrap/', $css));
+TsTest::ok('row actions wrap two per row', str_contains($css, '.ts-row-actions')
+    && str_contains($css, 'grid-template-columns: repeat(2, minmax(0, 1fr))'));
 TsTest::ok('the status word is spaced from the warn badge', str_contains($css, '.ts-status') && str_contains($css, 'margin-right: 8px'));
 
 TsTest::section('packaging: display name drops the my- prefix');

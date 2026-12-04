@@ -174,7 +174,9 @@ final class TemplateWriter
 
         $filename = $newFilename !== null && trim($newFilename) !== ''
             ? $newFilename
-            : $this->copyFilename($entry['filename']);
+            : (($newName !== null && trim($newName) !== '')
+                ? $this->filenameFromName(trim($newName))
+                : $this->copyFilename($entry['filename']));
         PathPolicy::assertSafeFilename($filename);
         $filename = $this->uniqueFilename($filename);
 
@@ -397,6 +399,30 @@ final class TemplateWriter
         $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
         $base = rtrim(substr($base, 0, 50), '. ');
         return $base . '-copy.xml';
+    }
+
+    /**
+     * Turn a container name into the user-template filename Unraid expects:
+     * my-<name>.xml. Duplicating "mi-gpt-copy222" therefore lands on
+     * my-mi-gpt-copy222.xml instead of a -copy.xml name that no longer
+     * matches what the list shows.
+     *
+     * The name is sanitised to a single safe path segment (leading alphanumeric,
+     * no trailing dot/space, only [A-Za-z0-9._ -]) before the my- convention is
+     * applied, and a leading my- on the input is not doubled.
+     */
+    private function filenameFromName(string $name): string
+    {
+        $base = preg_replace('/\.xml$/i', '', $name) ?? $name;
+        $base = preg_replace('/[^A-Za-z0-9._ -]/', '-', $base) ?? 'template';
+        $base = preg_replace('/^my-/i', '', $base);
+        $base = preg_replace('/^[^A-Za-z0-9]+/', '', $base);
+        $base = preg_replace('/[. ]+$/', '', $base);
+        if (!preg_match('/^[A-Za-z0-9]/', $base)) {
+            $base = 'template' . ($base !== '' ? '-' . $base : '');
+        }
+        $base = rtrim(substr($base, 0, 60), '. ');
+        return 'my-' . $base . '.xml';
     }
 
     /** Phase 2 uses this for visual edits; kept here so writes stay in one place. */
