@@ -13,6 +13,19 @@ User-template directory is correctly identified and permission-tested.
 
 ## Phase 1 --- MVP Template Manager
 
+Status (2026-12-05): backend service layer done, UI and endpoints pending.
+
+| Feature | Status |
+| --- | --- |
+| Filesystem adapter (allowlist, containment, atomic write) | done |
+| Catalog: list, search, origin tagging, stable ID, revision | done (service) |
+| Parser / serializer with unknown-node preservation | done |
+| Syntax + semantic validation (basic/compatibility/strict) | done |
+| Automatic/manual backup, retention, restore | done (service) |
+| Create / edit / duplicate / delete with revision checks | done (service) |
+| Operation log with secret redaction | done |
+| Dashboard, list UI, editor, import/export, JSON API | not built |
+
 Features: - Dashboard (counts, recent changes, quick actions) - List and
 search templates - Read-only listing of system templates with origin
 tagging - Create, edit, duplicate and delete - XML

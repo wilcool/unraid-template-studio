@@ -17,17 +17,28 @@ plugin/
   build.sh                      build plugin/archive/template-studio.txz (real xz)
   source/usr/local/emhttp/plugins/template-studio/
     TemplateStudio.page         entry page (menu: Tools); must stay at root
-    src/                        PHP logic; no HTML output
-    api/                        POST/GET endpoints (JSON)
+    src/bootstrap.php           explicit require list (no autoloader)
+    src/Config.php              fixed roots and limits
+    src/Error/                  single exception type + API error codes
+    src/Fs/                     path policy, adapter, backup manager
+    src/Domain/                 parser, document, serializer, validator
+    src/Catalog/                template catalog (ID -> file resolution)
+    src/Service/                write transaction, audit log
+    src/Factory.php             per-request composition root
+    src/DiagnosticsView.php     Phase 0 page (presentation only)
+    api/                        POST/GET endpoints (JSON) — not built yet
     assets/css|js|vendor/       bundled frontend assets
 tests/
-  run.php                       committed test runner (fixtures + edge cases)
+  run.php                       test entry point (runs every suite)
+  support.php                   assertion harness (no PHPUnit)
+  suites/                       phase0, filesystem, parser, catalog, writer
   fixtures/xml/                 corpus (synthetic + real-world)
 ```
 
-`src/Diagnostics.php` holds parsing and filesystem helpers only;
-`src/DiagnosticsView.php` renders HTML. Keep that split — it is what makes
-the parser testable without capturing output.
+`src/Diagnostics.php` holds the Phase 0 scanning helpers; `src/DiagnosticsView.php`
+renders HTML. Keep that split — it is what makes the parser testable without
+capturing output. Phase 1 services never emit output and never read
+`$_GET`/`$_POST`.
 
 The `source/` tree mirrors the install target one-to-one:
 `plugin/source/usr/local/emhttp/plugins/template-studio/` is copied to
@@ -61,17 +72,34 @@ Uninstall removes plugin code only. Data under
 
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
-php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/DiagnosticsView.php
-php tests/run.php                  # 48 assertions; exit 1 on any failure
+find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
+php tests/run.php                  # 217 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
 ```
 
-`tests/run.php` covers the whole fixture corpus, XXE non-resolution, and the
-edge cases that previously crashed the page (empty file, oversized file,
-BOM, directory named `*.xml`). Extend it whenever parser behaviour changes
-(`AGENTS.md` rule 15).
+`tests/run.php` covers the fixture corpus, XXE non-resolution, the Phase 0
+edge cases, and the Phase 1 write path (revision conflicts, backup-before-write,
+atomic replace, restore, unknown-node preservation, log redaction). Extend a
+suite whenever parser, serializer, validator, catalog or filesystem behaviour
+changes (`AGENTS.md` rule 15).
+
+### Phase 1 invariants enforced by tests
+
+| Invariant | Suite |
+| --- | --- |
+| Only `templates-user` is writable; system root is policy read-only | filesystem, writer |
+| Filenames are one safe segment ending in `.xml`; no traversal | filesystem |
+| Symlinked templates are skipped and refused, never followed | filesystem |
+| Verify-then-rename; a failed write leaves the original byte-identical | filesystem, writer |
+| Stale revision → `REVISION_CONFLICT`, file untouched, no backup | writer |
+| Validation precedes backup, so a rejected save leaves no debris | writer |
+| Backup exists before every overwrite/delete; restore is reversible | writer |
+| Unknown XML nodes, comments, CDATA, PIs and namespaces survive a write | parser, writer |
+| Parse → serialize → parse preserves the model for the whole corpus | parser |
+| Masked values never reach the audit log | writer |
+| Retention caps version count | writer |
 
 ### Line endings and versions
 

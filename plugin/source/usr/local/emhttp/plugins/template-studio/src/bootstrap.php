@@ -1,0 +1,22 @@
+<?php
+declare(strict_types=1);
+/*
+ * Explicit require list: Unraid's plugin directory has no autoloader and no
+ * Composer, so the load order is part of the contract. Keep it alphabetical
+ * by layer, parents before children.
+ */
+
+require_once __DIR__ . '/Config.php';
+require_once __DIR__ . '/Error/TemplateStudioException.php';
+require_once __DIR__ . '/Fs/PathPolicy.php';
+require_once __DIR__ . '/Fs/FilesystemAdapter.php';
+require_once __DIR__ . '/Fs/BackupManager.php';
+require_once __DIR__ . '/Domain/ConfigEntry.php';
+require_once __DIR__ . '/Domain/TemplateDocument.php';
+require_once __DIR__ . '/Domain/TemplateParser.php';
+require_once __DIR__ . '/Domain/TemplateSerializer.php';
+require_once __DIR__ . '/Domain/TemplateValidator.php';
+require_once __DIR__ . '/Catalog/TemplateCatalog.php';
+require_once __DIR__ . '/Service/AuditLog.php';
+require_once __DIR__ . '/Service/TemplateWriter.php';
+require_once __DIR__ . '/Factory.php';

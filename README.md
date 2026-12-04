@@ -12,16 +12,23 @@ Phase 0 (discovery and compatibility spike) is complete off-device:
 target versions and plugin integration conventions are verified, an XML
 fixture corpus exists, and a minimal read-only diagnostics plugin is
 built. On-device install/uninstall verification is still pending — see
-[docs/PHASE0_REPORT.md](docs/PHASE0_REPORT.md). The plugin is not yet a
-functional template manager.
+[docs/PHASE0_REPORT.md](docs/PHASE0_REPORT.md).
+
+Phase 1 backend services are implemented and covered by 217 automated
+assertions: allowlisted filesystem adapter, template catalog, DOM-preserving
+parser/serializer, validator, backup manager, atomic writer and audit log.
+The template list, editor UI and JSON endpoints are **not built yet**, so the
+plugin is still not a usable template manager.
 
 ## Repository layout
 
 ``` text
 docs/                     product and engineering specifications
-tests/run.php             test runner (fixtures + edge cases)
+tests/run.php             test entry point (runs every suite)
+tests/support.php         dependency-free assertion harness
+tests/suites/             phase0 / filesystem / parser / catalog / writer
 tests/fixtures/xml/       XML test corpus (synthetic + real-world)
-plugin/template-studio.plg    generated Phase 0 spike package
+plugin/template-studio.plg    generated self-contained package
 plugin/source/            install tree (mirrors /usr/local/emhttp/plugins/template-studio)
 plugin/make-plg.sh        regenerate the self-contained PLG
 plugin/build.sh           build a tarball for distribution

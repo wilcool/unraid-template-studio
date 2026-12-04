@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "unraid-template-studio contributors">
-<!ENTITY version    "2026.12.05.0053">
+<!ENTITY version    "2026.12.05.0106">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.0053
+### 2026.12.05.0106
 - Phase 0 spike: read-only environment diagnostics page.
 - Verifies Unraid/PHP/DOM capabilities and templates-user directory status.
 </CHANGES>
@@ -60,6 +60,265 @@ require_once "/usr/local/emhttp/plugins/template-studio/src/DiagnosticsView.php"
 ]]>
 </INLINE>
 </FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Catalog/TemplateCatalog.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Template catalog: the only place that maps a browser-supplied ID to a file.
+ * IDs are derived from (origin, filename), never sent as paths, and never
+ * expose the filesystem layout.
+ *
+ * Two roots are listed. Same filename in both roots is legal; the user entry
+ * wins and the system entry is reported as shadowed (ARCHITECTURE §3.3).
+ *
+ * There is no catalog.json cache: a directory of a few dozen small files is
+ * cheap to scan, and a stale cache on a flash device is a correctness risk.
+ */
+
+namespace TemplateStudio\Catalog;
+
+use TemplateStudio\Config;
+use TemplateStudio\Domain\TemplateDocument;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
+
+final class TemplateCatalog
+{
+    /** @var list<array>|null */
+    private ?array $rows = null;
+
+    public function __construct(
+        private readonly FilesystemAdapter $fs,
+        private readonly TemplateParser $parser,
+    ) {}
+
+    public static function idFor(string $origin, string $filename): string
+    {
+        $prefix = $origin === Config::ORIGIN_USER ? 'u-' : 's-';
+        return $prefix . substr(hash('sha256', strtolower($filename)), 0, 12);
+    }
+
+    /**
+     * @param string|null $search case-insensitive substring over filename,
+     *        name, repository and category
+     * @return list<array>
+     */
+    public function list(?string $search = null): array
+    {
+        $rows = $this->all();
+        if ($search === null || trim($search) === '') {
+            return $rows;
+        }
+        $needle = trim($search);
+        return array_values(array_filter($rows, static function (array $row) use ($needle): bool {
+            foreach (['filename', 'name', 'repository', 'category'] as $field) {
+                if (stripos((string)($row[$field] ?? ''), $needle) !== false) {
+                    return true;
+                }
+            }
+            return false;
+        }));
+    }
+
+    /** @return list<array> */
+    public function all(): array
+    {
+        if ($this->rows !== null) {
+            return $this->rows;
+        }
+
+        $rows = [];
+        foreach ([Config::ORIGIN_USER, Config::ORIGIN_SYSTEM] as $origin) {
+            foreach ($this->fs->scan($origin) as $file) {
+                if (!PathPolicy::isSafeFilename($file['filename'])) {
+                    continue;
+                }
+                $rows[] = $this->buildRow($origin, $file);
+            }
+        }
+
+        // Report shadowing: the system template is listed but not the one the
+        // native UI will use for that filename.
+        $byName = [];
+        foreach ($rows as $index => $row) {
+            $byName[strtolower($row['filename'])][] = $index;
+        }
+        foreach ($byName as $indexes) {
+            if (count($indexes) > 1) {
+                foreach ($indexes as $index) {
+                    if ($rows[$index]['origin'] === Config::ORIGIN_SYSTEM) {
+                        $rows[$index]['shadowed'] = true;
+                    }
+                }
+            }
+        }
+
+        usort($rows, static function (array $a, array $b): int {
+            if ($a['origin'] !== $b['origin']) {
+                return $a['origin'] === Config::ORIGIN_USER ? -1 : 1;
+            }
+            return strcasecmp($a['filename'], $b['filename']);
+        });
+
+        return $this->rows = $rows;
+    }
+
+    /** Drop the in-request cache after a mutation. */
+    public function refresh(): void
+    {
+        $this->rows = null;
+    }
+
+    /** @return array */
+    public function get(string $id): array
+    {
+        foreach ($this->all() as $row) {
+            if ($row['id'] === $id) {
+                return $row;
+            }
+        }
+        throw TemplateStudioException::notFound('The template');
+    }
+
+    /** User entry wins for a filename; used by create/duplicate checks. */
+    public function findByFilename(string $filename): ?array
+    {
+        foreach ($this->all() as $row) {
+            if (strcasecmp($row['filename'], $filename) === 0 && $row['origin'] === Config::ORIGIN_USER) {
+                return $row;
+            }
+        }
+        foreach ($this->all() as $row) {
+            if (strcasecmp($row['filename'], $filename) === 0) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    public function document(string $id): TemplateDocument
+    {
+        $row = $this->get($id);
+        $read = $this->fs->read($row['origin'], $row['filename']);
+        return $this->parser->parseString($read['bytes'], $row['filename']);
+    }
+
+    private function buildRow(string $origin, array $file): array
+    {
+        $row = [
+            'id'               => self::idFor($origin, $file['filename']),
+            'origin'           => $origin,
+            'filename'         => $file['filename'],
+            'name'             => preg_replace('/\.xml$/i', '', $file['filename']),
+            'repository'       => '',
+            'category'         => '',
+            'network'          => '',
+            'modifiedAt'       => $file['mtime'] > 0 ? gmdate('c', $file['mtime']) : '',
+            'size'             => $file['size'],
+            'revision'         => $file['revision'],
+            'configCount'      => 0,
+            'validationStatus' => 'ok',
+            'warningCount'     => 0,
+            'sourceOnly'       => false,
+            'writable'         => $this->fs->isWritableOrigin($origin),
+            'shadowed'         => false,
+        ];
+
+        try {
+            $read = $this->fs->read($origin, $file['filename']);
+            $row['revision'] = $read['revision'];
+            $doc = $this->parser->parseString($read['bytes'], $file['filename']);
+            $container = $doc->container();
+
+            $row['name']        = $container['name'] !== '' ? (string)$container['name'] : $row['name'];
+            $row['repository']  = (string)$container['repository'];
+            $row['category']    = (string)$container['category'];
+            $row['network']     = (string)$container['network'];
+            $row['configCount'] = $doc->configCount();
+            $row['warningCount'] = count($doc->warnings());
+            $row['sourceOnly']  = $doc->isSourceOnly();
+        } catch (TemplateStudioException $e) {
+            $row['validationStatus'] = match ($e->errorCode) {
+                'VALIDATION_FAILED' => ($e->details['reason'] ?? '') === 'empty' ? 'empty' : 'invalid',
+                'INVALID_REQUEST'   => 'too-large',
+                default             => 'unreadable',
+            };
+            $row['warningCount'] = 1;
+        }
+
+        return $row;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Config.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Fixed server-side paths and limits.
+ *
+ * Nothing here is derived from browser input: the roots are constants, and
+ * every service receives its roots through its constructor so tests can point
+ * them at a temporary directory without weakening production defaults
+ * (AGENTS.md rule 3, SECURITY.md §3).
+ */
+
+namespace TemplateStudio;
+
+final class Config
+{
+    /** Read/write root: the only directory this plugin may modify. */
+    public const USER_DIR = '/boot/config/plugins/dockerMan/templates-user';
+
+    /** Read-only root: dockerMan's downloaded/default templates. */
+    public const SYSTEM_DIR = '/boot/config/plugins/dockerMan/templates';
+
+    /** Plugin data root (settings, backups, logs). Never the runtime dir. */
+    public const PLUGIN_DIR = '/boot/config/plugins/template-studio';
+
+    /** Hard cap for reading/parsing a template. Real files are a few KB. */
+    public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
+
+    /** Guard against a pathological directory of templates. */
+    public const MAX_CATALOG_FILES = 5000;
+
+    /** Backup retention defaults (flash is FAT32: bytes matter). */
+    public const BACKUP_VERSIONS_PER_TEMPLATE = 10;
+    public const BACKUP_BYTES_TOTAL = 16777216; // 16 MiB
+
+    /** Operation log is size-capped and rotated, never unbounded. */
+    public const MAX_LOG_BYTES = 262144; // 256 KiB
+
+    /** Origins allowed by the filesystem policy. */
+    public const ORIGIN_USER = 'user';
+    public const ORIGIN_SYSTEM = 'system';
+}
+
+/*
+ * Legacy global constants used by the Phase 0 diagnostics page and tests.
+ * Defined defensively so including Config.php twice is harmless.
+ */
+if (!defined('TS_USER_DIR')) {
+    define('TS_USER_DIR', Config::USER_DIR);
+}
+if (!defined('TS_SYSTEM_DIR')) {
+    define('TS_SYSTEM_DIR', Config::SYSTEM_DIR);
+}
+if (!defined('TS_MAX_TEMPLATE_BYTES')) {
+    define('TS_MAX_TEMPLATE_BYTES', Config::MAX_TEMPLATE_BYTES);
+}
+
+]]>
+</INLINE>
+</FILE>
 <FILE Name="/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php">
 <INLINE>
 <![CDATA[
@@ -81,16 +340,11 @@ require_once "/usr/local/emhttp/plugins/template-studio/src/DiagnosticsView.php"
  *   - USER root:   read/write, the only directory the plugin may modify.
  *   - SYSTEM root: read-only, dockerMan's downloaded/default templates.
  * Both are allowlisted; anything else is rejected.
+ *
+ * The values live in Config.php now that Phase 1 services share them; the
+ * TS_* globals are defined there for backwards compatibility with this page.
  */
-const TS_USER_DIR   = '/boot/config/plugins/dockerMan/templates-user';
-const TS_SYSTEM_DIR = '/boot/config/plugins/dockerMan/templates';
-
-/*
- * Hard cap on the bytes we are willing to read and parse. Real templates are
- * a few KB; anything far larger is treated as hostile input rather than being
- * loaded into memory (see SECURITY.md: enforce size limits).
- */
-const TS_MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
+require_once __DIR__ . '/Config.php';
 
 /* ---------- helpers ---------- */
 
@@ -413,6 +667,1885 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <li><?= h(_('Next phase: template listing, backup and atomic write services behind CSRF-protected endpoints.')) ?></li>
   </ul>
 </div>
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Domain/ConfigEntry.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * One <Config> entry.
+ *
+ * Unraid stores two values in one element (PHASE0_REPORT F1):
+ *   - the `Default` attribute: the template's suggested value
+ *   - the element text: the current value, which may differ
+ * Both are kept. Masking is presentation only (docs/DATA_MODEL.md §6) and must
+ * never be described as encryption.
+ */
+
+namespace TemplateStudio\Domain;
+
+final class ConfigEntry
+{
+    public function __construct(
+        public readonly string $id,
+        public readonly int $order,
+        public readonly string $name,
+        public readonly string $target,
+        public readonly string $default,
+        public readonly string $value,
+        public readonly string $mode,
+        public readonly string $description,
+        public readonly string $type,
+        public readonly string $display,
+        public readonly bool $required,
+        public readonly bool $mask,
+        /** @var array<string,string> attributes this build does not know */
+        public readonly array $unknownAttributes = [],
+        /** True when the element has child nodes (text value form, F1) */
+        public readonly bool $hasTextValue = false,
+    ) {}
+
+    /**
+     * @param bool $redactSecrets replaces the value of masked entries with a
+     *        placeholder. Used for diffs, exports and logs — never for the
+     *        editor, which needs the real value to edit it.
+     */
+    public function toArray(bool $redactSecrets = false): array
+    {
+        $hide = $this->mask && $redactSecrets;
+        return [
+            'id'                => $this->id,
+            'order'             => $this->order,
+            'name'              => $this->name,
+            'target'            => $this->target,
+            'default'           => $hide ? '[redacted]' : $this->default,
+            'value'             => $hide ? '[redacted]' : $this->value,
+            'mode'              => $this->mode,
+            'description'       => $this->description,
+            'type'              => $this->type,
+            'display'           => $this->display,
+            'required'          => $this->required,
+            'mask'              => $this->mask,
+            'hasTextValue'      => $this->hasTextValue,
+            'unknownAttributes' => $this->unknownAttributes,
+        ];
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Domain/TemplateDocument.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Parsed template: the retained DOM is the source of truth for writing, the
+ * extracted model is the editing view. Both are produced from the same bytes
+ * so visual and source modes cannot drift (docs/ARCHITECTURE.md §6).
+ *
+ * The DOM is intentionally exposed: Phase 2 edits known nodes in place so
+ * unknown elements, attributes, comments, CDATA, PIs and namespaces survive.
+ */
+
+namespace TemplateStudio\Domain;
+
+final class TemplateDocument
+{
+    /**
+     * @param list<array{code:string,message:string}> $warnings
+     * @param list<string> $unknownElements
+     */
+    public function __construct(
+        private readonly \DOMDocument $dom,
+        private readonly string $sha256,
+        private readonly string $filename,
+        private readonly array $warnings = [],
+        private readonly array $unknownElements = [],
+        private readonly bool $sourceOnly = false,
+        private readonly array $container = [],
+        private readonly array $configs = [],
+    ) {}
+
+    public function dom(): \DOMDocument
+    {
+        return $this->dom;
+    }
+
+    public function revision(): string
+    {
+        return $this->sha256;
+    }
+
+    public function filename(): string
+    {
+        return $this->filename;
+    }
+
+    /** @return list<array{code:string,message:string}> */
+    public function warnings(): array
+    {
+        return $this->warnings;
+    }
+
+    /** @return list<string> */
+    public function unknownElements(): array
+    {
+        return $this->unknownElements;
+    }
+
+    /** True when editing may be lossy; UI must switch to source-only mode. */
+    public function isSourceOnly(): bool
+    {
+        return $this->sourceOnly;
+    }
+
+    public function container(): array
+    {
+        return $this->container;
+    }
+
+    /** @return list<ConfigEntry> */
+    public function configs(): array
+    {
+        return $this->configs;
+    }
+
+    public function configCount(): int
+    {
+        return count($this->configs);
+    }
+
+    public function toModel(bool $redactSecrets = false): array
+    {
+        return [
+            'schemaVersion' => 1,
+            'source'        => [
+                'filename' => $this->filename,
+                'sha256'   => $this->sha256,
+                'mode'     => $this->sourceOnly ? 'source-only' : 'round-trip',
+            ],
+            'container'     => $this->container,
+            'configs'       => array_map(
+                static fn(ConfigEntry $c): array => $c->toArray($redactSecrets),
+                $this->configs
+            ),
+            'extensions'    => [
+                'preservationRequired' => true,
+                'unknownElements'      => $this->unknownElements,
+                'warnings'             => $this->warnings,
+            ],
+        ];
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Domain/TemplateParser.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * XML -> TemplateDocument.
+ *
+ * Hardening: LIBXML_NONET, no entity substitution, no external DTD loading,
+ * size cap before parse, BOM stripped for parsing only. The DOM is retained
+ * with preserveWhiteSpace so untouched regions serialise back unchanged.
+ *
+ * Parsing never leaks filenames into error messages (files are read as bytes
+ * and parsed from string) and never returns Config values in warnings.
+ */
+
+namespace TemplateStudio\Domain;
+
+use TemplateStudio\Config;
+use TemplateStudio\Error\TemplateStudioException;
+
+final class TemplateParser
+{
+    /**
+     * Root-level elements this build understands. Anything else is preserved
+     * and reported, never dropped (PHASE0_REPORT F5).
+     */
+    public const KNOWN_ELEMENTS = [
+        'Name', 'Repository', 'Registry', 'Network', 'Networking', 'Shell', 'Privileged',
+        'PrivilegedReq', 'Overview', 'Support', 'Project', 'Category', 'WebUI', 'TemplateURL',
+        'Icon', 'IconSecure', 'Requires', 'ExtraParams', 'Config', 'PostArgs', 'Date', 'Changes',
+        'Beta', 'GitHub', 'ReadMe', 'DonateText', 'DonateLink', 'DonateImg', 'Description',
+        'Version', 'Tag', 'Banner', 'Screenshot', 'Debug', 'Hostname', 'MyIP', 'ExtraHosts',
+        'CPUset', 'CPUSet', 'CPUShares', 'Memory', 'Cmd', 'Entrypoint',
+    ];
+
+    public const KNOWN_CONFIG_ATTRIBUTES = [
+        'Name', 'Target', 'Default', 'Mode', 'Description', 'Type',
+        'Display', 'Required', 'Mask',
+    ];
+
+    /** Types the visual builder supports; others are preserved, not edited. */
+    public const EDITABLE_CONFIG_TYPES = ['Path', 'Port', 'Variable', 'Device'];
+
+    public const DISPLAY_VALUES = ['always', 'advanced', 'hidden'];
+
+    public function parseFile(string $path, ?string $filename = null): TemplateDocument
+    {
+        $size = @filesize($path);
+        if ($size === false) {
+            throw TemplateStudioException::notFound('The template file');
+        }
+        if ($size > Config::MAX_TEMPLATE_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template file is too large to open.', ['reason' => 'too-large']);
+        }
+        $bytes = @file_get_contents($path);
+        if ($bytes === false) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The template file could not be read.');
+        }
+        return $this->parseString($bytes, $filename ?? basename($path));
+    }
+
+    public function parseString(string $xml, string $filename = ''): TemplateDocument
+    {
+        // Editors on Windows add a BOM; the declaration must be first. The
+        // bytes on disk are untouched, this only affects the in-memory parse.
+        if (strncmp($xml, "\xEF\xBB\xBF", 3) === 0) {
+            $xml = substr($xml, 3);
+        }
+        if (trim($xml) === '') {
+            throw TemplateStudioException::validation('The template file is empty.', ['reason' => 'empty']);
+        }
+        if (strlen($xml) > Config::MAX_TEMPLATE_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template is too large to parse.', ['reason' => 'too-large']);
+        }
+
+        $dom = new \DOMDocument();
+        $dom->preserveWhiteSpace = true;
+        $dom->formatOutput       = false;
+        $dom->resolveExternals   = false;
+        $dom->substituteEntities = false;
+        $dom->validateOnParse    = false;
+
+        $previous = libxml_use_internal_errors(true);
+        libxml_clear_errors();
+        try {
+            $ok = $dom->loadXML($xml, LIBXML_NONET);
+        } catch (\ValueError $e) {
+            // PHP 8 throws for an empty source string rather than returning false.
+            $ok = false;
+        }
+        $rawErrors = libxml_get_errors();
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+
+        if (!$ok) {
+            throw TemplateStudioException::validation(
+                'The template is not well-formed XML.',
+                ['reason' => 'malformed', 'errors' => $this->summariseErrors($rawErrors)]
+            );
+        }
+
+        $root = $dom->documentElement;
+        if ($root === null) {
+            throw TemplateStudioException::validation('The template has no root element.', ['reason' => 'empty']);
+        }
+        if ($root->localName !== 'Container') {
+            throw TemplateStudioException::validation(
+                'The root element must be <Container>.',
+                ['reason' => 'root-element', 'found' => $root->localName]
+            );
+        }
+
+        $warnings        = [];
+        $unknownElements = [];
+        $sourceOnly      = false;
+
+        if ($dom->doctype !== null) {
+            $warnings[] = [
+                'code'    => 'doctype-present',
+                'message' => 'The template declares a DOCTYPE. External entities are never resolved; editing is restricted to source mode.',
+            ];
+            $sourceOnly = true;
+        }
+        if ($this->containsEntityReference($dom)) {
+            $warnings[] = [
+                'code'    => 'entity-references-present',
+                'message' => 'Entity references are present. They are preserved verbatim; editing is restricted to source mode.',
+            ];
+            $sourceOnly = true;
+        }
+
+        $container      = $this->extractContainer($root);
+        $configs        = [];
+        $networkCount   = 0;
+        $seenNames      = [];
+        $order          = 0;
+
+        foreach ($root->childNodes as $node) {
+            if (!$node instanceof \DOMElement) {
+                continue;
+            }
+            $tag = $node->nodeName;
+
+            if ($tag === 'Config') {
+                $order += 10;
+                $entry = $this->extractConfig($node, $order, $seenNames, $warnings);
+                $configs[] = $entry;
+                continue;
+            }
+
+            if ($tag === 'Network') {
+                $networkCount++;
+            }
+
+            if (!in_array($tag, self::KNOWN_ELEMENTS, true)) {
+                $unknownElements[] = $tag;
+                $warnings[] = [
+                    'code'    => 'unknown-element:' . $this->safeName($tag),
+                    'message' => 'Unknown element <' . $this->safeName($tag) . '> is preserved unchanged.',
+                ];
+            }
+        }
+
+        if ($networkCount > 1) {
+            // PHASE0_REPORT F7: 7.4 supports multiple custom networks; the
+            // model cannot represent them yet, so flag instead of guessing.
+            $warnings[] = [
+                'code'    => 'multiple-network-elements',
+                'message' => 'The template declares more than one <Network> element; they are preserved but only the first is shown.',
+            ];
+        }
+        if (($container['network'] ?? '') === '') {
+            $warnings[] = [
+                'code'    => 'network-missing',
+                'message' => 'No <Network> element found; Unraid defaults apply.',
+            ];
+        }
+
+        return new TemplateDocument(
+            $dom,
+            hash('sha256', $xml),
+            $filename,
+            $warnings,
+            array_values(array_unique($unknownElements)),
+            $sourceOnly,
+            $container,
+            $configs
+        );
+    }
+
+    private function extractContainer(\DOMElement $root): array
+    {
+        $get = fn(string $name): string => $this->childText($root, $name);
+
+        $privileged = $this->childText($root, 'Privileged');
+        return [
+            'name'       => $get('Name'),
+            'repository' => $get('Repository'),
+            'registry'   => $get('Registry'),
+            'network'    => $get('Network'),
+            'shell'      => $get('Shell'),
+            'privileged' => $privileged === '' ? null : $this->toBool($privileged),
+            'overview'   => $get('Overview'),
+            'category'   => $get('Category'),
+            'webui'      => $get('WebUI'),
+            'icon'       => $get('Icon'),
+            'support'    => $get('Support'),
+            'project'    => $get('Project'),
+            'version'    => $root->getAttribute('version'),
+        ];
+    }
+
+    /**
+     * @param array<string,true> $seenNames mutated to detect duplicates
+     * @param list<array{code:string,message:string}> $warnings mutated
+     */
+    private function extractConfig(\DOMElement $config, int $order, array &$seenNames, array &$warnings): ConfigEntry
+    {
+        $attributes = [];
+        foreach ($config->attributes as $attr) {
+            $attributes[$attr->nodeName] = $attr->nodeValue ?? '';
+        }
+
+        $unknown = [];
+        foreach ($attributes as $name => $value) {
+            if (!in_array($name, self::KNOWN_CONFIG_ATTRIBUTES, true)) {
+                $unknown[$name] = $value;
+                $warnings[] = [
+                    'code'    => 'config-unknown-attribute:' . $this->safeName($name),
+                    'message' => 'Unknown Config attribute "' . $this->safeName($name) . '" is preserved unchanged.',
+                ];
+            }
+        }
+
+        $name   = $attributes['Name'] ?? '';
+        $target = $attributes['Target'] ?? '';
+        $type   = $attributes['Type'] ?? '';
+        $mask   = $this->toBool($attributes['Mask'] ?? 'false');
+        $value  = $config->textContent;
+
+        if (trim($type) === '') {
+            $warnings[] = [
+                'code'    => 'config-missing-type',
+                'message' => 'A Config entry has no Type attribute; it cannot be edited in the visual builder.',
+            ];
+        } elseif (!in_array($type, self::EDITABLE_CONFIG_TYPES, true)) {
+            $warnings[] = [
+                'code'    => 'config-unsupported-type:' . $this->safeName($type),
+                'message' => 'Config type "' . $this->safeName($type) . '" is preserved but not editable in the visual builder.',
+            ];
+        }
+
+        if ($name !== '' && isset($seenNames[$name])) {
+            $warnings[] = [
+                'code'    => 'duplicate-config-name:' . $this->safeName($name),
+                'message' => 'Duplicate Config name "' . $this->safeName($name) . '".',
+            ];
+        }
+        $seenNames[$name] = true;
+
+        // Never include the value itself, only the fact that one is present.
+        if ($mask && ($value !== '' || ($attributes['Default'] ?? '') !== '')) {
+            $warnings[] = [
+                'code'    => 'masked-value-present:' . $this->safeName($name),
+                'message' => 'A masked Config entry has a non-empty value. Masking is display-only.',
+            ];
+        }
+
+        return new ConfigEntry(
+            id: $this->configId($name, $target, $order),
+            order: $order,
+            name: $name,
+            target: $target,
+            default: $attributes['Default'] ?? '',
+            value: $value,
+            mode: $attributes['Mode'] ?? '',
+            description: $attributes['Description'] ?? '',
+            type: $type,
+            display: $attributes['Display'] ?? '',
+            required: $this->toBool($attributes['Required'] ?? 'false'),
+            mask: $mask,
+            unknownAttributes: $unknown,
+            hasTextValue: $config->hasChildNodes(),
+        );
+    }
+
+    /** Stable across round-trips: derived from data Unraid itself preserves. */
+    private function configId(string $name, string $target, int $order): string
+    {
+        return 'cfg-' . substr(hash('sha256', $order . "\x00" . $name . "\x00" . $target), 0, 12);
+    }
+
+    private function childText(\DOMElement $parent, string $name): string
+    {
+        foreach ($parent->childNodes as $node) {
+            if ($node instanceof \DOMElement && $node->nodeName === $name) {
+                return $node->textContent;
+            }
+        }
+        return '';
+    }
+
+    private function toBool(string $value): bool
+    {
+        return in_array(strtolower(trim($value)), ['true', 'yes', '1'], true);
+    }
+
+    private function containsEntityReference(\DOMNode $node): bool
+    {
+        if ($node->nodeType === XML_ENTITY_REF_NODE) {
+            return true;
+        }
+        foreach ($node->childNodes as $child) {
+            if ($this->containsEntityReference($child)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @param list<\LibXMLError> $errors */
+    private function summariseErrors(array $errors): array
+    {
+        $out = [];
+        foreach (array_slice($errors, 0, 3) as $error) {
+            $message = trim(preg_replace('/\s+/', ' ', $error->message) ?? '');
+            if ($message === '') {
+                continue;
+            }
+            $out[] = ['line' => $error->line, 'message' => substr($message, 0, 200)];
+        }
+        return $out;
+    }
+
+    /** Element/attribute names go into warning text: keep them printable. */
+    private function safeName(string $name): string
+    {
+        return preg_replace('/[^A-Za-z0-9._:-]/', '?', $name) ?? '?';
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Domain/TemplateSerializer.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Model -> XML.
+ *
+ * The document's retained DOM is serialised as-is. Only explicitly requested
+ * field edits mutate it (Phase 1 uses this for "duplicate with new name"), so
+ * unknown nodes, comments, PIs, CDATA and namespaces survive without a
+ * mapping table.
+ *
+ * Written output is always re-parsed before it reaches the disk: the writer
+ * verifies the temp file, so a serializer bug cannot corrupt a template.
+ */
+
+namespace TemplateStudio\Domain;
+
+use TemplateStudio\Error\TemplateStudioException;
+
+final class TemplateSerializer
+{
+    public static function toXml(TemplateDocument $doc): string
+    {
+        $dom = $doc->dom();
+        $dom->formatOutput = false;
+
+        $xml = $dom->saveXML();
+        if ($xml === false || trim($xml) === '') {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The template could not be serialised.');
+        }
+        return $xml;
+    }
+
+    /**
+     * Replace (or create) a direct child text element of <Container>.
+     * Setting textContent discards that element's children only — this is an
+     * explicit single-field edit, not a document rewrite.
+     */
+    public static function setContainerField(TemplateDocument $doc, string $field, string $value): void
+    {
+        if (preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $field) !== 1) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid template field name.');
+        }
+
+        $dom  = $doc->dom();
+        $root = $dom->documentElement;
+        if ($root === null) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The template has no root element.');
+        }
+
+        foreach ($root->childNodes as $node) {
+            if ($node instanceof \DOMElement && $node->nodeName === $field) {
+                $node->textContent = $value;
+                return;
+            }
+        }
+
+        $element = $dom->createElement($field);
+        $element->appendChild($dom->createTextNode($value));
+
+        // Keep metadata before the first Config for a readable file.
+        $firstConfig = null;
+        foreach ($root->childNodes as $node) {
+            if ($node instanceof \DOMElement && $node->nodeName === 'Config') {
+                $firstConfig = $node;
+                break;
+            }
+        }
+        if ($firstConfig !== null) {
+            $root->insertBefore($element, $firstConfig);
+        } else {
+            $root->appendChild($element);
+        }
+    }
+
+    /**
+     * Update the current value of a Config element in place, keeping both the
+     * attribute form and the text-value form consistent (PHASE0_REPORT F1).
+     * Returns false when the element cannot be identified unambiguously.
+     */
+    public static function setConfigValue(TemplateDocument $doc, string $configId, string $value): bool
+    {
+        foreach ($doc->configs() as $index => $entry) {
+            if ($entry->id !== $configId) {
+                continue;
+            }
+            $dom    = $doc->dom();
+            $root   = $dom->documentElement;
+            if ($root === null) {
+                return false;
+            }
+            $seen = 0;
+            foreach ($root->childNodes as $node) {
+                if (!($node instanceof \DOMElement) || $node->nodeName !== 'Config') {
+                    continue;
+                }
+                if ($seen++ !== $index) {
+                    continue;
+                }
+                $node->textContent = $value;
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Domain/TemplateValidator.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Validation profiles (docs/XML_SPEC.md §8).
+ *
+ * basic         — well-formed, <Container> root (already guaranteed by parser)
+ * compatibility — known fields have plausible values; tolerant, warns by default
+ * strict        — project policy, not official Unraid requirements; labelled
+ *
+ * Every result carries a `policy` label so the UI never presents a Template
+ * Studio rule as an Unraid guarantee.
+ */
+
+namespace TemplateStudio\Domain;
+
+final class TemplateValidator
+{
+    public const PROFILE_BASIC         = 'basic';
+    public const PROFILE_COMPATIBILITY = 'compatibility';
+    public const PROFILE_STRICT        = 'strict';
+
+    public const PROFILES = [self::PROFILE_BASIC, self::PROFILE_COMPATIBILITY, self::PROFILE_STRICT];
+
+    public function validate(TemplateDocument $doc, string $profile = self::PROFILE_COMPATIBILITY): array
+    {
+        if (!in_array($profile, self::PROFILES, true)) {
+            $profile = self::PROFILE_COMPATIBILITY;
+        }
+
+        $errors   = [];
+        $warnings = $doc->warnings();
+
+        if ($doc->isSourceOnly()) {
+            $warnings[] = [
+                'code'    => 'source-only-mode',
+                'message' => 'This template is limited to source-only mode; structural edits are disabled.',
+            ];
+        }
+
+        $container = $doc->container();
+        $name      = trim((string)($container['name'] ?? ''));
+        $repo      = trim((string)($container['repository'] ?? ''));
+
+        if ($profile !== self::PROFILE_BASIC) {
+            if ($name === '') {
+                $errors[] = ['code' => 'name-required', 'message' => 'The template needs a <Name>.', 'field' => 'name'];
+            }
+            if ($repo === '') {
+                $errors[] = ['code' => 'repository-required', 'message' => 'The template needs a <Repository>.', 'field' => 'repository'];
+            }
+        }
+
+        $seenNames   = [];
+        $seenPorts   = [];
+
+        foreach ($doc->configs() as $entry) {
+            $type = $entry->type;
+
+            if ($profile === self::PROFILE_COMPATIBILITY) {
+                if ($entry->display !== '' && !in_array($entry->display, TemplateParser::DISPLAY_VALUES, true)) {
+                    $warnings[] = [
+                        'code'    => 'unexpected-display-value',
+                        'message' => 'Config "' . $entry->name . '" has Display="' . $entry->display . '", which is not a known value.',
+                    ];
+                }
+                if ($type === 'Path' && $entry->target !== '' && !str_starts_with($entry->target, '/')) {
+                    $warnings[] = [
+                        'code'    => 'path-target-relative',
+                        'message' => 'Path Config "' . $entry->name . '" has a container path that is not absolute.',
+                    ];
+                }
+            }
+
+            if ($profile === self::PROFILE_STRICT) {
+                if (trim($entry->name) === '') {
+                    $errors[] = ['code' => 'config-name-empty', 'message' => 'A Config entry has no name.', 'field' => 'config.name'];
+                }
+                if (trim($entry->target) === '') {
+                    $errors[] = ['code' => 'config-target-empty', 'message' => 'Config "' . ($entry->name ?: '(unnamed)') . '" has no target.', 'field' => 'config.target'];
+                }
+                if (!in_array($type, TemplateParser::EDITABLE_CONFIG_TYPES, true)) {
+                    $warnings[] = [
+                        'code'    => 'config-type-non-visual',
+                        'message' => 'Config type "' . $type . '" is not editable in the visual builder (strict profile).',
+                    ];
+                }
+                if ($type === 'Path' && $entry->target !== '' && !str_starts_with($entry->target, '/')) {
+                    $errors[] = ['code' => 'path-target-relative', 'message' => 'Path Config "' . $entry->name . '" must use an absolute container path.', 'field' => 'config.target'];
+                }
+                if ($type === 'Port' && $entry->target !== '' && !ctype_digit($entry->target)) {
+                    $errors[] = ['code' => 'port-target-not-numeric', 'message' => 'Port Config "' . $entry->name . '" must use a numeric container port.', 'field' => 'config.target'];
+                }
+                if ($type === 'Port' && $entry->target !== '' && isset($seenPorts[$entry->target])) {
+                    $errors[] = ['code' => 'duplicate-port-target', 'message' => 'Container port ' . $entry->target . ' is mapped more than once.', 'field' => 'config.target'];
+                }
+                if ($type === 'Port') {
+                    $seenPorts[$entry->target] = true;
+                }
+                if ($entry->name !== '' && isset($seenNames[$entry->name])) {
+                    $errors[] = ['code' => 'duplicate-config-name', 'message' => 'Config name "' . $entry->name . '" is used more than once.', 'field' => 'config.name'];
+                }
+                $seenNames[$entry->name] = true;
+            }
+        }
+
+        if ($profile === self::PROFILE_STRICT) {
+            $webui = (string)($container['webui'] ?? '');
+            if (str_contains($webui, '[PORT:') && !str_contains($webui, ']')) {
+                $warnings[] = [
+                    'code'    => 'webui-token-unterminated',
+                    'message' => 'The WebUI value contains an unterminated [PORT:...] token.',
+                ];
+            }
+        }
+
+        return [
+            'valid'    => count($errors) === 0,
+            'profile'  => $profile,
+            'errors'   => $errors,
+            'warnings' => $warnings,
+            'policy'   => $profile === self::PROFILE_STRICT
+                ? 'Strict rules are Template Studio policy, not official Unraid requirements.'
+                : '',
+        ];
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Error/TemplateStudioException.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Single exception type for all domain failures.
+ *
+ * The error code is a stable machine-readable token aligned with
+ * docs/API_SPEC.md §5. Messages are user-facing and must never contain
+ * filesystem paths, secrets or stack traces.
+ */
+
+namespace TemplateStudio\Error;
+
+final class TemplateStudioException extends \RuntimeException
+{
+    public function __construct(
+        public readonly string $errorCode,
+        string $message,
+        public readonly array $details = [],
+        ?\Throwable $previous = null
+    ) {
+        parent::__construct($message, 0, $previous);
+    }
+
+    public static function notFound(string $what): self
+    {
+        return new self('NOT_FOUND', $what . ' was not found.');
+    }
+
+    public static function pathNotAllowed(string $reason): self
+    {
+        return new self('PATH_NOT_ALLOWED', 'The requested path is not allowed.', ['reason' => $reason]);
+    }
+
+    public static function validation(string $message, array $details = []): self
+    {
+        return new self('VALIDATION_FAILED', $message, $details);
+    }
+
+    public static function revisionConflict(): self
+    {
+        return new self(
+            'REVISION_CONFLICT',
+            'The template was changed by someone else. Reload before saving.'
+        );
+    }
+
+    /** Shape returned by the JSON API. Never includes a trace. */
+    public function toApiError(): array
+    {
+        return [
+            'code'    => $this->errorCode,
+            'message' => $this->getMessage(),
+            'details' => $this->details,
+        ];
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Factory.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Composition root for request handlers.
+ *
+ * One instance per request; no shared mutable state, no database, no cache.
+ * Paths come from Config, so a handler never has to accept one from the
+ * browser (AGENTS.md rule 3).
+ */
+
+namespace TemplateStudio;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\TemplateWriter;
+
+final class Factory
+{
+    private static ?FilesystemAdapter $fs = null;
+    private static ?TemplateParser $parser = null;
+    private static ?TemplateCatalog $catalog = null;
+
+    public static function filesystem(): FilesystemAdapter
+    {
+        return self::$fs ??= new FilesystemAdapter();
+    }
+
+    public static function parser(): TemplateParser
+    {
+        return self::$parser ??= new TemplateParser();
+    }
+
+    public static function catalog(): TemplateCatalog
+    {
+        return self::$catalog ??= new TemplateCatalog(self::filesystem(), self::parser());
+    }
+
+    public static function validator(): TemplateValidator
+    {
+        return new TemplateValidator();
+    }
+
+    public static function backup(): BackupManager
+    {
+        return new BackupManager();
+    }
+
+    public static function log(): AuditLog
+    {
+        return new AuditLog();
+    }
+
+    public static function writer(): TemplateWriter
+    {
+        return new TemplateWriter(
+            self::filesystem(),
+            self::catalog(),
+            self::parser(),
+            self::validator(),
+            self::backup(),
+            self::log()
+        );
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Fs/BackupManager.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Backups live on the flash device, which is FAT32: small files, limited
+ * space, limited write endurance. Therefore retention caps both the number of
+ * versions per template and the total bytes under the backup root, and every
+ * backup is written with the same temp-file + atomic rename used for templates.
+ *
+ * Layout: <root>/<template-id>/<UTC timestamp>-<hash8>.xml
+ */
+
+namespace TemplateStudio\Fs;
+
+use TemplateStudio\Config;
+use TemplateStudio\Error\TemplateStudioException;
+
+final class BackupManager
+{
+    public function __construct(
+        private readonly string $root = Config::PLUGIN_DIR . '/backups',
+        private readonly int $maxVersions = Config::BACKUP_VERSIONS_PER_TEMPLATE,
+        private readonly int $maxTotalBytes = Config::BACKUP_BYTES_TOTAL,
+    ) {}
+
+    public function root(): string
+    {
+        return $this->root;
+    }
+
+    /** @return array{name:string,size:int,sha256:string} */
+    public function create(string $templateId, string $bytes): array
+    {
+        $dir = $this->ensureDir($templateId);
+        $stamp = gmdate('Ymd\THis\Z');
+        $hash  = substr(hash('sha256', $bytes), 0, 8);
+
+        $name = $stamp . '-' . $hash . '.xml';
+        $path = $dir . DIRECTORY_SEPARATOR . $name;
+        $suffix = 1;
+        while (file_exists($path)) {
+            $name = $stamp . '-' . $hash . '-' . $suffix . '.xml';
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
+            $suffix++;
+            if ($suffix > 9999) {
+                throw new TemplateStudioException('BACKUP_FAILED', 'A backup file name could not be allocated.');
+            }
+        }
+
+        FilesystemAdapter::writeFileAtomic($path, $bytes);
+        $this->pruneTemplate($templateId);
+        $this->pruneTotalBytes();
+
+        return ['name' => $name, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /**
+     * @return list<array{name:string,size:int,mtime:int,sha256:string}>
+     */
+    public function list(string $templateId): array
+    {
+        $dir = $this->dirFor($templateId);
+        if (!is_dir($dir)) {
+            return [];
+        }
+        $out = [];
+        foreach (@scandir($dir) ?: [] as $name) {
+            if (!PathPolicy::isSafeBackupName($name)) {
+                continue;
+            }
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
+            if (is_link($path) || !is_file($path)) {
+                continue;
+            }
+            $size  = @filesize($path);
+            $mtime = @filemtime($path);
+            $hash  = @hash_file('sha256', $path);
+            $out[] = [
+                'name'   => $name,
+                'size'   => $size === false ? 0 : $size,
+                'mtime'  => $mtime === false ? 0 : $mtime,
+                'sha256' => $hash === false ? '' : $hash,
+            ];
+        }
+        // Newest first: the filename starts with a sortable UTC timestamp.
+        usort($out, static fn(array $a, array $b): int => strcmp($b['name'], $a['name']));
+        return $out;
+    }
+
+    /** @return array{bytes:string,sha256:string,mtime:int} */
+    public function read(string $templateId, string $backupName): array
+    {
+        if (!PathPolicy::isSafeBackupName($backupName)) {
+            throw TemplateStudioException::pathNotAllowed('backup-name');
+        }
+        $dir  = $this->dirFor($templateId);
+        $path = $dir . DIRECTORY_SEPARATOR . $backupName;
+        if (is_link($path) || !is_file($path)) {
+            throw TemplateStudioException::notFound('The backup file');
+        }
+        $real     = realpath($path);
+        $realRoot = realpath($this->root);
+        if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+            throw TemplateStudioException::pathNotAllowed('containment');
+        }
+        $size = @filesize($real);
+        if ($size === false || $size > Config::MAX_TEMPLATE_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The backup file is not readable.', ['reason' => 'too-large']);
+        }
+        $bytes = @file_get_contents($real);
+        if ($bytes === false) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The backup file could not be read.');
+        }
+        $mtime = @filemtime($real);
+        return ['bytes' => $bytes, 'sha256' => hash('sha256', $bytes), 'mtime' => $mtime === false ? 0 : $mtime];
+    }
+
+    private function dirFor(string $templateId): string
+    {
+        if (!PathPolicy::isSafeId($templateId)) {
+            throw TemplateStudioException::pathNotAllowed('template-id');
+        }
+        return $this->root . DIRECTORY_SEPARATOR . $templateId;
+    }
+
+    private function ensureDir(string $templateId): string
+    {
+        $dir = $this->dirFor($templateId);
+        if (!is_dir($dir)) {
+            if (!@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new TemplateStudioException('BACKUP_FAILED', 'The backup directory could not be created.');
+            }
+        }
+        return $dir;
+    }
+
+    /** Keep at most N versions of one template, oldest first. */
+    private function pruneTemplate(string $templateId): void
+    {
+        $entries = $this->list($templateId);
+        $dir     = $this->dirFor($templateId);
+        for ($i = $this->maxVersions; $i < count($entries); $i++) {
+            @unlink($dir . DIRECTORY_SEPARATOR . $entries[$i]['name']);
+        }
+    }
+
+    /**
+     * Enforce the global byte cap. The newest backup of each template is
+     * always kept so a template never becomes unrestorable.
+     */
+    private function pruneTotalBytes(): void
+    {
+        $all = [];
+        $newestPerTemplate = [];
+
+        foreach (@scandir($this->root) ?: [] as $templateId) {
+            if (!PathPolicy::isSafeId($templateId)) {
+                continue;
+            }
+            $entries = $this->list($templateId);
+            if ($entries === []) {
+                continue;
+            }
+            $newestPerTemplate[$templateId] = $entries[0]['name'];
+            foreach ($entries as $entry) {
+                $all[] = ['template' => $templateId, 'name' => $entry['name'], 'size' => $entry['size']];
+            }
+        }
+
+        $total = array_sum(array_column($all, 'size'));
+        if ($total <= $this->maxTotalBytes) {
+            return;
+        }
+
+        usort($all, static fn(array $a, array $b): int => strcmp($a['name'], $b['name']));
+        foreach ($all as $entry) {
+            if ($total <= $this->maxTotalBytes) {
+                break;
+            }
+            if ($newestPerTemplate[$entry['template']] === $entry['name']) {
+                continue;
+            }
+            $path = $this->root . DIRECTORY_SEPARATOR . $entry['template'] . DIRECTORY_SEPARATOR . $entry['name'];
+            if (@unlink($path)) {
+                $total -= $entry['size'];
+            }
+        }
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Fs/FilesystemAdapter.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * The only module allowed to read or write template / backup files.
+ *
+ * Enforcement, in order, for every operation:
+ *   1. origin must be a known allowlisted root (user = read/write,
+ *      system = read-only, by policy not by filesystem permission)
+ *   2. filename must pass PathPolicy (single segment, .xml)
+ *   3. the root is canonicalised with realpath()
+ *   4. symlinked entries are rejected, never followed
+ *   5. the resolved target must stay contained under that canonical root
+ *   6. writes go to a temp file in the same directory, are re-read for
+ *      verification, then atomically renamed over the destination
+ *
+ * No browser-supplied absolute path ever reaches this class.
+ */
+
+namespace TemplateStudio\Fs;
+
+use TemplateStudio\Config;
+use TemplateStudio\Error\TemplateStudioException;
+
+final class FilesystemAdapter
+{
+    /** @var array<string,string> origin => root */
+    private array $roots;
+
+    public function __construct(?array $roots = null)
+    {
+        $this->roots = $roots ?? [
+            Config::ORIGIN_USER   => Config::USER_DIR,
+            Config::ORIGIN_SYSTEM => Config::SYSTEM_DIR,
+        ];
+    }
+
+    public function root(string $origin): string
+    {
+        if (!isset($this->roots[$origin])) {
+            throw TemplateStudioException::pathNotAllowed('unknown-origin');
+        }
+        return $this->roots[$origin];
+    }
+
+    /** Write policy. The read-only root is never written even if mount is rw. */
+    public function isWritableOrigin(string $origin): bool
+    {
+        return $origin === Config::ORIGIN_USER;
+    }
+
+    /**
+     * Create the user root if missing. Only ever called for the writable
+     * origin; a missing system root is not an error (dockerMan may not have
+     * downloaded templates yet).
+     */
+    public function ensureRoot(string $origin): string
+    {
+        if (!$this->isWritableOrigin($origin)) {
+            throw TemplateStudioException::pathNotAllowed('read-only-root');
+        }
+        $root = $this->root($origin);
+        if (!is_dir($root)) {
+            if (!@mkdir($root, 0755, true) && !is_dir($root)) {
+                throw new TemplateStudioException('WRITE_FAILED', 'The template directory could not be created.');
+            }
+        }
+        $real = realpath($root);
+        if ($real === false) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The template directory could not be resolved.');
+        }
+        return $real;
+    }
+
+    /**
+     * List *.xml entries of one root. Symlinks and non-files are skipped.
+     *
+     * @return list<array{filename:string,size:int,mtime:int,revision:string}>
+     */
+    public function scan(string $origin): array
+    {
+        $root = $this->root($origin);
+        if (!is_dir($root) || !is_readable($root)) {
+            return [];
+        }
+        $entries = @scandir($root);
+        if ($entries === false) {
+            return [];
+        }
+
+        $out   = [];
+        $count = 0;
+        foreach ($entries as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            if (strtolower(substr($name, -4)) !== '.xml') {
+                continue;
+            }
+            if (++$count > Config::MAX_CATALOG_FILES) {
+                break;
+            }
+            $full = $root . DIRECTORY_SEPARATOR . $name;
+            if (is_link($full) || !is_file($full)) {
+                continue; // never follow links out of the root
+            }
+            if (!PathPolicy::isSafeFilename($name)) {
+                continue;
+            }
+            $size  = @filesize($full);
+            $mtime = @filemtime($full);
+            $hash  = @hash_file('sha256', $full);
+            $out[] = [
+                'filename' => $name,
+                'size'     => $size === false ? 0 : $size,
+                'mtime'    => $mtime === false ? 0 : $mtime,
+                'revision' => $hash === false ? '' : $hash,
+            ];
+        }
+
+        usort($out, static fn(array $a, array $b): int => strcasecmp($a['filename'], $b['filename']));
+        return $out;
+    }
+
+    public function exists(string $origin, string $filename): bool
+    {
+        PathPolicy::assertSafeFilename($filename);
+        $root = $this->root($origin);
+        if (!is_dir($root)) {
+            return false;
+        }
+        $full = $root . DIRECTORY_SEPARATOR . $filename;
+        return !is_link($full) && is_file($full);
+    }
+
+    /**
+     * Read one template. Size is checked before reading so an oversized or
+     * hostile file is never loaded into memory.
+     *
+     * @return array{bytes:string,size:int,mtime:int,revision:string}
+     */
+    public function read(string $origin, string $filename, ?int $maxBytes = null): array
+    {
+        $path = $this->resolveExisting($origin, $filename);
+        $size = @filesize($path);
+        if ($size === false) {
+            throw TemplateStudioException::notFound('The template file');
+        }
+        if ($size > ($maxBytes ?? Config::MAX_TEMPLATE_BYTES)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The template file is too large to open.', ['reason' => 'too-large']);
+        }
+        $bytes = @file_get_contents($path);
+        if ($bytes === false) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The template file could not be read.');
+        }
+        $mtime = @filemtime($path);
+        return [
+            'bytes'    => $bytes,
+            'size'     => strlen($bytes),
+            'mtime'    => $mtime === false ? 0 : $mtime,
+            'revision' => hash('sha256', $bytes),
+        ];
+    }
+
+    /**
+     * Write bytes to a managed template.
+     *
+     * $verify receives the temp file path and must return true; anything else
+     * aborts before the destination is touched. Returns the new revision.
+     */
+    public function writeAtomic(string $origin, string $filename, string $bytes, ?callable $verify = null): string
+    {
+        if (!$this->isWritableOrigin($origin)) {
+            throw TemplateStudioException::pathNotAllowed('read-only-root');
+        }
+        PathPolicy::assertSafeFilename($filename);
+        $root = $this->ensureRoot($origin);
+        $target = $root . DIRECTORY_SEPARATOR . $filename;
+        if (is_link($target)) {
+            throw TemplateStudioException::pathNotAllowed('symlink');
+        }
+        if (is_dir($target)) {
+            throw TemplateStudioException::pathNotAllowed('not-a-file');
+        }
+        return self::writeFileAtomic($target, $bytes, $verify);
+    }
+
+    public function delete(string $origin, string $filename): void
+    {
+        if (!$this->isWritableOrigin($origin)) {
+            throw TemplateStudioException::pathNotAllowed('read-only-root');
+        }
+        $path = $this->resolveExisting($origin, $filename);
+        if (!@unlink($path)) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The template file could not be deleted.');
+        }
+    }
+
+    /**
+     * Canonicalise an existing file and prove containment. Refuses symlinks
+     * even when they point inside the root: a template file is never a link.
+     */
+    public function resolveExisting(string $origin, string $filename): string
+    {
+        PathPolicy::assertSafeFilename($filename);
+        $root = $this->root($origin);
+        $realRoot = realpath($root);
+        if ($realRoot === false) {
+            throw TemplateStudioException::notFound('The template directory');
+        }
+        $candidate = $realRoot . DIRECTORY_SEPARATOR . $filename;
+        if (is_link($candidate)) {
+            throw TemplateStudioException::pathNotAllowed('symlink');
+        }
+        if (!is_file($candidate)) {
+            throw TemplateStudioException::notFound('The template file');
+        }
+        $real = realpath($candidate);
+        if ($real === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+            throw TemplateStudioException::pathNotAllowed('containment');
+        }
+        return $real;
+    }
+
+    /**
+     * Temp-file + verify + atomic rename, for an already-validated absolute
+     * path. Shared by template writes and backup writes so there is exactly
+     * one implementation of "replace a file safely".
+     */
+    public static function writeFileAtomic(string $target, string $bytes, ?callable $verify = null): string
+    {
+        $dir = dirname($target);
+        $tmp = $dir . DIRECTORY_SEPARATOR . '.' . basename($target) . '.ts-' . bin2hex(random_bytes(8));
+
+        $handle = @fopen($tmp, 'xb');
+        if ($handle === false) {
+            throw new TemplateStudioException('WRITE_FAILED', 'A temporary file could not be created.');
+        }
+        try {
+            $written = 0;
+            $length  = strlen($bytes);
+            while ($written < $length) {
+                $chunk = @fwrite($handle, substr($bytes, $written, 65536));
+                if ($chunk === false || $chunk === 0) {
+                    throw new TemplateStudioException('WRITE_FAILED', 'The template could not be written.');
+                }
+                $written += $chunk;
+            }
+            if (!@fflush($handle)) {
+                throw new TemplateStudioException('WRITE_FAILED', 'The template could not be flushed to disk.');
+            }
+        } catch (\Throwable $e) {
+            fclose($handle);
+            @unlink($tmp);
+            throw $e;
+        }
+        fclose($handle);
+
+        // FAT32 has no POSIX permissions; chmod failure is not fatal.
+        @chmod($tmp, 0644);
+
+        try {
+            if ($verify !== null) {
+                $ok = $verify($tmp);
+                if ($ok !== true) {
+                    throw new TemplateStudioException('WRITE_FAILED', 'The written template failed verification.');
+                }
+            }
+            if (!@rename($tmp, $target)) {
+                throw new TemplateStudioException('WRITE_FAILED', 'The template could not be replaced.');
+            }
+        } catch (\Throwable $e) {
+            @unlink($tmp);
+            throw $e;
+        }
+
+        return hash('sha256', $bytes);
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Fs/PathPolicy.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Pure path and filename policy. No filesystem calls, so it is cheap to test
+ * and safe to call before touching the disk.
+ */
+
+namespace TemplateStudio\Fs;
+
+use TemplateStudio\Error\TemplateStudioException;
+
+final class PathPolicy
+{
+    /**
+     * Template filenames: one path segment, safe ASCII subset, .xml only.
+     * No leading dot, no separators, no NUL, no trailing dot/space (FAT32
+     * silently strips those on /boot, which would break ID resolution).
+     */
+    public const FILENAME_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}\.xml$/';
+
+    /** Backup entries produced by BackupManager. */
+    public const BACKUP_PATTERN = '/^[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}(-[0-9]{1,4})?\.xml$/';
+
+    /** Catalog IDs: origin prefix + hash, lowercase. */
+    public const ID_PATTERN = '/^[us]-[a-f0-9]{12}$/';
+
+    public static function isSafeFilename(string $filename): bool
+    {
+        if (strlen($filename) > 68 || $filename === '') {
+            return false;
+        }
+        if (strpbrk($filename, "/\\\0") !== false) {
+            return false;
+        }
+        if (str_contains($filename, '..')) {
+            return false;
+        }
+        if ($filename[0] === '.' || str_ends_with($filename, '.') || str_ends_with($filename, ' ')) {
+            return false;
+        }
+        return preg_match(self::FILENAME_PATTERN, $filename) === 1;
+    }
+
+    public static function assertSafeFilename(string $filename): void
+    {
+        if (!self::isSafeFilename($filename)) {
+            throw TemplateStudioException::pathNotAllowed('filename');
+        }
+    }
+
+    public static function isSafeBackupName(string $name): bool
+    {
+        return preg_match(self::BACKUP_PATTERN, $name) === 1;
+    }
+
+    public static function isSafeId(string $id): bool
+    {
+        return preg_match(self::ID_PATTERN, $id) === 1;
+    }
+
+    /**
+     * True when $candidate lives under $root. Both paths are expected to be
+     * canonical (realpath); comparison is separator-normalised for Windows.
+     */
+    public static function isContainedIn(string $candidate, string $root): bool
+    {
+        $c = rtrim(str_replace('\\', '/', $candidate), '/');
+        $r = rtrim(str_replace('\\', '/', $root), '/');
+        if ($c === '' || $r === '') {
+            return false;
+        }
+        if ($c === $r) {
+            return true;
+        }
+        return str_starts_with($c . '/', $r . '/');
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/AuditLog.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Append-only JSONL operation log, capped and rotated.
+ *
+ * Redaction is defence in depth: the writer is expected to pass only safe
+ * context, and this class also drops keys that look like values or secrets.
+ * Nothing here can log a Config value (SECURITY.md §7, rule 12).
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Config;
+
+final class AuditLog
+{
+    public function __construct(
+        private readonly string $path = Config::PLUGIN_DIR . '/logs/operations.jsonl',
+        private readonly int $maxBytes = Config::MAX_LOG_BYTES,
+    ) {}
+
+    public function path(): string
+    {
+        return $this->path;
+    }
+
+    public function record(string $action, array $context = []): void
+    {
+        $dir = dirname($this->path);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+        }
+        if (!is_dir($dir)) {
+            return; // logging must never break a save
+        }
+
+        $size = @filesize($this->path);
+        if ($size !== false && $size >= $this->maxBytes) {
+            @unlink($this->path . '.1');
+            @rename($this->path, $this->path . '.1');
+        }
+
+        $line = json_encode(
+            ['ts' => gmdate('c'), 'action' => $action] + $this->sanitise($context),
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
+        );
+        if ($line === false) {
+            return;
+        }
+        @file_put_contents($this->path, $line . "\n", FILE_APPEND | LOCK_EX);
+    }
+
+    private function sanitise(array $context): array
+    {
+        $safe = [];
+        foreach ($context as $key => $value) {
+            $name = strtolower((string)$key);
+            if (preg_match('/(^|_)(value|values|default|defaults|secret|password|passwd|token|credential|authorization|cookie|apikey|api_key)$/', $name) === 1) {
+                continue;
+            }
+            if (is_string($value)) {
+                $safe[$key] = substr(str_replace(["\r", "\n"], ' ', $value), 0, 200);
+            } elseif (is_int($value) || is_float($value) || is_bool($value) || $value === null) {
+                $safe[$key] = $value;
+            } elseif (is_array($value)) {
+                $encoded = json_encode($value, JSON_UNESCAPED_SLASHES);
+                $safe[$key] = $encoded === false ? '[unencodable]' : substr($encoded, 0, 300);
+            }
+        }
+        return $safe;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * All mutating template workflows (docs/ARCHITECTURE.md §4, SECURITY.md §8).
+ *
+ * Order is fixed and must not be reordered:
+ *   resolve ID -> revision check -> parse + validate -> backup ->
+ *   temp write -> reparse temp -> atomic rename -> audit
+ *
+ * Any failure before the rename leaves the original file untouched. Only the
+ * user root is ever written; system templates can be duplicated into it but
+ * never modified in place.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Config;
+use TemplateStudio\Domain\TemplateDocument;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateSerializer;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
+
+final class TemplateWriter
+{
+    public function __construct(
+        private readonly FilesystemAdapter $fs,
+        private readonly TemplateCatalog $catalog,
+        private readonly TemplateParser $parser,
+        private readonly TemplateValidator $validator,
+        private readonly BackupManager $backup,
+        private readonly AuditLog $log,
+    ) {}
+
+    /** @return array{id:string,filename:string,revision:string,warnings:array} */
+    public function create(string $filename, string $xml, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        PathPolicy::assertSafeFilename($filename);
+        // Creating is explicit: a taken filename is an error, not a silent
+        // rename. Callers that want a free name use duplicate().
+        if ($this->catalog->findByFilename($filename) !== null) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'A template with that filename already exists.', ['reason' => 'exists']);
+        }
+
+        $doc    = $this->parser->parseString($xml, $filename);
+        $result = $this->validator->validate($doc, $profile);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The template is not valid.', $result);
+        }
+
+        $revision = $this->fs->writeAtomic(
+            Config::ORIGIN_USER,
+            $filename,
+            TemplateSerializer::toXml($doc),
+            $this->verifier($profile)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('create', [
+            'origin'  => Config::ORIGIN_USER,
+            'filename' => $filename,
+            'revision' => $revision,
+            'profile'  => $profile,
+        ]);
+
+        return [
+            'id'       => TemplateCatalog::idFor(Config::ORIGIN_USER, $filename),
+            'filename' => $filename,
+            'revision' => $revision,
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /** @return array{id:string,filename:string,revision:string,backup:string,warnings:array} */
+    public function save(string $id, ?string $expectedRevision, string $xml, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only. Duplicate one into user templates instead.');
+        }
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        if ($expectedRevision !== null && $expectedRevision !== '' && !hash_equals($current['revision'], $expectedRevision)) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
+        $doc    = $this->parser->parseString($xml, $entry['filename']);
+        $result = $this->validator->validate($doc, $profile);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The template is not valid.', $result);
+        }
+
+        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+
+        $revision = $this->fs->writeAtomic(
+            $entry['origin'],
+            $entry['filename'],
+            TemplateSerializer::toXml($doc),
+            $this->verifier($profile)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('save', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $backupFile['name'],
+            'profile'  => $profile,
+        ]);
+
+        return [
+            'id'       => $entry['id'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $backupFile['name'],
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /** @return array{id:string,filename:string,backup:string} */
+    public function delete(string $id, ?string $expectedRevision): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates cannot be deleted.');
+        }
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        if ($expectedRevision !== null && $expectedRevision !== '' && !hash_equals($current['revision'], $expectedRevision)) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
+        // Deletion is always recoverable (AGENTS.md rule 8).
+        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+        $this->fs->delete($entry['origin'], $entry['filename']);
+
+        $this->catalog->refresh();
+        $this->log->record('delete', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'backup'   => $backupFile['name'],
+        ]);
+
+        return ['id' => $entry['id'], 'filename' => $entry['filename'], 'backup' => $backupFile['name']];
+    }
+
+    /**
+     * Duplicate any readable template (including a system one) into the user
+     * root — the only supported write path that involves a system template.
+     *
+     * @return array{id:string,filename:string,revision:string,warnings:array}
+     */
+    public function duplicate(string $id, ?string $newFilename = null, ?string $newName = null): array
+    {
+        $entry = $this->catalog->get($id);
+        $read  = $this->fs->read($entry['origin'], $entry['filename']);
+        $doc   = $this->parser->parseString($read['bytes'], $entry['filename']);
+
+        if ($newName !== null && trim($newName) !== '') {
+            TemplateSerializer::setContainerField($doc, 'Name', trim($newName));
+        }
+
+        $filename = $newFilename !== null && trim($newFilename) !== ''
+            ? $newFilename
+            : $this->copyFilename($entry['filename']);
+        PathPolicy::assertSafeFilename($filename);
+        $filename = $this->uniqueFilename($filename);
+
+        $result = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The duplicated template is not valid.', $result);
+        }
+
+        $revision = $this->fs->writeAtomic(
+            Config::ORIGIN_USER,
+            $filename,
+            TemplateSerializer::toXml($doc),
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('duplicate', [
+            'from_origin'   => $entry['origin'],
+            'from_filename' => $entry['filename'],
+            'filename'      => $filename,
+            'revision'      => $revision,
+        ]);
+
+        return [
+            'id'       => TemplateCatalog::idFor(Config::ORIGIN_USER, $filename),
+            'filename' => $filename,
+            'revision' => $revision,
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /**
+     * Restore a backup over the current file, snapshotting the current version
+     * first so a restore is itself reversible.
+     *
+     * @return array{id:string,filename:string,revision:string,backup:string}
+     */
+    public function restore(string $id, string $backupName): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only.');
+        }
+
+        $snapshot = $this->backup->read($entry['id'], $backupName);
+        $doc      = $this->parser->parseString($snapshot['bytes'], $entry['filename']);
+        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The backup is not a valid template.', $result);
+        }
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        $currentBackup = $this->backup->create($entry['id'], $current['bytes']);
+
+        $revision = $this->fs->writeAtomic(
+            $entry['origin'],
+            $entry['filename'],
+            TemplateSerializer::toXml($doc),
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('restore', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $backupName,
+            'snapshot' => $currentBackup['name'],
+        ]);
+
+        return [
+            'id'       => $entry['id'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $currentBackup['name'],
+        ];
+    }
+
+    /**
+     * Re-read and re-validate the temp file before it replaces the original.
+     * Runs inside FilesystemAdapter::writeFileAtomic, i.e. before the rename.
+     */
+    private function verifier(string $profile): callable
+    {
+        return function (string $tempPath) use ($profile): bool {
+            $doc = $this->parser->parseFile($tempPath);
+            $result = $this->validator->validate($doc, $profile);
+            if (!$result['valid']) {
+                throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
+            }
+            return true;
+        };
+    }
+
+    /** Append -2, -3 ... until the filename is free in the user root. */
+    private function uniqueFilename(string $filename): string
+    {
+        if ($this->catalog->findByFilename($filename) === null) {
+            return $filename;
+        }
+        $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
+        $base = rtrim($base, '. ');
+        for ($i = 2; $i <= 999; $i++) {
+            $candidate = $base . '-' . $i . '.xml';
+            if (strlen($candidate) > 68) {
+                $candidate = substr($base, 0, 60) . '-' . $i . '.xml';
+            }
+            if ($this->catalog->findByFilename($candidate) === null) {
+                return $candidate;
+            }
+        }
+        throw new TemplateStudioException('INVALID_REQUEST', 'No free filename could be allocated.');
+    }
+
+    private function copyFilename(string $filename): string
+    {
+        $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
+        $base = rtrim(substr($base, 0, 50), '. ');
+        return $base . '-copy.xml';
+    }
+
+    /** Phase 2 uses this for visual edits; kept here so writes stay in one place. */
+    public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        return $this->save($id, $expectedRevision, TemplateSerializer::toXml($doc), $profile);
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/bootstrap.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Explicit require list: Unraid's plugin directory has no autoloader and no
+ * Composer, so the load order is part of the contract. Keep it alphabetical
+ * by layer, parents before children.
+ */
+
+require_once __DIR__ . '/Config.php';
+require_once __DIR__ . '/Error/TemplateStudioException.php';
+require_once __DIR__ . '/Fs/PathPolicy.php';
+require_once __DIR__ . '/Fs/FilesystemAdapter.php';
+require_once __DIR__ . '/Fs/BackupManager.php';
+require_once __DIR__ . '/Domain/ConfigEntry.php';
+require_once __DIR__ . '/Domain/TemplateDocument.php';
+require_once __DIR__ . '/Domain/TemplateParser.php';
+require_once __DIR__ . '/Domain/TemplateSerializer.php';
+require_once __DIR__ . '/Domain/TemplateValidator.php';
+require_once __DIR__ . '/Catalog/TemplateCatalog.php';
+require_once __DIR__ . '/Service/AuditLog.php';
+require_once __DIR__ . '/Service/TemplateWriter.php';
+require_once __DIR__ . '/Factory.php';
 
 ]]>
 </INLINE>

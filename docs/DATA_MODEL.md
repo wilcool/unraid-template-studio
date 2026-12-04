@@ -42,6 +42,7 @@ and validation. It must not be treated as the native Unraid XML schema.
   "name": "Application Data",
   "target": "/app/data",
   "default": "/mnt/user/appdata/photix",
+  "value": "/mnt/user/appdata/photix",
   "mode": "rw",
   "description": "Persistent application data",
   "type": "Path",
@@ -51,6 +52,12 @@ and validation. It must not be treated as the native Unraid XML schema.
   "extras": {}
 }
 ```
+
+`default` is the Config attribute; `value` is the element text, which Unraid
+treats as the current value. They are separate because a user's current value
+may differ from the template default (PHASE0_REPORT F1). `hasTextValue`
+records whether the element used the text form at all, so the serializer can
+restore both forms.
 
 ## 4. Supported field types
 

@@ -1,0 +1,188 @@
+<?php
+declare(strict_types=1);
+/*
+ * Backups live on the flash device, which is FAT32: small files, limited
+ * space, limited write endurance. Therefore retention caps both the number of
+ * versions per template and the total bytes under the backup root, and every
+ * backup is written with the same temp-file + atomic rename used for templates.
+ *
+ * Layout: <root>/<template-id>/<UTC timestamp>-<hash8>.xml
+ */
+
+namespace TemplateStudio\Fs;
+
+use TemplateStudio\Config;
+use TemplateStudio\Error\TemplateStudioException;
+
+final class BackupManager
+{
+    public function __construct(
+        private readonly string $root = Config::PLUGIN_DIR . '/backups',
+        private readonly int $maxVersions = Config::BACKUP_VERSIONS_PER_TEMPLATE,
+        private readonly int $maxTotalBytes = Config::BACKUP_BYTES_TOTAL,
+    ) {}
+
+    public function root(): string
+    {
+        return $this->root;
+    }
+
+    /** @return array{name:string,size:int,sha256:string} */
+    public function create(string $templateId, string $bytes): array
+    {
+        $dir = $this->ensureDir($templateId);
+        $stamp = gmdate('Ymd\THis\Z');
+        $hash  = substr(hash('sha256', $bytes), 0, 8);
+
+        $name = $stamp . '-' . $hash . '.xml';
+        $path = $dir . DIRECTORY_SEPARATOR . $name;
+        $suffix = 1;
+        while (file_exists($path)) {
+            $name = $stamp . '-' . $hash . '-' . $suffix . '.xml';
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
+            $suffix++;
+            if ($suffix > 9999) {
+                throw new TemplateStudioException('BACKUP_FAILED', 'A backup file name could not be allocated.');
+            }
+        }
+
+        FilesystemAdapter::writeFileAtomic($path, $bytes);
+        $this->pruneTemplate($templateId);
+        $this->pruneTotalBytes();
+
+        return ['name' => $name, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+    }
+
+    /**
+     * @return list<array{name:string,size:int,mtime:int,sha256:string}>
+     */
+    public function list(string $templateId): array
+    {
+        $dir = $this->dirFor($templateId);
+        if (!is_dir($dir)) {
+            return [];
+        }
+        $out = [];
+        foreach (@scandir($dir) ?: [] as $name) {
+            if (!PathPolicy::isSafeBackupName($name)) {
+                continue;
+            }
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
+            if (is_link($path) || !is_file($path)) {
+                continue;
+            }
+            $size  = @filesize($path);
+            $mtime = @filemtime($path);
+            $hash  = @hash_file('sha256', $path);
+            $out[] = [
+                'name'   => $name,
+                'size'   => $size === false ? 0 : $size,
+                'mtime'  => $mtime === false ? 0 : $mtime,
+                'sha256' => $hash === false ? '' : $hash,
+            ];
+        }
+        // Newest first: the filename starts with a sortable UTC timestamp.
+        usort($out, static fn(array $a, array $b): int => strcmp($b['name'], $a['name']));
+        return $out;
+    }
+
+    /** @return array{bytes:string,sha256:string,mtime:int} */
+    public function read(string $templateId, string $backupName): array
+    {
+        if (!PathPolicy::isSafeBackupName($backupName)) {
+            throw TemplateStudioException::pathNotAllowed('backup-name');
+        }
+        $dir  = $this->dirFor($templateId);
+        $path = $dir . DIRECTORY_SEPARATOR . $backupName;
+        if (is_link($path) || !is_file($path)) {
+            throw TemplateStudioException::notFound('The backup file');
+        }
+        $real     = realpath($path);
+        $realRoot = realpath($this->root);
+        if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+            throw TemplateStudioException::pathNotAllowed('containment');
+        }
+        $size = @filesize($real);
+        if ($size === false || $size > Config::MAX_TEMPLATE_BYTES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The backup file is not readable.', ['reason' => 'too-large']);
+        }
+        $bytes = @file_get_contents($real);
+        if ($bytes === false) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The backup file could not be read.');
+        }
+        $mtime = @filemtime($real);
+        return ['bytes' => $bytes, 'sha256' => hash('sha256', $bytes), 'mtime' => $mtime === false ? 0 : $mtime];
+    }
+
+    private function dirFor(string $templateId): string
+    {
+        if (!PathPolicy::isSafeId($templateId)) {
+            throw TemplateStudioException::pathNotAllowed('template-id');
+        }
+        return $this->root . DIRECTORY_SEPARATOR . $templateId;
+    }
+
+    private function ensureDir(string $templateId): string
+    {
+        $dir = $this->dirFor($templateId);
+        if (!is_dir($dir)) {
+            if (!@mkdir($dir, 0755, true) && !is_dir($dir)) {
+                throw new TemplateStudioException('BACKUP_FAILED', 'The backup directory could not be created.');
+            }
+        }
+        return $dir;
+    }
+
+    /** Keep at most N versions of one template, oldest first. */
+    private function pruneTemplate(string $templateId): void
+    {
+        $entries = $this->list($templateId);
+        $dir     = $this->dirFor($templateId);
+        for ($i = $this->maxVersions; $i < count($entries); $i++) {
+            @unlink($dir . DIRECTORY_SEPARATOR . $entries[$i]['name']);
+        }
+    }
+
+    /**
+     * Enforce the global byte cap. The newest backup of each template is
+     * always kept so a template never becomes unrestorable.
+     */
+    private function pruneTotalBytes(): void
+    {
+        $all = [];
+        $newestPerTemplate = [];
+
+        foreach (@scandir($this->root) ?: [] as $templateId) {
+            if (!PathPolicy::isSafeId($templateId)) {
+                continue;
+            }
+            $entries = $this->list($templateId);
+            if ($entries === []) {
+                continue;
+            }
+            $newestPerTemplate[$templateId] = $entries[0]['name'];
+            foreach ($entries as $entry) {
+                $all[] = ['template' => $templateId, 'name' => $entry['name'], 'size' => $entry['size']];
+            }
+        }
+
+        $total = array_sum(array_column($all, 'size'));
+        if ($total <= $this->maxTotalBytes) {
+            return;
+        }
+
+        usort($all, static fn(array $a, array $b): int => strcmp($a['name'], $b['name']));
+        foreach ($all as $entry) {
+            if ($total <= $this->maxTotalBytes) {
+                break;
+            }
+            if ($newestPerTemplate[$entry['template']] === $entry['name']) {
+                continue;
+            }
+            $path = $this->root . DIRECTORY_SEPARATOR . $entry['template'] . DIRECTORY_SEPARATOR . $entry['name'];
+            if (@unlink($path)) {
+                $total -= $entry['size'];
+            }
+        }
+    }
+}

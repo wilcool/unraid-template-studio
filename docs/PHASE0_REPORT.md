@@ -208,8 +208,10 @@ docs/DEVELOPMENT.md            构建/安装/检查流程
 
 ## 11. 下一步（Phase 1 建议顺序）
 
-1. `FilesystemAdapter`（根目录白名单、realpath 校验、原子写）+ 单元测试
-2. `TemplateCatalog`（列举/搜索/稳定 ID）+ revision（SHA-256）
-3. `TemplateParser` / `TemplateSerializer`（DOM 保留未知节点，双形态 Config）
-4. `BackupManager` + `TemplateWriter`（备份 → 临时文件 → 重解析 → 原子替换）
-5. API 端点（CSRF 表单字段、错误码对齐 `docs/API_SPEC.md`）
+1. `FilesystemAdapter`（根目录白名单、realpath 校验、原子写）+ 单元测试 ✅
+2. `TemplateCatalog`（列举/搜索/稳定 ID）+ revision（SHA-256）✅
+3. `TemplateParser` / `TemplateSerializer`（DOM 保留未知节点，双形态 Config）✅
+4. `BackupManager` + `TemplateWriter`（备份 → 临时文件 → 重解析 → 原子替换）✅
+5. `TemplateValidator`（basic / compatibility / strict）+ `AuditLog` ✅
+6. API 端点（CSRF 表单字段、错误码对齐 `docs/API_SPEC.md`）⏳ 下一步
+7. 模板列表 / Dashboard / 可视化编辑器 UI ⏳

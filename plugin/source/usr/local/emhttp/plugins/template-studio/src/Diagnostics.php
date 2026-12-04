@@ -16,16 +16,11 @@
  *   - USER root:   read/write, the only directory the plugin may modify.
  *   - SYSTEM root: read-only, dockerMan's downloaded/default templates.
  * Both are allowlisted; anything else is rejected.
+ *
+ * The values live in Config.php now that Phase 1 services share them; the
+ * TS_* globals are defined there for backwards compatibility with this page.
  */
-const TS_USER_DIR   = '/boot/config/plugins/dockerMan/templates-user';
-const TS_SYSTEM_DIR = '/boot/config/plugins/dockerMan/templates';
-
-/*
- * Hard cap on the bytes we are willing to read and parse. Real templates are
- * a few KB; anything far larger is treated as hostile input rather than being
- * loaded into memory (see SECURITY.md: enforce size limits).
- */
-const TS_MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
+require_once __DIR__ . '/Config.php';
 
 /* ---------- helpers ---------- */
 

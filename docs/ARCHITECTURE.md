@@ -41,6 +41,29 @@ mapping and response serialization.
 The only module allowed to read or write managed template and backup
 files. It enforces allowlisted roots and canonical paths.
 
+### 2.1 Implementation map (Phase 1)
+
+| Component | File | Status |
+| --- | --- | --- |
+| Path / filename policy | `src/Fs/PathPolicy.php` | implemented |
+| Filesystem adapter | `src/Fs/FilesystemAdapter.php` | implemented |
+| Backup manager | `src/Fs/BackupManager.php` | implemented |
+| Parser (DOM retained) | `src/Domain/TemplateParser.php` | implemented |
+| Serializer | `src/Domain/TemplateSerializer.php` | implemented |
+| Validator (3 profiles) | `src/Domain/TemplateValidator.php` | implemented |
+| Catalog | `src/Catalog/TemplateCatalog.php` | implemented |
+| Write transaction | `src/Service/TemplateWriter.php` | implemented |
+| Audit log | `src/Service/AuditLog.php` | implemented |
+| JSON API endpoints | `api/` | not built |
+| Template list / editor UI | `TemplateStudio.page` | diagnostics only |
+
+`src/bootstrap.php` is the explicit require list (no Composer/autoloader on
+Unraid) and `src/Factory.php` is the per-request composition root.
+
+The catalog intentionally keeps **no** `metadata/catalog.json` cache: a few
+dozen small files are cheap to scan, and a stale cache on flash is a
+correctness risk. `settings.json` is introduced when settings ship.
+
 ## 3. Proposed filesystem layout
 
 ``` text

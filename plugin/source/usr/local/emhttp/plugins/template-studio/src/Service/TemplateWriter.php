@@ -1,0 +1,296 @@
+<?php
+declare(strict_types=1);
+/*
+ * All mutating template workflows (docs/ARCHITECTURE.md §4, SECURITY.md §8).
+ *
+ * Order is fixed and must not be reordered:
+ *   resolve ID -> revision check -> parse + validate -> backup ->
+ *   temp write -> reparse temp -> atomic rename -> audit
+ *
+ * Any failure before the rename leaves the original file untouched. Only the
+ * user root is ever written; system templates can be duplicated into it but
+ * never modified in place.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Config;
+use TemplateStudio\Domain\TemplateDocument;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateSerializer;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
+
+final class TemplateWriter
+{
+    public function __construct(
+        private readonly FilesystemAdapter $fs,
+        private readonly TemplateCatalog $catalog,
+        private readonly TemplateParser $parser,
+        private readonly TemplateValidator $validator,
+        private readonly BackupManager $backup,
+        private readonly AuditLog $log,
+    ) {}
+
+    /** @return array{id:string,filename:string,revision:string,warnings:array} */
+    public function create(string $filename, string $xml, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        PathPolicy::assertSafeFilename($filename);
+        // Creating is explicit: a taken filename is an error, not a silent
+        // rename. Callers that want a free name use duplicate().
+        if ($this->catalog->findByFilename($filename) !== null) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'A template with that filename already exists.', ['reason' => 'exists']);
+        }
+
+        $doc    = $this->parser->parseString($xml, $filename);
+        $result = $this->validator->validate($doc, $profile);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The template is not valid.', $result);
+        }
+
+        $revision = $this->fs->writeAtomic(
+            Config::ORIGIN_USER,
+            $filename,
+            TemplateSerializer::toXml($doc),
+            $this->verifier($profile)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('create', [
+            'origin'  => Config::ORIGIN_USER,
+            'filename' => $filename,
+            'revision' => $revision,
+            'profile'  => $profile,
+        ]);
+
+        return [
+            'id'       => TemplateCatalog::idFor(Config::ORIGIN_USER, $filename),
+            'filename' => $filename,
+            'revision' => $revision,
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /** @return array{id:string,filename:string,revision:string,backup:string,warnings:array} */
+    public function save(string $id, ?string $expectedRevision, string $xml, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only. Duplicate one into user templates instead.');
+        }
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        if ($expectedRevision !== null && $expectedRevision !== '' && !hash_equals($current['revision'], $expectedRevision)) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
+        $doc    = $this->parser->parseString($xml, $entry['filename']);
+        $result = $this->validator->validate($doc, $profile);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The template is not valid.', $result);
+        }
+
+        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+
+        $revision = $this->fs->writeAtomic(
+            $entry['origin'],
+            $entry['filename'],
+            TemplateSerializer::toXml($doc),
+            $this->verifier($profile)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('save', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $backupFile['name'],
+            'profile'  => $profile,
+        ]);
+
+        return [
+            'id'       => $entry['id'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $backupFile['name'],
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /** @return array{id:string,filename:string,backup:string} */
+    public function delete(string $id, ?string $expectedRevision): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates cannot be deleted.');
+        }
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        if ($expectedRevision !== null && $expectedRevision !== '' && !hash_equals($current['revision'], $expectedRevision)) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
+        // Deletion is always recoverable (AGENTS.md rule 8).
+        $backupFile = $this->backup->create($entry['id'], $current['bytes']);
+        $this->fs->delete($entry['origin'], $entry['filename']);
+
+        $this->catalog->refresh();
+        $this->log->record('delete', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'backup'   => $backupFile['name'],
+        ]);
+
+        return ['id' => $entry['id'], 'filename' => $entry['filename'], 'backup' => $backupFile['name']];
+    }
+
+    /**
+     * Duplicate any readable template (including a system one) into the user
+     * root — the only supported write path that involves a system template.
+     *
+     * @return array{id:string,filename:string,revision:string,warnings:array}
+     */
+    public function duplicate(string $id, ?string $newFilename = null, ?string $newName = null): array
+    {
+        $entry = $this->catalog->get($id);
+        $read  = $this->fs->read($entry['origin'], $entry['filename']);
+        $doc   = $this->parser->parseString($read['bytes'], $entry['filename']);
+
+        if ($newName !== null && trim($newName) !== '') {
+            TemplateSerializer::setContainerField($doc, 'Name', trim($newName));
+        }
+
+        $filename = $newFilename !== null && trim($newFilename) !== ''
+            ? $newFilename
+            : $this->copyFilename($entry['filename']);
+        PathPolicy::assertSafeFilename($filename);
+        $filename = $this->uniqueFilename($filename);
+
+        $result = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The duplicated template is not valid.', $result);
+        }
+
+        $revision = $this->fs->writeAtomic(
+            Config::ORIGIN_USER,
+            $filename,
+            TemplateSerializer::toXml($doc),
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('duplicate', [
+            'from_origin'   => $entry['origin'],
+            'from_filename' => $entry['filename'],
+            'filename'      => $filename,
+            'revision'      => $revision,
+        ]);
+
+        return [
+            'id'       => TemplateCatalog::idFor(Config::ORIGIN_USER, $filename),
+            'filename' => $filename,
+            'revision' => $revision,
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /**
+     * Restore a backup over the current file, snapshotting the current version
+     * first so a restore is itself reversible.
+     *
+     * @return array{id:string,filename:string,revision:string,backup:string}
+     */
+    public function restore(string $id, string $backupName): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only.');
+        }
+
+        $snapshot = $this->backup->read($entry['id'], $backupName);
+        $doc      = $this->parser->parseString($snapshot['bytes'], $entry['filename']);
+        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        if (!$result['valid']) {
+            throw TemplateStudioException::validation('The backup is not a valid template.', $result);
+        }
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        $currentBackup = $this->backup->create($entry['id'], $current['bytes']);
+
+        $revision = $this->fs->writeAtomic(
+            $entry['origin'],
+            $entry['filename'],
+            TemplateSerializer::toXml($doc),
+            $this->verifier(TemplateValidator::PROFILE_COMPATIBILITY)
+        );
+
+        $this->catalog->refresh();
+        $this->log->record('restore', [
+            'origin'   => $entry['origin'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $backupName,
+            'snapshot' => $currentBackup['name'],
+        ]);
+
+        return [
+            'id'       => $entry['id'],
+            'filename' => $entry['filename'],
+            'revision' => $revision,
+            'backup'   => $currentBackup['name'],
+        ];
+    }
+
+    /**
+     * Re-read and re-validate the temp file before it replaces the original.
+     * Runs inside FilesystemAdapter::writeFileAtomic, i.e. before the rename.
+     */
+    private function verifier(string $profile): callable
+    {
+        return function (string $tempPath) use ($profile): bool {
+            $doc = $this->parser->parseFile($tempPath);
+            $result = $this->validator->validate($doc, $profile);
+            if (!$result['valid']) {
+                throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
+            }
+            return true;
+        };
+    }
+
+    /** Append -2, -3 ... until the filename is free in the user root. */
+    private function uniqueFilename(string $filename): string
+    {
+        if ($this->catalog->findByFilename($filename) === null) {
+            return $filename;
+        }
+        $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
+        $base = rtrim($base, '. ');
+        for ($i = 2; $i <= 999; $i++) {
+            $candidate = $base . '-' . $i . '.xml';
+            if (strlen($candidate) > 68) {
+                $candidate = substr($base, 0, 60) . '-' . $i . '.xml';
+            }
+            if ($this->catalog->findByFilename($candidate) === null) {
+                return $candidate;
+            }
+        }
+        throw new TemplateStudioException('INVALID_REQUEST', 'No free filename could be allocated.');
+    }
+
+    private function copyFilename(string $filename): string
+    {
+        $base = preg_replace('/\.xml$/i', '', $filename) ?? 'template';
+        $base = rtrim(substr($base, 0, 50), '. ');
+        return $base . '-copy.xml';
+    }
+
+    /** Phase 2 uses this for visual edits; kept here so writes stay in one place. */
+    public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        return $this->save($id, $expectedRevision, TemplateSerializer::toXml($doc), $profile);
+    }
+}

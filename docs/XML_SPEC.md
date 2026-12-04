@@ -103,6 +103,23 @@ not claim the URL is reachable without runtime verification.
 -   Never emit internal-only model fields such as UUIDs unless a
     verified XML extension is defined.
 
+### 7.1 Known-normalised constructs
+
+Round-trip is semantically lossless, not byte-identical. libxml rewrites
+the following, and tests accept them:
+
+-   Character references: `&#13;` becomes `&#xD;`; `&quot;` in text
+    becomes a literal `"` (still escaped where required).
+-   XML declaration spacing/newlines.
+-   Attribute values are always double-quoted; empty elements may be
+    written self-closing.
+
+Everything else — element order, comments, CDATA, processing
+instructions, namespaces, attribute order, text content, entity
+references in source-only mode — is preserved. The round-trip test
+asserts that parse → serialize → parse yields an identical model for
+every fixture in the corpus.
+
 ## 8. Validation profiles
 
 ### Basic

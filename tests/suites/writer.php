@@ -1,0 +1,191 @@
+<?php
+declare(strict_types=1);
+/*
+ * Write transaction: revision checks, backup-before-write, atomic replace,
+ * unknown-node preservation, delete recoverability, restore, system-template
+ * duplication and audit redaction.
+ */
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Domain\TemplateParser;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\TemplateWriter;
+
+TsTest::section('writer: create');
+
+$base    = TsTest::tempDir('writer');
+$user    = $base . '/user';
+$system  = $base . '/system';
+$bkRoot  = $base . '/backups';
+$logPath = $base . '/logs/operations.jsonl';
+@mkdir($user, 0700, true);
+@mkdir($system, 0700, true);
+
+$fs      = new FilesystemAdapter(['user' => $user, 'system' => $system]);
+$parser  = new TemplateParser();
+$catalog = new TemplateCatalog($fs, $parser);
+$backup  = new BackupManager($bkRoot);
+$log     = new AuditLog($logPath);
+$writer  = new TemplateWriter($fs, $catalog, $parser, new TemplateValidator(), $backup, $log);
+
+$xml = '<?xml version="1.0"?>'
+    . '<Container version="2">'
+    . '<Name>w1</Name><Repository>example/w1</Repository><Network>bridge</Network>'
+    . '<Config Name="Data" Target="/data" Default="/mnt/user/appdata/w1" Mode="rw" Description="Data" Type="Path" Display="always" Required="true" Mask="false"/>'
+    . '<VendorThing foo="bar">keep me</VendorThing>'
+    . '</Container>';
+
+$created = $writer->create('w1.xml', $xml);
+TsTest::eq('create returns the filename', 'w1.xml', $created['filename']);
+TsTest::ok('created file exists', $fs->exists('user', 'w1.xml'));
+TsTest::eq('create returns the on-disk revision', hash_file('sha256', $user . '/w1.xml'), $created['revision']);
+TsTest::eq('catalog sees the new template', 'w1', $catalog->get($created['id'])['name']);
+TsTest::ok('create preserves the unknown element', str_contains((string)file_get_contents($user . '/w1.xml'), 'VendorThing'));
+
+TsTest::throwsCode(
+    'create refuses an existing filename instead of silently renaming',
+    'INVALID_REQUEST',
+    fn() => $writer->create('w1.xml', $xml)
+);
+TsTest::throwsCode(
+    'create refuses an invalid template',
+    'VALIDATION_FAILED',
+    fn() => $writer->create('bad.xml', '<?xml version="1.0"?><Container version="2"><Name></Name><Repository></Repository></Container>')
+);
+TsTest::ok('invalid create writes nothing', !$fs->exists('user', 'bad.xml'));
+TsTest::throwsCode(
+    'create refuses a traversal filename',
+    'PATH_NOT_ALLOWED',
+    fn() => $writer->create('../evil.xml', $xml)
+);
+
+TsTest::section('writer: revision conflict');
+
+$entry  = $catalog->get($created['id']);
+$newXml = str_replace('<Name>w1</Name>', '<Name>w1b</Name>', $xml);
+$before = (string)file_get_contents($user . '/w1.xml');
+
+TsTest::throwsCode(
+    'stale revision is rejected',
+    'REVISION_CONFLICT',
+    fn() => $writer->save($created['id'], str_repeat('0', 64), $newXml)
+);
+TsTest::eq('rejected save leaves the file untouched', $before, (string)file_get_contents($user . '/w1.xml'));
+TsTest::eq('rejected save creates no backup', 0, count($backup->list($created['id'])));
+
+TsTest::section('writer: save with backup');
+
+$saved = $writer->save($created['id'], $created['revision'], $newXml);
+TsTest::ok('save returns a new revision', $saved['revision'] !== $created['revision']);
+TsTest::eq('save writes the new content', $saved['revision'], hash_file('sha256', $user . '/w1.xml'));
+TsTest::ok('save keeps the unknown element', str_contains((string)file_get_contents($user . '/w1.xml'), 'VendorThing'));
+TsTest::eq('save updates the catalog name', 'w1b', $catalog->get($created['id'])['name']);
+
+$backups = $backup->list($created['id']);
+TsTest::eq('save created exactly one backup', 1, count($backups));
+TsTest::ok('backup name is safe', \TemplateStudio\Fs\PathPolicy::isSafeBackupName($backups[0]['name']));
+TsTest::eq('backup holds the previous content', hash('sha256', $before), $backups[0]['sha256']);
+
+TsTest::section('writer: validation happens before backup');
+
+$currentRevision = $saved['revision'];
+$beforeInvalid   = (string)file_get_contents($user . '/w1.xml');
+TsTest::throwsCode(
+    'invalid save is rejected',
+    'VALIDATION_FAILED',
+    fn() => $writer->save($created['id'], $currentRevision, '<?xml version="1.0"?><Container version="2"><Name></Name><Repository></Repository></Container>')
+);
+TsTest::eq('invalid save leaves the file untouched', hash('sha256', $beforeInvalid), hash_file('sha256', $user . '/w1.xml'));
+TsTest::eq('invalid save creates no extra backup', 1, count($backup->list($created['id'])));
+
+TsTest::section('writer: masked values stay out of logs');
+
+$maskedXml = '<?xml version="1.0"?><Container version="2"><Name>w1b</Name><Repository>example/w1</Repository>'
+    . '<Config Name="TOKEN" Target="TOKEN" Default="" Mode="" Description="" Type="Variable" Display="always" Required="false" Mask="true">S3CR3T-VALUE</Config>'
+    . '</Container>';
+$masked = $writer->save($created['id'], $currentRevision, $maskedXml);
+TsTest::ok('masked template saved', str_contains((string)file_get_contents($user . '/w1.xml'), 'S3CR3T-VALUE'));
+
+$logContents = (string)file_get_contents($logPath);
+TsTest::ok('audit log records the save', str_contains($logContents, '"action":"save"'));
+TsTest::ok('audit log contains no template values', !str_contains($logContents, 'S3CR3T-VALUE'));
+TsTest::ok('audit log contains no container path', !str_contains($logContents, '/mnt/user/appdata/w1'));
+
+TsTest::section('writer: restore');
+
+$restoreTarget = $saved['backup'];
+$restored = $writer->restore($created['id'], $restoreTarget);
+TsTest::ok('restore changes the revision', $restored['revision'] !== $masked['revision']);
+TsTest::ok('restore brings back the pre-save content', str_contains((string)file_get_contents($user . '/w1.xml'), '<Name>w1</Name>'));
+TsTest::ok('restore does not bring back the secret', !str_contains((string)file_get_contents($user . '/w1.xml'), 'S3CR3T-VALUE'));
+TsTest::throwsCode(
+    'unsafe backup name is refused',
+    'PATH_NOT_ALLOWED',
+    fn() => $writer->restore($created['id'], '../../../etc/passwd')
+);
+TsTest::throwsCode(
+    'unknown backup is NOT_FOUND',
+    'NOT_FOUND',
+    fn() => $writer->restore($created['id'], '20200101T000000Z-deadbeef.xml')
+);
+
+TsTest::section('writer: delete is recoverable');
+
+$current = $fs->read('user', 'w1.xml');
+$deleted = $writer->delete($created['id'], $current['revision']);
+TsTest::ok('delete removes the file', !$fs->exists('user', 'w1.xml'));
+TsTest::ok('delete returns a backup name', \TemplateStudio\Fs\PathPolicy::isSafeBackupName($deleted['backup']));
+$snapshot = $backup->read($created['id'], $deleted['backup']);
+TsTest::eq('deleted content is recoverable from backup', hash('sha256', $current['bytes']), $snapshot['sha256']);
+TsTest::throwsCode(
+    'deleting an unknown id is NOT_FOUND',
+    'NOT_FOUND',
+    fn() => $writer->delete($created['id'], null)
+);
+
+TsTest::section('writer: duplicate, including system templates');
+
+copy(TsTest::fixture('path-only.xml'), $system . '/sys-source.xml');
+$catalog->refresh();
+$sysId = TemplateCatalog::idFor('system', 'sys-source.xml');
+
+$dup = $writer->duplicate($sysId, null, 'copied-name');
+TsTest::eq('duplicate picks a copy filename', 'sys-source-copy.xml', $dup['filename']);
+TsTest::ok('duplicate lands in the user root', $fs->exists('user', 'sys-source-copy.xml'));
+TsTest::eq('duplicate applies the new name', 'copied-name', $catalog->get($dup['id'])['name']);
+TsTest::ok(
+    'system source is left untouched',
+    hash_file('sha256', $system . '/sys-source.xml') === hash_file('sha256', TsTest::fixture('path-only.xml'))
+);
+
+$dup2 = $writer->duplicate($sysId);
+TsTest::eq('second duplicate avoids the taken filename', 'sys-source-copy-2.xml', $dup2['filename']);
+
+TsTest::throwsCode(
+    'system templates cannot be saved in place',
+    'FORBIDDEN',
+    fn() => $writer->save($sysId, null, (string)file_get_contents($system . '/sys-source.xml'))
+);
+TsTest::throwsCode(
+    'system templates cannot be deleted',
+    'FORBIDDEN',
+    fn() => $writer->delete($sysId, null)
+);
+
+TsTest::section('writer: backup retention');
+
+$retentionBase = TsTest::tempDir('retention');
+$smallBackup   = new BackupManager($retentionBase . '/backups', 3, 16777216);
+for ($i = 0; $i < 6; $i++) {
+    $smallBackup->create('u-0123456789ab', '<Container version="2"><Name>v' . $i . '</Name></Container>');
+    usleep(1000);
+}
+TsTest::eq('retention keeps only the configured number of versions', 3, count($smallBackup->list('u-0123456789ab')));
+TsTest::throwsCode(
+    'backup rejects an unsafe template id',
+    'PATH_NOT_ALLOWED',
+    fn() => $smallBackup->list('../escape')
+);

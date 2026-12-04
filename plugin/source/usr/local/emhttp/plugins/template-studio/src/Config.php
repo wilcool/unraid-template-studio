@@ -1,0 +1,55 @@
+<?php
+declare(strict_types=1);
+/*
+ * Fixed server-side paths and limits.
+ *
+ * Nothing here is derived from browser input: the roots are constants, and
+ * every service receives its roots through its constructor so tests can point
+ * them at a temporary directory without weakening production defaults
+ * (AGENTS.md rule 3, SECURITY.md §3).
+ */
+
+namespace TemplateStudio;
+
+final class Config
+{
+    /** Read/write root: the only directory this plugin may modify. */
+    public const USER_DIR = '/boot/config/plugins/dockerMan/templates-user';
+
+    /** Read-only root: dockerMan's downloaded/default templates. */
+    public const SYSTEM_DIR = '/boot/config/plugins/dockerMan/templates';
+
+    /** Plugin data root (settings, backups, logs). Never the runtime dir. */
+    public const PLUGIN_DIR = '/boot/config/plugins/template-studio';
+
+    /** Hard cap for reading/parsing a template. Real files are a few KB. */
+    public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
+
+    /** Guard against a pathological directory of templates. */
+    public const MAX_CATALOG_FILES = 5000;
+
+    /** Backup retention defaults (flash is FAT32: bytes matter). */
+    public const BACKUP_VERSIONS_PER_TEMPLATE = 10;
+    public const BACKUP_BYTES_TOTAL = 16777216; // 16 MiB
+
+    /** Operation log is size-capped and rotated, never unbounded. */
+    public const MAX_LOG_BYTES = 262144; // 256 KiB
+
+    /** Origins allowed by the filesystem policy. */
+    public const ORIGIN_USER = 'user';
+    public const ORIGIN_SYSTEM = 'system';
+}
+
+/*
+ * Legacy global constants used by the Phase 0 diagnostics page and tests.
+ * Defined defensively so including Config.php twice is harmless.
+ */
+if (!defined('TS_USER_DIR')) {
+    define('TS_USER_DIR', Config::USER_DIR);
+}
+if (!defined('TS_SYSTEM_DIR')) {
+    define('TS_SYSTEM_DIR', Config::SYSTEM_DIR);
+}
+if (!defined('TS_MAX_TEMPLATE_BYTES')) {
+    define('TS_MAX_TEMPLATE_BYTES', Config::MAX_TEMPLATE_BYTES);
+}
