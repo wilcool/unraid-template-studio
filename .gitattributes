@@ -1,0 +1,16 @@
+# Normalize line endings. The repository is developed on Windows, but these
+# files are executed on Linux (Unraid). CRLF in .sh / .plg / .page breaks them.
+* text=auto eol=lf
+
+*.sh    text eol=lf
+*.plg   text eol=lf
+*.page  text eol=lf
+*.php   text eol=lf
+*.xml   text eol=lf
+*.md    text eol=lf
+
+# Binary artifacts
+*.txz   binary
+*.png   binary
+*.jpg   binary
+*.gif   binary

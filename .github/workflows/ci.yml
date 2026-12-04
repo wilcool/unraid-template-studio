@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PLUGIN_SRC: plugin/source/usr/local/emhttp/plugins/template-studio
+
+jobs:
+  verify:
+    name: verify (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+
+      - name: PHP syntax
+        run: |
+          set -euo pipefail
+          find . -name '*.php' -not -path './.tools/*' -print0 | xargs -0 -n1 php -l
+          php -l "$PLUGIN_SRC/TemplateStudio.page"
+
+      - name: Page header
+        run: |
+          set -euo pipefail
+          head -1 "$PLUGIN_SRC/TemplateStudio.page" | grep -q '^Menu=' \
+            || { echo "::error::.page must start with Menu="; exit 1; }
+
+      - name: Test suite
+        run: php tests/run.php
+
+      - name: Shell syntax
+        run: |
+          set -euo pipefail
+          for f in plugin/*.sh; do bash -n "$f"; done
+
+      - name: ShellCheck (errors only)
+        run: shellcheck -S error plugin/*.sh
+
+  package:
+    name: build artifacts
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+
+      - name: Build PLG and tarball
+        run: |
+          set -euo pipefail
+          bash plugin/make-plg.sh
+          bash plugin/build.sh
+
+      - name: Validate artifacts
+        run: |
+          set -euo pipefail
+          php -r 'exit((new DOMDocument())->load("plugin/template-studio.plg") ? 0 : 1);'
+
+          magic="$(od -An -tx1 -N6 plugin/archive/template-studio.txz | tr -d ' \n')"
+          [ "$magic" = "fd377a585a00" ] \
+            || { echo "::error::.txz is not xz-compressed (magic $magic)"; exit 1; }
+
+          embedded="$(grep -c '<FILE Name=' plugin/template-studio.plg)"
+          ondisk="$(find "$PLUGIN_SRC" -type f | wc -l)"
+          [ "$embedded" -eq "$ondisk" ] \
+            || { echo "::error::PLG embeds $embedded files, source tree has $ondisk"; exit 1; }
+
+      - name: Repository hygiene
+        run: |
+          set -euo pipefail
+          if git grep -lI -e $'\r' -- .; then
+            echo "::error::CRLF line endings found; run 'git add --renormalize .'"
+            exit 1
+          fi
+          if grep -rn ']]>' "$PLUGIN_SRC"; then
+            echo "::error::']]>' in source breaks CDATA embedding in the PLG"
+            exit 1
+          fi
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: template-studio-${{ github.sha }}
+          path: |
+            plugin/template-studio.plg
+            plugin/archive/template-studio.txz
+          if-no-files-found: error
+          retention-days: 30
