@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>vars-only</Name>
+  <Repository>example/vars:latest</Repository>
+  <Network>bridge</Network>
+  <Overview>Template with only Variable entries, one masked.</Overview>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="API_TOKEN" Target="API_TOKEN" Default="" Mode="" Description="API token, masked." Type="Variable" Display="always" Required="false" Mask="true"/>
+</Container>

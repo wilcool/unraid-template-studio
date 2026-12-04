@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>paths-only</Name>
+  <Repository>example/paths:latest</Repository>
+  <Network>bridge</Network>
+  <Overview>Template with only Path entries.</Overview>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/paths-only" Mode="rw" Description="Config path." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Media" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Read-only media path." Type="Path" Display="always" Required="false" Mask="false"/>
+</Container>

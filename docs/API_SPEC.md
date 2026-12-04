@@ -1,0 +1,152 @@
+# Backend API Specification
+
+## 1. General
+
+The API is local to the Unraid WebGUI plugin. It must use authenticated
+same-origin requests, CSRF protection and server-side authorization. The
+exact routing mechanism should follow the supported Unraid plugin page
+conventions.
+
+Suggested base path: plugin-local API routes. Do not assume a public
+REST server is required.
+
+All responses use JSON unless downloading a file.
+
+## 2. Common response
+
+Success:
+
+``` json
+{
+  "ok": true,
+  "data": {},
+  "requestId": "opaque-id"
+}
+```
+
+Failure:
+
+``` json
+{
+  "ok": false,
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "The template is not valid.",
+    "details": []
+  },
+  "requestId": "opaque-id"
+}
+```
+
+Never return stack traces or filesystem secrets to the browser.
+
+## 3. Endpoints
+
+### GET /templates
+
+List managed templates.
+
+Response fields: id, filename, name, repository, category, modifiedAt,
+validationStatus, configCount, revision.
+
+### POST /templates
+
+Create a template.
+
+Input: safe filename, initial model or approved starter identifier.
+
+### GET /templates/{id}
+
+Return template metadata, parsed model, warnings and revision.
+
+### PUT /templates/{id}
+
+Save an existing template.
+
+Input: revision, document representation, validation profile. Reject
+stale revisions with `409 REVISION_CONFLICT`.
+
+### POST /templates/{id}/duplicate
+
+Duplicate a template with a new filename and optional new container
+name.
+
+### DELETE /templates/{id}
+
+Delete a template only after confirmation and backup. Never accept an
+arbitrary path.
+
+### POST /validate
+
+Validate an XML document or internal model without saving.
+
+### POST /import/xml
+
+Validate uploaded/pasted XML and return a preview. A separate
+confirmation step performs the import.
+
+### GET /templates/{id}/export
+
+Download a single XML file.
+
+### POST /export/zip
+
+Create a ZIP containing selected templates. Avoid including plugin
+secrets or operational logs.
+
+### GET /templates/{id}/backups
+
+List backups for a template.
+
+### POST /templates/{id}/backups
+
+Create a manual backup.
+
+### POST /templates/{id}/backups/{backupId}/restore
+
+Restore a backup after creating a snapshot of the current version.
+
+### GET /templates/{id}/diff/{backupId}
+
+Compare current version with a backup.
+
+### GET /settings
+
+Return non-secret plugin settings.
+
+### PUT /settings
+
+Update validated settings.
+
+## 4. Security requirements
+
+-   Every state-changing request requires CSRF validation.
+-   Every endpoint checks user authorization.
+-   Template IDs resolve through server-side catalog entries.
+-   No endpoint accepts an unrestricted destination path.
+-   Uploads are size-limited and content-validated.
+-   ZIP extraction must defend against path traversal.
+-   Responses must not expose secret values unnecessarily.
+-   Audit logs must redact sensitive values.
+
+## 5. Error codes
+
+-   `INVALID_REQUEST`
+-   `UNAUTHORIZED`
+-   `FORBIDDEN`
+-   `NOT_FOUND`
+-   `VALIDATION_FAILED`
+-   `REVISION_CONFLICT`
+-   `PATH_NOT_ALLOWED`
+-   `BACKUP_FAILED`
+-   `WRITE_FAILED`
+-   `RESTORE_FAILED`
+-   `IMPORT_UNSUPPORTED`
+-   `INTERNAL_ERROR`
+
+## 6. Concurrency
+
+Each template response includes a revision token, preferably SHA-256 of
+the source file. Save operations compare the submitted revision with the
+current file hash. If different, reject the write and require reload or
+explicit conflict resolution.

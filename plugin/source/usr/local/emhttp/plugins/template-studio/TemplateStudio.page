@@ -1,0 +1,12 @@
+Menu="Tools"
+Title="Template Studio"
+Icon="cog"
+---
+<?php
+/*
+ * Unraid Template Studio — Phase 0 spike page.
+ * Read-only environment diagnostics. No state changes, no shell exec,
+ * no paths taken from the browser (paths are fixed server-side).
+ */
+include_once "/usr/local/emhttp/plugins/template-studio/TemplateStudio.php";
+?>

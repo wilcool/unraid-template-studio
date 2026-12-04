@@ -1,0 +1,110 @@
+# Unraid Template Studio
+
+**Visual Docker Template Designer & Manager for Unraid OS**
+
+Unraid Template Studio is a proposed native Unraid plugin for creating,
+editing, validating, importing, exporting, backing up, and comparing
+Docker container templates.
+
+## Project status
+
+Phase 0 (discovery and compatibility spike) is complete off-device:
+target versions and plugin integration conventions are verified, an XML
+fixture corpus exists, and a minimal read-only diagnostics plugin is
+built. On-device install/uninstall verification is still pending — see
+[docs/PHASE0_REPORT.md](docs/PHASE0_REPORT.md). The plugin is not yet a
+functional template manager.
+
+## Repository layout
+
+``` text
+docs/                     product and engineering specifications
+tests/fixtures/xml/       XML test corpus (synthetic + real-world)
+plugin/template-studio.plg    Phase 0 spike package (local install)
+plugin/source/            webGui page files
+plugin/make-plg.sh        regenerate the self-contained PLG
+plugin/build.sh           build a tarball for distribution (later phases)
+```
+
+
+## Goals
+
+-   Manage user templates in Unraid's Docker template directory.
+-   Create and edit templates through a visual builder.
+-   Provide a source XML editor with safe round-trip conversion.
+-   Validate XML syntax and known Unraid template semantics.
+-   Import/export XML and, in a later phase, Docker Compose.
+-   Back up before destructive or modifying operations.
+-   Preserve unknown XML elements and attributes wherever possible.
+
+## Non-goals for the MVP
+
+-   Starting, stopping, updating, or otherwise managing containers.
+-   Editing Unraid core files or replacing Docker Manager.
+-   Managing Docker Socket access.
+-   Running arbitrary shell commands from template fields.
+-   Automatically publishing templates to Community Apps.
+-   Treating a template as a live container configuration.
+
+## Documentation
+
+  --------------------------------------------------------------------------
+  Document                               Purpose
+  -------------------------------------- -----------------------------------
+  [PRD](docs/PRD.md)                     Product scope, user stories,
+                                         requirements
+
+  [Architecture](docs/ARCHITECTURE.md)   Runtime architecture and module
+                                         boundaries
+
+  [Data Model](docs/DATA_MODEL.md)       Internal template representation
+
+  [XML Specification](docs/XML_SPEC.md)  XML mapping, compatibility and
+                                         round-trip rules
+
+  [API Specification](docs/API_SPEC.md)  Backend endpoints and contracts
+
+  [UI Specification](docs/UI_SPEC.md)    Pages, interactions and UX
+                                         requirements
+
+  [Security](docs/SECURITY.md)           Threat model and secure
+                                         implementation rules
+
+  [Roadmap](docs/ROADMAP.md)             Milestones, acceptance criteria and
+                                         test plan
+
+  [Phase 0 Report](docs/PHASE0_REPORT.md)
+                                         Verified facts, fixture corpus,
+                                         pending on-device checks
+
+  [AGENTS](AGENTS.md)                    Instructions for AI coding agents
+                                         and contributors
+  --------------------------------------------------------------------------
+
+## Proposed defaults
+
+-   User template directory:
+    `/boot/config/plugins/dockerMan/templates-user/`
+-   Plugin data directory: `/boot/config/plugins/template-studio/`
+-   Backend: PHP
+-   Frontend: JavaScript, HTML and CSS
+-   XML processing: PHP DOM
+-   Editor: CodeMirror 6
+-   Persistence: native XML files plus JSON plugin metadata
+-   No database or Docker daemon integration in MVP
+
+These paths and integration points must be verified against each
+supported Unraid release before implementation.
+
+## Development principle
+
+The XML file is the authoritative persisted artifact. The internal JSON
+model is an editing representation. Parsing and serialization must
+preserve unknown XML content; if preservation cannot be guaranteed for a
+document, the UI must warn and offer source-only editing rather than
+silently dropping data.
+
+## License
+
+MIT is proposed. Confirm ownership and third-party dependency licenses
+before publishing.

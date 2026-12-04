@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>devices-only</Name>
+  <Repository>example/devices:latest</Repository>
+  <Network>bridge</Network>
+  <Overview>Template with only Device entries.</Overview>
+  <Config Name="DRI" Target="/dev/dri" Default="" Mode="" Description="Direct rendering device." Type="Device" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="TTY" Target="/dev/ttyUSB0" Default="" Mode="" Description="Serial device." Type="Device" Display="advanced" Required="false" Mask="false"/>
+</Container>

@@ -1,0 +1,32 @@
+# local tooling / scratch
+.tools/
+.workbuddy/
+.research/
+plugin/archive/
+
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Build
+dist/
+build/
+coverage/
+
+# Temporary files
+.tmp/
+temp/

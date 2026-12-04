@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>malformed-unclosed
+  <Repository>example/malformed:latest</Repository>
+</Container>

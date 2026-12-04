@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<!-- Template with comments, CDATA, processing instructions, entity references
+     and a foreign namespace that a round-trip parser must preserve. -->
+<Container version="2">
+  <!-- Container-level comment before Name -->
+  <Name>comments-ns</Name>
+  <?targeted instruction data?>
+  <Repository>example/comments:latest</Repository>
+  <Network>bridge</Network>
+  <Overview>First line.&#13;
+&#13;Third line with carriage-return entities, &amp; escaped ampersand, &lt;lt&gt; and &quot;quotes&quot;.</Overview>
+  <Notes><![CDATA[Raw CDATA section with <tags> & *chars* that must survive round-trip.]]></Notes>
+  <VendorData xmlns:custom="http://example.com/custom/1.0">
+    <custom:Setting key="one">first</custom:Setting>
+    <custom:Setting key="two">second</custom:Setting>
+  </VendorData>
+  <!-- Comment between Config entries -->
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/comments-ns" Mode="rw" Description="Data path." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Mixed" Target="MIXED" Default="value &amp; more" Description="Attribute with entity.">text &amp; content</Config>
+</Container>

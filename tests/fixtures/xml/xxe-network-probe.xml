@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!DOCTYPE Container [
+  <!ENTITY remote SYSTEM "http://127.0.0.1:9/xxe-probe">
+]>
+<Container version="2">
+  <Name>xxe-network-probe</Name>
+  <Overview>&remote;</Overview>
+</Container>

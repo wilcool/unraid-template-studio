@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!-- Template containing unknown elements and attributes that must be preserved.
+     Based on real-world community templates (binhex style). -->
+<Container version="2">
+  <Name>unknown-fields</Name>
+  <Beta>false</Beta>
+  <PrivilegedReq>false</PrivilegedReq>
+  <Repository>example/unknown:latest</Repository>
+  <Network>host</Network>
+  <Privileged>false</Privileged>
+  <ExtraParams>--restart=always</ExtraParams>
+  <Shell>bash</Shell>
+  <GitHub>https://github.com/example/unknown</GitHub>
+  <ReadMe>https://github.com/example/unknown#readme</ReadMe>
+  <Overview>Template with vendor-specific elements: Beta, PrivilegedReq, ExtraParams, Shell, GitHub, ReadMe, DonateText, Date, Changes.</Overview>
+  <DonateText>If you appreciate this work, consider donating.</DonateText>
+  <DonateLink>https://example.com/donate</DonateLink>
+  <DonateImg>https://example.com/donate.png</DonateImg>
+  <Date>1970-01-01</Date>
+  <Changes>Initial revision.</Changes>
+  <Config Name="Variable: CUSTOM" Target="CUSTOM" Default="value" Description="A variable with a custom attribute not in the known set." Type="Variable" Display="always" Required="false" Mask="false" Custom="keepme"/>
+  <Config Name="Path: /config" Target="/config" Default="/mnt/user/appdata/unknown-fields" Mode="rw" Description="Config path." Type="Path" Display="always" Required="true" Mask="false"/>
+</Container>
