@@ -19,11 +19,12 @@ functional template manager.
 
 ``` text
 docs/                     product and engineering specifications
+tests/run.php             test runner (fixtures + edge cases)
 tests/fixtures/xml/       XML test corpus (synthetic + real-world)
-plugin/template-studio.plg    Phase 0 spike package (local install)
-plugin/source/            webGui page files
+plugin/template-studio.plg    generated Phase 0 spike package
+plugin/source/            install tree (mirrors /usr/local/emhttp/plugins/template-studio)
 plugin/make-plg.sh        regenerate the self-contained PLG
-plugin/build.sh           build a tarball for distribution (later phases)
+plugin/build.sh           build a tarball for distribution
 ```
 
 
@@ -76,6 +77,8 @@ plugin/build.sh           build a tarball for distribution (later phases)
   [Phase 0 Report](docs/PHASE0_REPORT.md)
                                          Verified facts, fixture corpus,
                                          pending on-device checks
+
+  [Development](docs/DEVELOPMENT.md)     Build, install, checks and layout
 
   [AGENTS](AGENTS.md)                    Instructions for AI coding agents
                                          and contributors

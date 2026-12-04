@@ -13,15 +13,19 @@ User-template directory is correctly identified and permission-tested.
 
 ## Phase 1 --- MVP Template Manager
 
-Features: - List/search templates - Create, edit, duplicate and delete -
-XML import/export - Syntax validation - Basic semantic validation -
+Features: - Dashboard (counts, recent changes, quick actions) - List and
+search templates - Read-only listing of system templates with origin
+tagging - Create, edit, duplicate and delete - XML
+import/export - Syntax validation - Basic semantic validation -
 Automatic/manual backup - Restore - Operation log
 
 Acceptance: - Create a basic template and see it in the native Add
 Container template picker. - Edit a template without losing unknown
 nodes. - Invalid XML cannot overwrite a valid original. - Delete creates
 a backup. - Restore returns the exact previous file content. - Exported
-XML can be imported again.
+XML can be imported again. - Round-trip test passes on the whole
+fixture corpus: parse -> model -> serialize -> parse -> model, with
+byte-level differences limited to known-normalized constructs.
 
 ## Phase 2 --- Visual Builder
 

@@ -63,6 +63,52 @@ The plugin must verify actual paths and permissions on the target Unraid
 version. Do not assume a directory exists; create it only after
 validating the installation environment.
 
+### 3.1 Source-to-install mapping
+
+The repository tree mirrors the install target one-to-one:
+
+``` text
+plugin/source/usr/local/emhttp/plugins/template-studio/
+    TemplateStudio.page     entry page; *.page must stay at the root
+    src/                    PHP classes, no HTML output
+    api/                    request handlers returning JSON
+    assets/css|js|vendor/   bundled, version-pinned frontend assets
+```
+
+Build scripts must copy this tree verbatim. Do not flatten paths.
+
+### 3.2 Storage constraints on the flash device
+
+`/boot` is a FAT32 USB flash device: limited space, limited write
+endurance, no POSIX permissions. Therefore:
+
+- Backups hold small XML files only (a few KB each). Default retention
+  must cap both **version count per template** and **total bytes**.
+- The backup root is configurable (PRD FR-017). If it points outside
+  `/boot`, that path must be a second allowlisted root, resolved and
+  containment-checked like the template directory.
+- `logs/operations.jsonl` must be size-capped and rotated; never append
+  unbounded.
+- Do not write caches, temp files or bundled assets to `/boot` at
+  runtime. Runtime code lives in `/usr/local/emhttp/plugins/...` (RAM).
+
+### 3.3 Secondary read-only root
+
+`/boot/config/plugins/dockerMan/templates/` (dockerMan's downloaded and
+default templates) is listed **read-only**. It is a second allowlisted
+root:
+
+- Never written, never deleted, never renamed — enforced by policy, not
+  by filesystem permissions.
+- Symlinked entries are skipped, not followed.
+- Every catalog entry carries `origin: user | system`; the UI must show
+  it and must not offer write actions for `system`.
+- Filename collisions across roots are allowed. When resolving a
+  template ID, the `user` entry wins and the UI reports the collision.
+- System templates may be used as a source for "duplicate into user
+  templates", which is the only supported write path involving them.
+
+
 ## 4. Request flow
 
 Example save flow:

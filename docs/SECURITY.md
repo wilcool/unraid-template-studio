@@ -19,6 +19,9 @@ concurrent writes, accidental deletion and secret leakage.
 ## 3. Filesystem controls
 
 -   Use fixed allowlisted roots.
+-   Two roots are allowlisted: `templates-user` (read/write) and
+    `templates` (read-only). The read-only root is never written,
+    renamed or deleted regardless of filesystem permissions.
 -   Resolve canonical paths and verify containment under the allowlisted
     root.
 -   Reject symlinks that escape the allowed root.

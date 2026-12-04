@@ -4,9 +4,9 @@ Icon="cog"
 ---
 <?php
 /*
- * Unraid Template Studio — Phase 0 spike page.
- * Read-only environment diagnostics. No state changes, no shell exec,
- * no paths taken from the browser (paths are fixed server-side).
+ * Unraid Template Studio — entry page (menu: Tools).
+ *
+ * Page files stay at the plugin root because Unraid's menu scanner looks
+ * for *.page at the top level. All logic lives under src/ and api/.
  */
-include_once "/usr/local/emhttp/plugins/template-studio/TemplateStudio.php";
-?>
+require_once "/usr/local/emhttp/plugins/template-studio/src/DiagnosticsView.php";

@@ -112,6 +112,7 @@
 | F6 | `Overview` 用 `&#13;` 表示换行 | 解析/序列化不得规范化掉实体 |
 | F7 | **7.4 起模板支持多个自定义网络** | 模板 XML 可能新增多网络表示；解析器若按单 `Network` 处理有丢数据风险 → 列为最高优先级验证项 |
 | F8 | `dockerMan` 的默认模板目录与 `templates-user` 是不同来源；UI 中用户模板显示为 `my-*` | 目录定位与文件命名需区分系统模板/用户模板 |
+| F9 | 系统模板目录 `/boot/config/plugins/dockerMan/templates/` 同样存在，内容为 dockerMan 下载/内置模板 | 作为**只读第二根**纳入（策略禁止写入，非权限限制）；catalog 需标注 origin，同名时 user 优先 |
 
 ---
 
@@ -121,24 +122,36 @@
 tests/fixtures/xml/            13 个合成 fixture（含畸形、XXE、500 Config 大文件）
 tests/fixtures/xml/real-world/ 3 份真实模板（AirTrail ×2、binhex Plex）
 tests/fixtures/README.md       语料库说明与来源
-plugin/template-studio.plg     自包含 PLG（INLINE 写入页面，可本地安装）
-plugin/source/…/TemplateStudio.page|php   只读诊断页
-plugin/make-plg.sh             生成自包含 PLG
-plugin/build.sh                生成 txz 包（分发用，Phase 1 启用）
+tests/run.php                  可重复运行的测试入口（48 条断言，退出码 0/1）
+plugin/template-studio.plg     自包含 PLG（INLINE 写入全部源文件，可本地安装）
+plugin/source/…/TemplateStudio.page       入口页（Menu=Tools，只做 include）
+plugin/source/…/src/Diagnostics.php       解析/扫描逻辑（纯函数，无输出）
+plugin/source/…/src/DiagnosticsView.php   诊断页渲染（表现层）
+plugin/source/…/api/ assets/              预留目录（Phase 1 起使用）
+plugin/make-plg.sh             生成自包含 PLG（遍历 source 树）
+plugin/build.sh                生成 txz 包（真实 xz，校验 magic）
 docs/PHASE0_REPORT.md          本报告
+docs/DEVELOPMENT.md            构建/安装/检查流程
 ```
 
 ### 6.1 验证结果（本地）
 
 | 检查 | 结果 |
 | --- | --- |
-| PHP 语法（8.4.1 CLI） | `.php` / `.page` 均无语法错误 |
-| 诊断页冒烟渲染 | 通过；目录不存在时优雅降级（"created on first use"） |
+| PHP 语法（8.4.1 CLI） | 全部 `.php` / `.page` 无语法错误 |
+| 诊断页冒烟渲染 | 通过；双根目录（用户读/写、系统只读）分别渲染；目录不存在时优雅降级 |
+| 双根扫描 | 13/13 行正确标注 origin；缺失目录返回空集；符号链接跳过 |
 | 13 个 fixture 解析 | 11 个 `ok`，`malformed-unclosed` 正确判为 `malformed` |
 | XXE（本地文件实体） | **未解析**，`/etc/passwd` 内容未出现 |
 | XXE（网络实体） | `LIBXML_NONET` 下不发起请求，文档仍可解析 |
+| 外部 DTD（SYSTEM） | 不抓取，解析正常返回 |
+| Billion-laughs 实体膨胀 | libxml 拒绝，判为 `malformed`，无内存暴涨 |
 | 真实模板解析 | 3/3 `ok`，Config 数 4/7/14 |
-| PLG XML 合法性 | 通过 XML 解析校验 |
+| 空文件 / 纯空白 / BOM | `empty` / `empty` / `ok`（BOM 已标记），**不再触发 ValueError 致命错误** |
+| 超大文件（>2 MiB） | `too-large`，读取前即拒绝 |
+| PLG XML 合法性 | 通过 XML 解析校验（3 个文件嵌入） |
+| txz 容器格式 | 真实 xz（magic `fd377a585a00`），非 gzip 误标 |
+| `php tests/run.php` | 48 条断言全部通过（符号链接用例在 Windows 上跳过） |
 
 ---
 
