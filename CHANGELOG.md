@@ -4,6 +4,23 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Fixed — actions buttons share one style, and the plugin reads "Template Studio"
+- **The four list actions are now truly identical.** Unraid 7's theme styles
+  bare `<button>` elements with an orange gradient, uppercase, bold text and
+  letter-spacing via `button[type="button"]:where(:not(.unapi *))`, whose
+  specificity beat the single-class `.ts-btn`. Every `.ts-btn*` rule now uses a
+  `.ts .ts-btn` selector (specificity above Unraid's) and explicitly resets
+  `text-transform`, `letter-spacing`, `min-width` and `margin`, so the `<button>`
+  actions (Duplicate/Delete) render exactly like the `<a>` actions (Edit/Download).
+- **The Plugins page shows "Template Studio" instead of "template-studio".**
+  Unraid's plugin list renders `plugins/<name>/README.md` as the row's name, so
+  the plugin now ships a short README whose first line is the friendly name in
+  bold (`**Template Studio**`) — matching the `**name**` format Unraid uses when
+  no README exists. The `name` slug itself is unchanged (it must stay a no-space
+  identifier, since it is also the install directory and icon path).
+- **The repository README is rewritten** around features, installation, roadmap
+  status and the MIT license instead of the old proposal-style text.
+
 ### Fixed — duplicate naming, actions layout, source validation, and CI
 - **Duplicate now keeps name and filename in step.** Naming a copy
   `mi-gpt-copy222` produces `my-mi-gpt-copy222.xml` (the `my-` convention is

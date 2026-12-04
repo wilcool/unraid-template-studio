@@ -1,154 +1,93 @@
-# Unraid Template Studio
+# Template Studio
 
-**Visual Docker Template Designer & Manager for Unraid OS**
+**A visual Docker template designer and manager for Unraid OS.**
 
-Unraid Template Studio is a proposed native Unraid plugin for creating,
-editing, validating, importing, exporting, backing up, and comparing
-Docker container templates.
+Template Studio is a native Unraid plugin for creating, editing, validating,
+importing, exporting, backing up, and comparing Docker container templates —
+the `.xml` files Unraid's Docker Manager uses to define how a container is
+installed and configured.
 
-## Project status
+It is a management tool, not a container manager: it does not start, stop, or
+update containers, and it never touches the Docker socket or Unraid's core
+files.
 
-Phase 0 (discovery and compatibility spike) is complete off-device:
-target versions and plugin integration conventions are verified, an XML
-fixture corpus exists, and a minimal read-only diagnostics plugin is
-built. The plugin has since been installed, exercised and uninstalled on a
-real Unraid 7.4.1 server — see [docs/DEVICE_TEST_7.4.1.md](docs/DEVICE_TEST_7.4.1.md).
+---
 
-Phase 1 now has an end-to-end loop behind one Tools page: list and search both
-template roots, create from a starter or an imported `.xml`, edit the XML source
-(including repairing a malformed file that opens as raw source), save with
-backup and revision checks (validation happens in the same step), duplicate
-(including system templates, with an editable copy name), download, delete
-with a recoverable backup, restore, and review recent operations — the list
-and activity panel are both paged. Deleting a template keeps its backup, and
-the list view offers a "Deleted templates" panel that puts it back — or, once
-a restore is no longer wanted, a Delete action that forgets it for good. Backed
-by 547 automated assertions plus 173 run on the server itself, and a 16-action
-JSON API (including `deletebackup` and `purgedeleted`) with CSRF on `api.php`
-(the page URL is HTML only: Unraid's layout wraps anything a page body echoes).
+## Features
 
-Phase 2 adds a field editor beside the source editor: metadata inputs and one
-card per Config entry (Type, Target, Mode, Default, Description, Display,
-Required, Mask), move up/down ordering, add (a new entry is an ordinary card
-appended after the last one) and remove entries, and a Preview that opens in a
-width-capped dialog with the indented XML Apply would write, without writing
-it. Apply writes that same formatted XML; a successful Save returns to the
-list with a notice. Individual backup versions can be deleted, and the plugin
-installs its own icon for the Plugins row and the Tools card. The list shows a
-de-prefixed display name (`my-mi-gpt-copy.xml` → "mi-gpt-copy") and the WebUI
-field suggests `http://[IP]:[PORT:8080]`. The four list actions are one style
-and wrap two per row, and the source editor has its own Preview (indented XML
-plus the full validation result). The browser sends a change set,
-never XML, so the server still edits the retained DOM and unknown content
-survives.
+- **Template list** with search, origin tagging (user vs. system), per-template
+  status, and a de-prefixed display name (`my-mi-gpt-copy.xml` → "mi-gpt-copy").
+  Both the list and Recent activity are paginated.
+- **Create, edit, duplicate, and delete** templates. Delete keeps a recoverable
+  backup; a "Deleted templates" panel restores it — or forgets it for good once
+  a restore is no longer wanted.
+- **Source XML editor** with safe round-trip parsing and serialization.
+  Malformed files open as raw source for repair, and Save validates the whole
+  document before writing.
+- **Field editor** (metadata plus one card per Config entry) that sends a change
+  set — never raw XML — so the server edits the retained document and unknown
+  content survives.
+- **Preview and Apply** with indented, readable XML. Preview opens in a
+  width-capped dialog and shows exactly what Apply would write, without writing
+  it.
+- **Automatic backup** before every modifying operation, with per-version
+  deletion, restore, and revision checks to prevent overwriting newer changes.
+- **Validation** at three levels — syntax, basic semantics, and compatibility —
+  with clear error and warning reporting.
+- **Import / export** single `.xml` files, with an operation log that redacts
+  masked values.
 
-Still **not** implemented: drag-and-drop ordering, undo/redo, the read-only
-form preview, ZIP import/export, diff, batch operations, settings.
+## Installation
 
-On-device status: install, upgrade and uninstall verified on 7.4.1; CSRF
-verified end-to-end against the real WebGUI token; page rendering verified
-through Unraid's own build_pages() and eval pipeline; `api.php` list/export
-and preview/apply verified over real HTTP, and the field editor's add →
-preview → apply flow exercised against the rendered page in headless Chrome.
-Not yet verified: a logged-in browser click-through by a human, the Add
-Container selector, and browsers other than the one used for the render
-checks.
+1. Download the self-contained plugin: `plugin/template-studio.plg`.
+2. Copy it to `/boot/`.
+3. WebGUI → **Plugins → Install Plugin** → select the local file.
+4. Open **Tools → Template Studio**.
 
-## Repository layout
+Uninstall removes plugin code only; your templates and backups under
+`/boot/config/plugins/template-studio/` are preserved.
 
-``` text
-docs/                     product and engineering specifications
-tests/run.php             test entry point (runs every suite)
-tests/support.php         dependency-free assertion harness
-tests/suites/             phase0 / filesystem / parser / catalog / writer / api
-tests/fixtures/xml/       XML test corpus (synthetic + real-world)
-plugin/template-studio.plg    generated self-contained package
-plugin/source/            install tree (mirrors /usr/local/emhttp/plugins/template-studio)
-plugin/make-plg.sh        regenerate the self-contained PLG
-plugin/build.sh           build a tarball for distribution
+### Build from source
+
+``` bash
+bash plugin/make-plg.sh    # self-contained .plg (files embedded as INLINE)
+bash plugin/build.sh       # .txz tarball for distribution
 ```
 
+## Roadmap
 
-## Goals
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 0 | Discovery and compatibility spike | ✅ done |
+| 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
+| 2 | Field editor (metadata + Config entries, preview/apply, per-version backup deletion) | ✅ done |
+| 3 | Advanced workflows (Compose import, diff, batch operations, retention settings) | ⬜ planned |
+| 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | ⬜ planned |
 
--   Manage user templates in Unraid's Docker template directory.
--   Create and edit templates through a visual builder.
--   Provide a source XML editor with safe round-trip conversion.
--   Validate XML syntax and known Unraid template semantics.
--   Import/export XML and, in a later phase, Docker Compose.
--   Back up before destructive or modifying operations.
--   Preserve unknown XML elements and attributes wherever possible.
+Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
+Unraid's own pipeline, the JSON API, and CSRF against the live WebGUI token.
+Backed by 547 automated assertions plus 173 run on the server itself. See
+[`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance criteria and the full test
+matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the
+on-device verification record.
 
-## Non-goals for the MVP
-
--   Starting, stopping, updating, or otherwise managing containers.
--   Editing Unraid core files or replacing Docker Manager.
--   Managing Docker Socket access.
--   Running arbitrary shell commands from template fields.
--   Automatically publishing templates to Community Apps.
--   Treating a template as a live container configuration.
+Still **not** implemented: drag-and-drop ordering, undo/redo, ZIP import/export,
+diff, batch operations, and settings.
 
 ## Documentation
 
-  --------------------------------------------------------------------------
-  Document                               Purpose
-  -------------------------------------- -----------------------------------
-  [PRD](docs/PRD.md)                     Product scope, user stories,
-                                         requirements
-
-  [Architecture](docs/ARCHITECTURE.md)   Runtime architecture and module
-                                         boundaries
-
-  [Data Model](docs/DATA_MODEL.md)       Internal template representation
-
-  [XML Specification](docs/XML_SPEC.md)  XML mapping, compatibility and
-                                         round-trip rules
-
-  [API Specification](docs/API_SPEC.md)  Backend endpoints and contracts
-
-  [UI Specification](docs/UI_SPEC.md)    Pages, interactions and UX
-                                         requirements
-
-  [Security](docs/SECURITY.md)           Threat model and secure
-                                         implementation rules
-
-  [Roadmap](docs/ROADMAP.md)             Milestones, acceptance criteria and
-                                         test plan
-
-  [Phase 0 Report](docs/PHASE0_REPORT.md)
-                                         Verified facts, fixture corpus,
-                                         pending on-device checks
-
-  [Development](docs/DEVELOPMENT.md)     Build, install, checks and layout
-
-  [AGENTS](AGENTS.md)                    Instructions for AI coding agents
-                                         and contributors
-  --------------------------------------------------------------------------
-
-## Proposed defaults
-
--   User template directory:
-    `/boot/config/plugins/dockerMan/templates-user/`
--   Plugin data directory: `/boot/config/plugins/template-studio/`
--   Backend: PHP
--   Frontend: JavaScript, HTML and CSS
--   XML processing: PHP DOM
--   Editor: CodeMirror 6
--   Persistence: native XML files plus JSON plugin metadata
--   No database or Docker daemon integration in MVP
-
-These paths and integration points must be verified against each
-supported Unraid release before implementation.
-
-## Development principle
-
-The XML file is the authoritative persisted artifact. The internal JSON
-model is an editing representation. Parsing and serialization must
-preserve unknown XML content; if preservation cannot be guaranteed for a
-document, the UI must warn and offer source-only editing rather than
-silently dropping data.
+| Document | Purpose |
+| --- | --- |
+| [PRD](docs/PRD.md) | Product scope, user stories, requirements |
+| [Architecture](docs/ARCHITECTURE.md) | Runtime architecture and module boundaries |
+| [Data Model](docs/DATA_MODEL.md) | Internal template representation |
+| [XML Specification](docs/XML_SPEC.md) | XML mapping, compatibility, round-trip rules |
+| [API Specification](docs/API_SPEC.md) | Backend endpoints and contracts |
+| [UI Specification](docs/UI_SPEC.md) | Pages, interactions, UX |
+| [Security](docs/SECURITY.md) | Threat model and implementation rules |
+| [Roadmap](docs/ROADMAP.md) | Milestones, acceptance criteria, test plan |
+| [Development](docs/DEVELOPMENT.md) | Build, install, checks, layout |
 
 ## License
 
-MIT is proposed. Confirm ownership and third-party dependency licenses
-before publishing.
+[MIT](LICENSE). Copyright © 2026 wilcool.
