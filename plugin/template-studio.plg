@@ -2,18 +2,18 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "unraid-template-studio contributors">
-<!ENTITY version    "2026.12.04">
+<!ENTITY version    "2026.12.05">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;"
         min="7.0.0"
         launch="&launch;"
-        support="https://github.com/example/unraid-template-studio/issues"
-        project="https://github.com/example/unraid-template-studio">
+        support="https://github.com/wilcool/unraid-template-studio/issues"
+        project="https://github.com/wilcool/unraid-template-studio">
 
 <CHANGES>
-### 2026.12.04
+### 2026.12.05
 - Phase 0 spike: read-only environment diagnostics page.
 - Verifies Unraid/PHP/DOM capabilities and templates-user directory status.
 </CHANGES>

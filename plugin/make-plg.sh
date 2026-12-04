@@ -40,8 +40,8 @@ cat <<EOF
 <PLUGIN name="&name;" author="&author;" version="&version;"
         min="7.0.0"
         launch="&launch;"
-        support="https://github.com/example/unraid-template-studio/issues"
-        project="https://github.com/example/unraid-template-studio">
+        support="https://github.com/wilcool/unraid-template-studio/issues"
+        project="https://github.com/wilcool/unraid-template-studio">
 
 <CHANGES>
 ### $VERSION
