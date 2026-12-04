@@ -20,12 +20,19 @@ template roots, create from a starter or an imported `.xml`, edit the XML source
 with backup and revision checks, duplicate (including system templates),
 download, delete with a recoverable backup, restore, and review recent
 operations. Deleting a template keeps its backup, and the list view offers a
-"Deleted templates" panel that puts it back. Backed by 380 automated
-assertions plus 111 assertions run on the server itself, and a 12-action
+"Deleted templates" panel that puts it back. Backed by 456 automated
+assertions plus 144 assertions run on the server itself, and a 14-action
 JSON API with CSRF.
 
-Still **not** implemented: visual field builder, ZIP import/export, diff, batch
-operations, settings.
+Phase 2 adds a field editor beside the source editor: metadata inputs and one
+card per Config entry (Type, Target, Mode, Default, Description, Display,
+Required, Mask), move up/down ordering, add and remove entries, and a Preview
+that shows the XML that Apply would write without writing it. The browser
+sends a change set, never XML, so the server still edits the retained DOM and
+unknown content survives.
+
+Still **not** implemented: drag-and-drop ordering, undo/redo, the read-only
+form preview, ZIP import/export, diff, batch operations, settings.
 
 On-device status: install, upgrade and uninstall verified on 7.4.1; CSRF
 verified end-to-end against the real WebGUI token; page rendering verified

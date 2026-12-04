@@ -2,7 +2,7 @@
 
 Date: 2026-12-05
 Server: `192.168.2.6` (hostname `Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli)
-Plugin build: local `.plg`, 27 files embedded, installed with `plugin install`
+Plugin build: local `.plg`, 28 files embedded, installed with `plugin install`
 
 This document replaces the earlier "pending on-device checks" placeholders. It
 records only what was actually executed on the server, and separates it from
@@ -10,7 +10,7 @@ what still needs a human at a browser.
 
 ## 1. What was run
 
-Three harnesses were uploaded to `/tmp` and executed on the server against the
+Five harnesses were uploaded to `/tmp` and executed on the server against the
 **installed** plugin (`/usr/local/emhttp/plugins/template-studio/`), not against
 a working copy:
 
@@ -20,8 +20,9 @@ a working copy:
 | `ts-webgui.php` | Unraid's own `build_pages()` + Markdown + `eval` pipeline | 19 / 19 |
 | `ts-webgui-json.php` | JSON branch of the page and of `api.php` | 5 + 5 |
 | `ts-csrf.php` | `Api\Endpoint` with the real `var.ini` token | 14 / 14 |
+| `ts-phase2.php` | field editor: apply, preview, ordering, add, UI render | 33 / 33 |
 
-Total: **111 assertions, 0 failures.**
+Total: **144 assertions, 0 failures.**
 
 ### Functional coverage (`ts-devtest.php`)
 
@@ -60,6 +61,23 @@ Total: **111 assertions, 0 failures.**
   the file is created. A mutation over `GET` is refused. Reads work without a
   token.
 
+### Phase 2 coverage (`ts-phase2.php`)
+
+- **Apply**: a field change set (container fields + Config attributes) is
+  written on the real flash path; the unknown `<VendorThing>` element survives
+  and a backup of the previous version is created.
+- **Refusals**: a stale revision is `REVISION_CONFLICT` and leaves the file
+  alone; an unknown field is `INVALID_REQUEST`.
+- **Preview**: returns the pending XML, reports `changed` and `valid`, writes
+  nothing to flash and creates no backup.
+- **Ordering**: a new Port entry is added through the change set, then moved
+  ahead of the existing Path entry; the file order matches, both entries
+  remain, and the unknown element is still there.
+- **UI render**: the edit page contains the field form, Preview and Apply,
+  `data-config-entry` per entry, move up/down controls, all eight documented
+  attributes (Type, Target, Mode, Default, Description, Display, Required,
+  Mask) and the add-an-entry block, with no PHP notice.
+
 ### Lifecycle
 
 - `plugin install` twice from the same build: the second is skipped with
@@ -78,6 +96,8 @@ Total: **111 assertions, 0 failures.**
 | 3 | The page rendered as escaped source text in a browser: Unraid runs `.page` bodies through Markdown, and a body opening with `<?php` that never closes `?>` has its opening tag HTML-escaped. | `php TemplateStudio.page` on the command line never applies the Markdown pass. |
 | 4 | `__DIR__` in the page resolves to `DefaultPageLayout/` (that is where the WebGUI evals the body), so `require_once __DIR__ . '/src/bootstrap.php'` would be a fatal error. | Same reason: a direct include makes `__DIR__` correct. |
 | 5 | `plugin remove` left the code directory behind: the `.plg` had no `Method="remove"` block. | Not observable without actually uninstalling. |
+| 6 | Adding a Port entry failed with `INVALID_REQUEST`: `Mode` was validated against `rw`/`ro` only, while real Port entries carry `Mode="tcp"`. Since the form sends every attribute back, this also blocked edits on any template containing a Port. | Every fixture used `rw`/`ro`; no test had a Port with a documented `tcp` mode. |
+| 7 | A `Variable`/`Device` entry with `Mode=""` (the common case) failed the same check for the same reason. | Same: fixtures only covered Path/Variable entries with an explicit mode. |
 
 Fixes: backups now encode the original filename
 (`<stamp>-<seq>-<hash>-<filename>`), `Restore` reconstructs a deleted template
@@ -85,9 +105,11 @@ from the ID prefix plus that filename and writes create-only, a
 `RecoveryIndex` powers a "Deleted templates" panel and a `recoverable` action,
 the page header sets `Markdown="false"` and resolves the plugin through
 `$docroot`, the `.plg` gained a remove block, and the build version now
-includes seconds.
+includes seconds. `TemplateEditor::MODES` now accepts the documented union
+(`rw`, `ro`, `tcp`, `udp`, empty), a new entry defaults its Mode from its type
+(`rw` for Path, `tcp` for Port), and the editor suite covers every value.
 
-`tests/suites/package.php` (new) and the writer/API suites guard all five.
+`tests/suites/package.php` and the writer/API/editor suites guard all seven.
 
 ## 3. Still not verified
 
@@ -99,6 +121,12 @@ includes seconds.
 - The template appearing in Docker → Add Container (dockerMan reads the same
   directory; the file is valid XML with `<Name>`, `<Repository>`, `<Network>`,
   but the selector itself was not opened).
+- The field editor's browser interactions: move up/down, remove, Add and
+  Preview were rendered and exercised server-side, but not clicked in a
+  browser. `app.js` was syntax-checked with `node --check`, not executed
+  against the DOM.
+- That reordered entries appear in that order in Add Container — verified in
+  the file, not in dockerMan's form.
 - Multi-network templates (7.4 fixture A4) and non-ASCII template names.
 - Flash behaviour under a full `/boot` and simultaneous writes from the
   dockerMan UI.
@@ -111,7 +139,7 @@ ssh root@<server> 'plugin install /tmp/template-studio.plg'
 scp tests/dev-harness/*.php root@<server>:/tmp/
 ssh root@<server> 'php /tmp/ts-devtest.php && php /tmp/ts-webgui.php &&
                     php /tmp/ts-webgui-json.php page && php /tmp/ts-webgui-json.php api &&
-                    php /tmp/ts-csrf.php'
+                    php /tmp/ts-csrf.php && php /tmp/ts-phase2.php'
 ```
 
 The harnesses write only `ts-selftest-*` / `ts-csrf-probe*` names in the user

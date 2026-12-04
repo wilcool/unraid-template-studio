@@ -10,10 +10,14 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   `api.php?format=json&action=…` (direct). Both are form-encoded.
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
-- Mutations: `create`, `save`, `duplicate`, `delete`, `restore` (`POST` only).
-- Extra: `validate` (`POST`, returns validation instead of saving).
+- Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`
+  (`POST` only).
+- Extra: `validate` (`POST`, returns validation instead of saving) and
+  `preview` (`POST`, returns the XML `apply` would write, plus its
+  validation, without writing or backing up).
 - Every mutation requires a valid `csrf_token`; failures return
-  `401 UNAUTHORIZED` and change nothing.
+  `401 UNAUTHORIZED` and change nothing. `preview` writes nothing but is
+  `POST`-only too, because it carries the same `fields` payload.
 - `get` on a malformed file returns `model: null`, a `malformed-xml`
   validation error and a `parseError` message instead of failing, so the
   editor can offer a repair path. `export` remains byte-exact.
@@ -29,6 +33,21 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - `restore` accepts a deleted template: the destination is rebuilt from the
   ID prefix (origin) and the backup name (filename), and the write is
   create-only — it never overwrites a file that has been re-created since.
+- `apply` takes `fields`, a JSON change set, and never XML. Groups run in a
+  fixed order — `container`, `values`, `attributes`, `remove`, `add`,
+  `order` — so a payload is deterministic regardless of key order. Only
+  documented `<Container>` children and `<Config>` attributes are accepted
+  (AGENTS.md rule 5); anything else is `INVALID_REQUEST`.
+- `order` lists Config ids in the wanted sequence. Listed entries move to the
+  front in that order and unlisted ones keep their relative position, so an
+  up/down control can send the visible order. Only `<Config>` elements move;
+  comments, text nodes and unknown elements are never dropped. A duplicate id
+  is `INVALID_REQUEST`, an unknown id is `NOT_FOUND`, and an id removed in the
+  same payload is skipped.
+- `preview` validates a fresh parse of the produced bytes — the same check
+  `save` performs — so it cannot promise a write that would be refused. It
+  returns `xml`, `valid`, `errors`, `warnings`, `changed` and the current
+  `revision`; it creates no backup and changes no file.
 
 Implemented: every endpoint above except ZIP export, diff and settings.
 XML import is a UI flow (file picker reads locally, then `create` validates
@@ -116,6 +135,11 @@ arbitrary path.
 ### POST /validate
 
 Validate an XML document or internal model without saving.
+
+### POST /preview
+
+Dry run of `apply`: takes `id` and `fields`, returns the XML that would be
+written plus its validation. Nothing is written and no backup is created.
 
 ### POST /import/xml
 

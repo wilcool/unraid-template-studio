@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.015003">
+<!ENTITY version    "2026.12.05.020819">
 <!ENTITY launch     "Tools/Template Studio">
 ]>
 
@@ -20,7 +20,7 @@
 -->
 
 <CHANGES>
-### 2026.12.05.015003
+### 2026.12.05.020819
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - JSON API with CSRF form-field validation and size limits.
@@ -379,6 +379,222 @@ require_once __DIR__ . '/src/bootstrap.php';
   background: rgba(128, 128, 128, .16);
 }
 
+/* Phase 2 field editor */
+.ts-fields {
+  margin: 14px 0 18px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 0 12px 12px;
+}
+
+.ts-fields > summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+}
+
+.ts-fields-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: flex-end;
+}
+
+.ts-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.ts-field > span {
+  font-size: 12px;
+  opacity: .8;
+}
+
+.ts-field-wide {
+  flex: 1 1 100%;
+}
+
+.ts-field .ts-input {
+  width: 100%;
+  box-sizing: border-box;
+  /* .ts-input is flex:1 with a 520px cap for the toolbar; inside the vertical
+     field stack that both stretched the control and stopped a full-width
+     field from filling its row. */
+  flex: 0 0 auto;
+  max-width: 100%;
+  height: 30px;
+}
+
+.ts-input-sm {
+  width: 100%;
+  min-width: 90px;
+  box-sizing: border-box;
+  font-size: 12px;
+  padding: 3px 6px;
+}
+
+/* Config entries: one collapsible card each. A table could not carry eight
+   attributes plus reorder controls without overflowing the panel width. */
+.ts-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  flex-basis: 100%;
+}
+
+.ts-config {
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 0 10px 8px;
+  background: rgba(128, 128, 128, .04);
+}
+
+.ts-config > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 13px;
+  list-style: none;
+}
+
+.ts-config > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ts-config > summary::before {
+  content: "\25B8";
+  opacity: .6;
+  font-size: 11px;
+}
+
+.ts-config[open] > summary::before {
+  content: "\25BE";
+}
+
+.ts-config-name {
+  font-weight: 600;
+}
+
+.ts-config > summary .ts-mono {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+}
+
+.ts-config-tools {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.ts-btn-icon {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ts-btn-danger {
+  color: #b3261e;
+}
+
+/* A grid rather than flex: equal tracks keep the eight attributes aligned
+   across entries, which matters when comparing rows (flex sized each control
+   from its content). */
+.ts-config-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(128, 128, 128, .2);
+}
+
+.ts-config-body .ts-field {
+  flex: initial;
+  min-width: 0;
+}
+
+.ts-config-body .ts-field-wide {
+  grid-column: 1 / -1;
+}
+
+/* Selects need room for "always"/"advanced"/"false"; without it the native
+   arrow sits on top of the value and the word looks clipped. */
+.ts-config-body select.ts-input {
+  padding-right: 2px;
+}
+
+@media (max-width: 640px) {
+  .ts-config-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ts-config-removed {
+  opacity: .45;
+  text-decoration: line-through;
+}
+
+.ts-config-new > summary {
+  font-weight: 600;
+}
+
+/* Preview: the XML Apply would write, plus the issues it would report. */
+.ts-preview {
+  flex-basis: 100%;
+  margin-top: 12px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.ts-preview-status {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.ts-preview-ok {
+  color: #1e7a45;
+}
+
+.ts-preview-bad {
+  color: #b3261e;
+}
+
+.ts-preview-issues {
+  margin: 0 0 8px;
+  padding-left: 20px;
+  font-size: 12px;
+}
+
+.ts-preview-xml {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+  background: rgba(128, 128, 128, .08);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.ts-fields-form .ts-actions {
+  margin-top: 10px;
+  flex-basis: 100%;
+}
+
 ]]>
 </INLINE>
 </FILE>
@@ -456,6 +672,180 @@ require_once __DIR__ . '/src/bootstrap.php';
     };
   }
 
+  // Phase 2: send a change set, not XML. The server edits the retained DOM so
+  // unknown nodes survive; the write still goes through backup + revision.
+  //
+  // The order list is read from the DOM: moving an entry only rearranges the
+  // cards visually, and the final sequence is what Apply sends. Nothing is
+  // written until Apply, so a mis-click has no effect on the file.
+  function fieldsPayload(form) {
+    var payload = { container: {}, attributes: [], order: [], remove: [], add: [] };
+    var byConfig = {};
+
+    // Only what the user actually changed is sent. Posting every field would
+    // rewrite untouched attributes and even create nodes the file never had
+    // (an empty <Description>, for example) on an unrelated edit.
+    function changed(input) {
+      var original = input.getAttribute('data-original');
+      return original === null || input.value !== original;
+    }
+
+    Array.prototype.forEach.call(form.querySelectorAll('[data-container]'), function (input) {
+      if (changed(input)) {
+        payload.container[input.getAttribute('data-container')] = input.value;
+      }
+    });
+
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config]'), function (input) {
+      if (!changed(input)) {
+        return;
+      }
+      var id = input.getAttribute('data-config');
+      var attribute = input.getAttribute('data-attribute');
+      if (!byConfig[id]) {
+        byConfig[id] = { id: id, attributes: {} };
+        payload.attributes.push(byConfig[id]);
+      }
+      byConfig[id].attributes[attribute] = input.value;
+    });
+
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
+      payload.order.push(entry.getAttribute('data-config-entry'));
+    });
+
+    Array.prototype.forEach.call(form.querySelectorAll('[data-removed-entry]'), function (entry) {
+      payload.remove.push(entry.getAttribute('data-config-entry'));
+    });
+
+    var add = {};
+    Array.prototype.forEach.call(form.querySelectorAll('[data-add]'), function (input) {
+      var value = input.value;
+      if (value !== '') {
+        add[input.getAttribute('data-add')] = value;
+      }
+    });
+    if (add.Name && add.Target) {
+      payload.add.push({ attributes: add });
+    }
+    return payload;
+  }
+
+  function fieldsRequest(action) {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return null;
+    }
+    var revisionInput = document.querySelector('#ts-editor [name="revision"]');
+    return {
+      id: form.getAttribute('data-id') || '',
+      revision: revisionInput ? revisionInput.value : '',
+      fields: JSON.stringify(fieldsPayload(form))
+    };
+  }
+
+  // The order the page was rendered with, so an untouched form is not saved.
+  var originalOrder = (function () {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return [];
+    }
+    return Array.prototype.map.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
+      return entry.getAttribute('data-config-entry');
+    });
+  })();
+
+  function nothingChanged(payload) {
+    return payload.order.join(',') === originalOrder.join(',')
+      && Object.keys(payload.container).length === 0
+      && payload.attributes.length === 0
+      && payload.remove.length === 0
+      && payload.add.length === 0;
+  }
+
+  function applyFields() {
+    var form = document.getElementById('ts-fields');
+    var params = fieldsRequest('apply');
+    if (!params || !form) {
+      return;
+    }
+    if (nothingChanged(fieldsPayload(form))) {
+      setFlash('Nothing changed.');
+      return;
+    }
+    request('apply', params, function (data) {
+      setFlash('Fields saved. Previous version backed up as ' + (data.backup || '') + '.', 'ok');
+      window.location.reload();
+    });
+  }
+
+  // Dry run: no backup, no write. Shows the XML that Apply would produce.
+  function previewFields() {
+    var params = fieldsRequest('preview');
+    if (!params) {
+      return;
+    }
+    var panel = document.getElementById('ts-preview');
+    setFlash('Building a preview…');
+    request('preview', params, function (data) {
+      if (!panel) {
+        return;
+      }
+      panel.textContent = '';
+      var status = document.createElement('p');
+      status.className = 'ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
+      status.textContent = data.valid ? 'Valid' : 'Not valid — Apply would be refused';
+      if (!data.changed) {
+        status.textContent += ' · no changes';
+      }
+      panel.appendChild(status);
+
+      var issues = (data.errors || []).concat(data.warnings || []);
+      if (issues.length) {
+        var list = document.createElement('ul');
+        list.className = 'ts-preview-issues';
+        issues.forEach(function (issue) {
+          var item = document.createElement('li');
+          item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+          list.appendChild(item);
+        });
+        panel.appendChild(list);
+      }
+
+      var pre = document.createElement('pre');
+      pre.className = 'ts-preview-xml';
+      pre.textContent = data.xml || '';
+      panel.appendChild(pre);
+      panel.hidden = false;
+      setFlash('Preview ready. Nothing was written.');
+    });
+  }
+
+  // Reorder and remove only change the form; Apply persists them.
+  function moveEntry(button) {
+    var entry = button.closest('[data-config-entry]');
+    if (!entry || entry.hasAttribute('data-removed-entry')) {
+      return;
+    }
+    var direction = button.getAttribute('data-move');
+    if (direction === 'up' && entry.previousElementSibling) {
+      entry.parentNode.insertBefore(entry, entry.previousElementSibling);
+    } else if (direction === 'down' && entry.nextElementSibling) {
+      entry.parentNode.insertBefore(entry.nextElementSibling, entry);
+    }
+    setFlash('Order changed. Press Apply fields to save it.');
+  }
+
+  function removeEntry(button) {
+    var entry = button.closest('[data-config-entry]');
+    if (!entry || entry.hasAttribute('data-removed-entry')) {
+      return;
+    }
+    entry.setAttribute('data-removed-entry', '1');
+    entry.open = false;
+    entry.classList.add('ts-config-removed');
+    var name = entry.querySelector('.ts-config-name');
+    setFlash('"' + (name ? name.textContent : 'entry') + '" will be removed when you Apply.');
+  }
   function saveEditor() {
     var params = editorParams();
     if (!params) {
@@ -560,6 +950,21 @@ require_once __DIR__ . '/src/bootstrap.php';
   }
 
   root.addEventListener('click', function (event) {
+    // Reorder and remove live inside <summary>; without this a click would
+    // also toggle the entry open.
+    var moveButton = event.target.closest('[data-move]');
+    if (moveButton) {
+      event.preventDefault();
+      moveEntry(moveButton);
+      return;
+    }
+    var removeButton = event.target.closest('[data-remove-entry]');
+    if (removeButton) {
+      event.preventDefault();
+      removeEntry(removeButton);
+      return;
+    }
+
     var button = event.target.closest('[data-action]');
     if (!button) {
       return;
@@ -572,6 +977,14 @@ require_once __DIR__ . '/src/bootstrap.php';
     }
     if (action === 'validate') {
       validateEditor();
+      return;
+    }
+    if (action === 'apply') {
+      applyFields();
+      return;
+    }
+    if (action === 'preview') {
+      previewFields();
       return;
     }
     if (action === 'create') {
@@ -886,15 +1299,23 @@ use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply'];
+
+    /**
+     * Actions that must arrive as POST. `preview` writes nothing but still
+     * carries a field payload, so it is POST-only as well; the HTTP shell
+     * requires a CSRF token on every POST, which is what we want here too.
+     */
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
-        'create', 'save', 'duplicate', 'delete', 'restore',
+        'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -916,7 +1337,7 @@ final class Router
         if (!in_array($action, self::ACTIONS, true)) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Unknown action.', ['reason' => 'action']);
         }
-        if (in_array($action, self::MUTATIONS, true) && strtoupper($method) !== 'POST') {
+        if (in_array($action, self::POST_ONLY, true) && strtoupper($method) !== 'POST') {
             throw new TemplateStudioException('INVALID_REQUEST', 'This action requires POST.', ['reason' => 'method']);
         }
 
@@ -933,6 +1354,8 @@ final class Router
             'duplicate' => $this->duplicate($input),
             'delete'    => $this->delete($input),
             'restore'   => $this->restore($input),
+            'apply'     => $this->applyFields($input),
+            'preview'   => $this->previewFields($input),
         };
     }
 
@@ -1159,6 +1582,73 @@ final class Router
         return $this->writer->restore($id, $backup);
     }
 
+    /**
+     * Structured field edit (Phase 2).
+     *
+     * The browser sends a change set, never XML: the document is loaded from
+     * flash, edited through TemplateEditor (whitelisted fields only) and then
+     * written through the same validate -> backup -> temp -> rename pipeline
+     * as `save`, including the revision check.
+     */
+    private function applyFields(array $input): array
+    {
+        $id       = $this->requireId($input);
+        $revision = $this->requireRevision($input);
+        $payload  = $this->fieldPayload($input);
+
+        $doc = $this->catalog->document($id);
+        $xml = (new TemplateEditor())->apply($doc, $payload);
+
+        $result = $this->writer->save($id, $revision, $xml, $this->profile($input));
+        // Echo the resulting model so the editor can refresh without a reload.
+        $result['model'] = $this->catalog->document($id)->toModel(true);
+        return $result;
+    }
+
+    /**
+     * Dry run of `apply`: build the XML the same way, validate it, write
+     * nothing. Lets the UI show the result (and any warnings) before a change
+     * becomes a backup plus a file write.
+     */
+    private function previewFields(array $input): array
+    {
+        $id      = $this->requireId($input);
+        $payload = $this->fieldPayload($input);
+
+        $entry = $this->catalog->get($id);
+        $doc   = $this->catalog->document($id);
+        $xml   = (new TemplateEditor())->apply($doc, $payload);
+
+        // Validate a fresh parse of the produced bytes, not the edited DOM:
+        // that is exactly what save() will do, so the preview cannot promise
+        // something the write would refuse.
+        $parsed = $this->parser->parseString($xml, $entry['filename']);
+        $result = $this->validator->validate($parsed, $this->profile($input));
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+
+        return [
+            'id'       => $id,
+            'revision' => $current['revision'],
+            'writable' => $this->fs->isWritableOrigin($entry['origin']),
+            'xml'      => $xml,
+            'valid'    => (bool)$result['valid'],
+            'errors'   => $result['errors'],
+            'warnings' => $result['warnings'],
+            'changed'  => $xml !== $current['bytes'],
+        ];
+    }
+
+    /** Decode the `fields` form field shared by `apply` and `preview`. */
+    private function fieldPayload(array $input): array
+    {
+        $raw     = $this->requireString($input, 'fields', Config::MAX_TEMPLATE_BYTES);
+        $payload = json_decode($raw, true);
+        if (!is_array($payload)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'fields must be a JSON object.', ['reason' => 'fields']);
+        }
+        return $payload;
+    }
     private function requireId(array $input): string
     {
         $id = $this->requireString($input, 'id', 40);
@@ -3662,6 +4152,409 @@ final class RecoveryIndex
 ]]>
 </INLINE>
 </FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/TemplateEditor.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Structured field editing (Phase 2).
+ *
+ * The browser never sends XML back: it sends a list of field changes, and this
+ * service applies them to the retained DOM. That keeps the storage contract in
+ * one place — unknown elements, comments, PIs and namespaces still survive
+ * because only the named nodes are touched.
+ *
+ * Everything accepted here is checked against a whitelist. AGENTS.md rule 5
+ * forbids inventing XML: a field can be created only when it is a documented
+ * <Container> child, and a Config attribute only when it is one of the ones in
+ * docs/XML_SPEC.md.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Domain\TemplateDocument;
+use TemplateStudio\Domain\TemplateSerializer;
+use TemplateStudio\Error\TemplateStudioException;
+
+final class TemplateEditor
+{
+    /** Container children a user may edit when they already exist. */
+    public const CONTAINER_FIELDS = [
+        'Name', 'Repository', 'Network', 'Description', 'Icon', 'WebUI',
+        'ExtraParams', 'Support', 'Project', 'Category', 'Overview',
+        'Privileged', 'Shell', 'Repository', 'MyIP', 'PostArgs', 'CPUset',
+    ];
+
+    /**
+     * Container children that may be created when missing. Restricted to the
+     * elements docs/XML_SPEC.md documents as standard, so we never invent a
+     * vendor-specific node.
+     */
+    public const CREATABLE_FIELDS = [
+        'Name', 'Repository', 'Network', 'Description', 'Icon', 'WebUI',
+        'ExtraParams', 'Support', 'Project', 'Category', 'Overview', 'Shell',
+    ];
+
+    /** Attributes of a <Config> element, per docs/XML_SPEC.md. */
+    public const CONFIG_ATTRIBUTES = [
+        'Name', 'Target', 'Default', 'Mode', 'Description', 'Type',
+        'Display', 'Required', 'Mask',
+    ];
+
+    /**
+     * Documented values; anything else is refused rather than invented.
+     *
+     * Mode is type-dependent in real templates — Path uses rw/ro, Port uses
+     * tcp/udp — and Variable/Device entries usually carry none at all, so the
+     * empty string is accepted too. Rejecting it would make a template that
+     * omits Mode uneditable, and rejecting tcp made Port edits fail on a real
+     * server.
+     */
+    public const MODES = ['rw', 'ro', 'tcp', 'udp', ''];
+    public const TYPES = ['Path', 'Port', 'Variable', 'Device', 'Label'];
+    public const DISPLAYS = ['always', 'advanced', 'always-hide', 'advanced-hide'];
+    public const BOOLEANS = ['true', 'false'];
+
+    /** Mode a new entry gets when the payload does not set one. */
+    private const MODE_DEFAULTS = ['Path' => 'rw', 'Port' => 'tcp'];
+
+    private const MAX_TEXT = 2000;
+    private const MAX_CONFIGS = 200;
+
+    /**
+     * Apply a structured change set and return the new XML.
+     *
+     * Groups run in a fixed order so a payload is deterministic regardless of
+     * the key order the client happened to send: container fields, values,
+     * attributes, remove, add, order. Reordering last means every id in
+     * `order` still refers to the document the client was looking at.
+     *
+     * @param array{
+     *   container?: array<string,string>,
+     *   values?: list<array{id:string,value:string}>,
+     *   attributes?: list<array{id:string,attributes:array<string,string>}>,
+     *   add?: list<array{attributes:array<string,string>,value?:string}>,
+     *   remove?: list<string>,
+     *   order?: list<string>
+     * } $payload
+     */
+    public function apply(TemplateDocument $doc, array $payload): string
+    {
+        $unknown = array_diff(array_keys($payload), ['container', 'values', 'attributes', 'add', 'remove', 'order']);
+        if ($unknown !== []) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown field group.', ['groups' => array_values($unknown)]);
+        }
+
+        // Resolve every Config id against the unmodified document first: an
+        // edit may change Name/Target, which changes the derived id, so ids
+        // must be matched before anything is written.
+        $nodes = $this->configNodes($doc);
+
+        foreach ($this->listOf($payload, 'container') as $field => $value) {
+            $this->setContainerField($doc, (string)$field, (string)$value);
+        }
+
+        foreach ($this->listOf($payload, 'values') as $change) {
+            $id    = (string)($change['id'] ?? '');
+            $value = (string)($change['value'] ?? '');
+            $this->assertConfigId($nodes, $id);
+            $this->assertText($value, 'value');
+            if (!TemplateSerializer::setConfigValue($doc, $id, $value)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'That Config entry could not be located.', ['id' => $id]);
+            }
+        }
+
+        foreach ($this->listOf($payload, 'attributes') as $change) {
+            $id   = (string)($change['id'] ?? '');
+            $node = $this->assertConfigId($nodes, $id);
+            foreach ((array)($change['attributes'] ?? []) as $attribute => $value) {
+                $this->setConfigAttribute($node, (string)$attribute, (string)$value);
+            }
+        }
+
+        $removed = [];
+        foreach ($this->listOf($payload, 'remove') as $id) {
+            $node = $this->assertConfigId($nodes, (string)$id);
+            $node->parentNode?->removeChild($node);
+            $removed[(string)$id] = true;
+        }
+
+        foreach ($this->listOf($payload, 'add') as $new) {
+            $this->addConfig($doc, (array)($new['attributes'] ?? []), (string)($new['value'] ?? ''));
+        }
+
+        if ($this->attachedConfigs($doc) > self::MAX_CONFIGS) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Too many Config entries.', ['limit' => self::MAX_CONFIGS]);
+        }
+
+        $order = $this->listOf($payload, 'order');
+        if ($order !== []) {
+            $this->reorder($doc, $order, $nodes, $removed);
+        }
+
+        return TemplateSerializer::toXml($doc);
+    }
+
+    /* ------------------------------------------------------------------ */
+
+    private function listOf(array $payload, string $key): array
+    {
+        $value = $payload[$key] ?? [];
+        if (!is_array($value)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'A field group must be an array.', ['group' => $key]);
+        }
+        return $value;
+    }
+
+    private function setContainerField(TemplateDocument $doc, string $field, string $value): void
+    {
+        if (!in_array($field, self::CONTAINER_FIELDS, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That template field is not editable.', ['field' => $field]);
+        }
+        $this->assertText($value, $field);
+
+        $exists = false;
+        $root   = $doc->dom()->documentElement;
+        foreach ($root?->childNodes ?? [] as $node) {
+            if ($node instanceof \DOMElement && $node->nodeName === $field) {
+                $exists = true;
+                break;
+            }
+        }
+        if (!$exists && !in_array($field, self::CREATABLE_FIELDS, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That field cannot be added to this template.', ['field' => $field]);
+        }
+
+        TemplateSerializer::setContainerField($doc, $field, $value);
+    }
+
+    /**
+     * Map each ConfigEntry id to its DOM element.
+     *
+     * IDs come from the parser, never recomputed here: the derivation includes
+     * the entry's order, and duplicating that rule would silently diverge.
+     * configs() yields every <Config> child in document order, so the nth
+     * entry belongs to the nth element.
+     *
+     * @return array<string,\DOMElement>
+     */
+    private function configNodes(TemplateDocument $doc): array
+    {
+        $elements = $this->configElements($doc);
+
+        $nodes = [];
+        foreach ($doc->configs() as $index => $entry) {
+            if (isset($elements[$index])) {
+                $nodes[$entry->id] = $elements[$index];
+            }
+        }
+        return $nodes;
+    }
+
+    /**
+     * Every <Config> element currently attached, in document order.
+     *
+     * Read from the live DOM rather than from TemplateDocument::configs():
+     * the model is a parse-time snapshot, so it would be stale once this class
+     * has removed or added a node.
+     *
+     * @return list<\DOMElement>
+     */
+    private function configElements(TemplateDocument $doc): array
+    {
+        $elements = [];
+        $root = $doc->dom()->documentElement;
+        foreach ($root?->childNodes ?? [] as $node) {
+            if ($node instanceof \DOMElement && $node->nodeName === 'Config') {
+                $elements[] = $node;
+            }
+        }
+        return $elements;
+    }
+
+    private function attachedConfigs(TemplateDocument $doc): int
+    {
+        return count($this->configElements($doc));
+    }
+
+    /**
+     * Move <Config> elements into a requested order.
+     *
+     * Listed ids are placed first, in the given order; every other entry keeps
+     * its relative position after them. That lets an up/down UI send the full
+     * visible order while staying tolerant of an id that was removed in the
+     * same payload.
+     *
+     * Only <Config> elements move. Comments, text nodes, processing
+     * instructions and unknown elements are never moved or dropped, so an
+     * interleaved comment stays in the document even though its position
+     * relative to the reordered entries may change (AGENTS.md rule 6).
+     *
+     * @param list<mixed> $orderIds
+     * @param array<string,\DOMElement> $nodes id => element, from configNodes()
+     * @param array<string,true> $removed ids removed earlier in this payload
+     */
+    private function reorder(TemplateDocument $doc, array $orderIds, array $nodes, array $removed): void
+    {
+        $elements = $this->configElements($doc);
+        if (count($elements) < 2) {
+            return;
+        }
+
+        $requested = [];
+        foreach ($orderIds as $raw) {
+            if (!is_string($raw) || $raw === '') {
+                throw new TemplateStudioException('INVALID_REQUEST', 'An order entry must be a Config id.', ['reason' => 'order']);
+            }
+            if (isset($removed[$raw])) {
+                continue; // removed by this same payload: nothing to place
+            }
+            if (!isset($nodes[$raw])) {
+                throw new TemplateStudioException('NOT_FOUND', 'That Config entry is not part of this template.', ['id' => $raw]);
+            }
+            if (isset($requested[$raw])) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'A Config id is listed twice in the order.', ['id' => $raw]);
+            }
+            $requested[$raw] = true;
+        }
+
+        // Target sequence: the requested entries, then the rest as they stand.
+        $target = [];
+        $claimed = [];
+        foreach (array_keys($requested) as $id) {
+            $target[] = $nodes[$id];
+            $claimed[spl_object_id($nodes[$id])] = true;
+        }
+        foreach ($elements as $element) {
+            if (!isset($claimed[spl_object_id($element)])) {
+                $target[] = $element;
+            }
+        }
+
+        // Selection-sort by moving nodes. insertBefore() relocates an element
+        // that is already in the tree, so no clone and no data is lost.
+        $ref = $elements[0];
+        foreach ($target as $element) {
+            if ($element === $ref) {
+                $ref = $this->nextConfigElement($ref);
+                if ($ref === null) {
+                    break;
+                }
+                continue;
+            }
+            $parent = $ref->parentNode;
+            if ($parent === null) {
+                break;
+            }
+            $parent->insertBefore($element, $ref);
+        }
+    }
+
+    /** Next <Config> element after this one among its siblings, or null. */
+    private function nextConfigElement(\DOMElement $element): ?\DOMElement
+    {
+        for ($node = $element->nextSibling; $node !== null; $node = $node->nextSibling) {
+            if ($node instanceof \DOMElement && $node->nodeName === 'Config') {
+                return $node;
+            }
+        }
+        return null;
+    }
+
+    private function assertConfigId(array $nodes, string $id): \DOMElement
+    {
+        if (!isset($nodes[$id])) {
+            throw new TemplateStudioException('NOT_FOUND', 'That Config entry is not part of this template.', ['id' => $id]);
+        }
+        return $nodes[$id];
+    }
+
+    private function setConfigAttribute(\DOMElement $node, string $attribute, string $value): void
+    {
+        if (!in_array($attribute, self::CONFIG_ATTRIBUTES, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That Config attribute cannot be changed.', ['attribute' => $attribute]);
+        }
+        $this->assertText($value, $attribute);
+
+        if ($attribute === 'Mode' && !in_array($value, self::MODES, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid Mode.', ['allowed' => self::MODES]);
+        }
+        if ($attribute === 'Type' && !in_array($value, self::TYPES, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid Type.', ['allowed' => self::TYPES]);
+        }
+        if ($attribute === 'Display' && !in_array($value, self::DISPLAYS, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid Display.', ['allowed' => self::DISPLAYS]);
+        }
+        if (in_array($attribute, ['Required', 'Mask'], true) && !in_array($value, self::BOOLEANS, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Expected true or false.', ['attribute' => $attribute]);
+        }
+        if ($attribute === 'Name' || $attribute === 'Target') {
+            if (trim($value) === '') {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Name and Target cannot be empty.', ['attribute' => $attribute]);
+            }
+        }
+
+        $node->setAttribute($attribute, $value);
+    }
+
+    private function addConfig(TemplateDocument $doc, array $attributes, string $value): void
+    {
+        $name = (string)($attributes['Name'] ?? '');
+        $target = (string)($attributes['Target'] ?? '');
+        $type = (string)($attributes['Type'] ?? '');
+        if ($name === '' || $target === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'A new Config needs a Name and a Target.');
+        }
+        if (!in_array($type, self::TYPES, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'A new Config needs a valid Type.', ['allowed' => self::TYPES]);
+        }
+
+        foreach ($attributes as $attribute => $_) {
+            if (!in_array((string)$attribute, self::CONFIG_ATTRIBUTES, true)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'That Config attribute cannot be set.', ['attribute' => (string)$attribute]);
+            }
+        }
+
+        $dom  = $doc->dom();
+        $root = $dom->documentElement;
+        if ($root === null) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The template has no root element.');
+        }
+
+        $element = $dom->createElement('Config');
+        foreach ($attributes as $attribute => $attributeValue) {
+            $this->setConfigAttribute($element, (string)$attribute, (string)$attributeValue);
+        }
+        // Defaults documented in XML_SPEC so dockerMan's UI behaves. Mode
+        // follows the type: rw for a Path, tcp for a Port, none otherwise.
+        $modeDefault = self::MODE_DEFAULTS[$type] ?? '';
+        foreach (['Mode' => $modeDefault, 'Display' => 'always', 'Required' => 'false', 'Mask' => 'false'] as $attribute => $fallback) {
+            if (!$element->hasAttribute($attribute)) {
+                $element->setAttribute($attribute, $fallback);
+            }
+        }
+        if ($value !== '') {
+            $this->assertText($value, 'value');
+            $element->appendChild($dom->createTextNode($value));
+        }
+        $root->appendChild($element);
+    }
+
+    private function assertText(string $value, string $what): void
+    {
+        if (strlen($value) > self::MAX_TEXT) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That value is too long.', ['field' => $what]);
+        }
+        if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', $value) === 1) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That value contains control characters.', ['field' => $what]);
+        }
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
 <FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php">
 <INLINE>
 <![CDATA[
@@ -4084,6 +4977,7 @@ namespace TemplateStudio\Ui;
 
 use TemplateStudio\Api\Csrf;
 use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Domain\TemplateDocument;
 use TemplateStudio\Domain\TemplateSerializer;
 use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Error\TemplateStudioException;
@@ -4091,6 +4985,7 @@ use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\TemplateEditor;
 
 final class PageView
 {
@@ -4384,6 +5279,7 @@ final class PageView
 
         if ($doc !== null) {
             $html .= self::summaryTable($entry, $doc);
+            $html .= self::fieldEditor($id, $doc, $entry, $writable, $csrf);
         }
 
         if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
@@ -4476,6 +5372,166 @@ final class PageView
         return $html;
     }
 
+    /**
+     * Structured field editor (Phase 2).
+     *
+     * Sends a change set to the `apply` action instead of XML: the server
+     * edits the retained DOM, so unknown nodes and formatting stay intact.
+     * Only fields listed in TemplateEditor are offered here.
+     */
+    private static function fieldEditor(string $id, TemplateDocument $doc, array $entry, bool $writable, ?string $csrf): string
+    {
+        $container = $doc->container();
+        $disabled  = $writable && $csrf !== null ? '' : ' disabled';
+        // container() keys are lower-case (TemplateParser), the XML element
+        // names are not; map explicitly so the form shows the real values.
+        $value = static function (string $key) use ($container): string {
+            $map = [
+                'Name'        => 'name',
+                'Repository'  => 'repository',
+                'Network'     => 'network',
+                'Icon'        => 'icon',
+                'WebUI'       => 'webui',
+                'Description' => 'description',
+            ];
+            $source = $map[$key] ?? strtolower($key);
+            $raw    = $container[$source] ?? '';
+            return is_scalar($raw) ? (string)$raw : '';
+        };
+
+        // Open by default on editable templates: a collapsed panel hides the
+        // point of this section.
+        $html = '<details class="ts-fields"' . ($writable ? ' open' : '') . '>'
+            . '<summary>Fields &middot; edit without touching the XML</summary>'
+            . '<form id="ts-fields" class="ts-fields-form" data-id="' . self::esc($id) . '">';
+
+        foreach ([
+            ['Name', 'Container name', 64],
+            ['Repository', 'Repository', 120],
+            ['Network', 'Network', 40],
+            ['Icon', 'Icon URL', 200],
+            ['WebUI', 'Web UI', 200],
+        ] as [$field, $label, $max]) {
+            $html .= '<label class="ts-field"><span>' . self::esc($label) . '</span>'
+                . '<input class="ts-input" type="text" data-container="' . self::esc($field) . '"'
+                . ' data-original="' . self::esc($value($field)) . '"'
+                . ' maxlength="' . (int)$max . '" value="' . self::esc($value($field)) . '"' . $disabled . '></label>';
+        }
+        $html .= '<label class="ts-field ts-field-wide"><span>Description</span>'
+            . '<input class="ts-input" type="text" data-container="Description" maxlength="200"'
+            . ' data-original="' . self::esc($value('Description')) . '"'
+            . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
+
+        $configs = $doc->configs();
+        if ($configs !== []) {
+            $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted">(' . count($configs) . ')</span></h4>'
+                . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
+                . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
+                . '<div class="ts-config-list">';
+            foreach ($configs as $config) {
+                $cid = self::esc($config->id);
+                $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
+                    . '<summary>'
+                        . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
+                        . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
+                        . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
+                        . '<span class="ts-config-tools">'
+                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
+                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
+                            . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
+                        . '</span>'
+                    . '</summary>'
+                    . '<div class="ts-config-body">'
+                        . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
+                        . self::configInput('Target', $cid, $config->target, 200, $disabled)
+                        . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
+                        . self::configInput('Default', $cid, $config->default, 500, $disabled)
+                        . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
+                        . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                        . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                        . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
+                    . '</div></details>';
+            }
+            $html .= '</div>';
+        }
+
+        // Adding an entry is the one place the form introduces a new node; the
+        // server validates Name, Target and Type before writing.
+        $html .= '<details class="ts-config ts-config-new"><summary>Add an entry</summary>'
+            . '<div class="ts-config-body">'
+                . self::addSelect('Type', TemplateEditor::TYPES, 'Path', $disabled)
+                . self::addInput('Name', '', 120, $disabled)
+                . self::addInput('Target', '', 200, $disabled)
+                . self::addInput('Default', '', 500, $disabled)
+            . '</div>'
+            . '<p class="ts-muted">Added when you press Apply fields. Mode defaults to rw for a Path and tcp for a Port, '
+            . 'Display to always, Required and Mask to false.</p>'
+            . '</details>';
+
+        $html .= '<div class="ts-actions">'
+            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
+            . '<span class="ts-muted">Preview validates without writing. Apply saves through the same backup and revision checks as the XML editor.</span>'
+            . '</div>'
+            . '<div id="ts-preview" class="ts-preview" hidden></div>'
+            . '</form></details>';
+
+        return $html;
+    }
+
+    /** One Config attribute input, tagged for the field change set. */
+    private static function configInput(string $attribute, string $cid, string $value, int $max, string $disabled, bool $wide = false): string
+    {
+        return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"><span>' . self::esc($attribute) . '</span>'
+            . '<input class="ts-input" type="text" data-config="' . $cid . '" data-attribute="' . self::esc($attribute) . '"'
+            . ' data-original="' . self::esc($value) . '"'
+            . ' maxlength="' . $max . '" value="' . self::esc($value) . '"' . $disabled . '></label>';
+    }
+
+    /**
+     * One Config attribute select.
+     *
+     * A stored value outside the documented set is kept as its own option so
+     * opening the page cannot change a file by accident; picking a documented
+     * value replaces it. A missing value gets an explicit "(not set)" option,
+     * because otherwise the browser would show the first allowed value and
+     * look as though it were stored.
+     */
+    private static function configSelect(string $attribute, string $cid, string $current, array $allowed, string $disabled): string
+    {
+        $options = '';
+        if ($current === '') {
+            $options .= '<option value="" selected>(not set)</option>';
+        } elseif (!in_array($current, $allowed, true)) {
+            $options .= '<option value="' . self::esc($current) . '" selected>' . self::esc($current) . ' (unchanged)</option>';
+        }
+        foreach ($allowed as $value) {
+            $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+                . self::esc($value) . '</option>';
+        }
+        return '<label class="ts-field"><span>' . self::esc($attribute) . '</span>'
+            . '<select class="ts-input" data-config="' . $cid . '" data-attribute="' . self::esc($attribute) . '"'
+            . ' data-original="' . self::esc($current) . '"' . $disabled . '>'
+            . $options . '</select></label>';
+    }
+
+    private static function addInput(string $field, string $value, int $max, string $disabled): string
+    {
+        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
+            . '<input class="ts-input" type="text" data-add="' . self::esc($field) . '" maxlength="' . $max . '"'
+            . ' value="' . self::esc($value) . '"' . $disabled . '></label>';
+    }
+
+    private static function addSelect(string $field, array $allowed, string $current, string $disabled): string
+    {
+        $options = '';
+        foreach ($allowed as $value) {
+            $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+                . self::esc($value) . '</option>';
+        }
+        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
+            . '<select class="ts-input" data-add="' . self::esc($field) . '"' . $disabled . '>' . $options . '</select></label>';
+    }
     private static function newView(?string $csrf): string
     {
         $disabled = $csrf === null ? ' disabled' : '';
@@ -4637,6 +5693,7 @@ require_once __DIR__ . '/Domain/TemplateValidator.php';
 require_once __DIR__ . '/Catalog/TemplateCatalog.php';
 require_once __DIR__ . '/Service/AuditLog.php';
 require_once __DIR__ . '/Service/RecoveryIndex.php';
+require_once __DIR__ . '/Service/TemplateEditor.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Api/Csrf.php';
 require_once __DIR__ . '/Api/JsonResponse.php';

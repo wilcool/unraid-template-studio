@@ -324,3 +324,125 @@ TsTest::ok('restore reports it was a recovery', ($recovered['recovered'] ?? fals
 TsTest::ok('the file is back on disk', is_file($user . '/api-gone.xml'));
 TsTest::ok('recoverable no longer lists it', !in_array($gone['id'], array_column($router->handle('GET', 'recoverable', [])['rows'], 'id'), true));
 TsTest::ok('the restored template is listed again', in_array($gone['id'], array_column($router->handle('GET', 'list', [])['templates'], 'id'), true));
+
+TsTest::section('api: structured field edit (apply)');
+
+$fieldsXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>api-fields</Name><Repository>example/api-fields</Repository><Network>bridge</Network>'
+    . '<Config Name="Data" Target="/data" Default="/mnt/user/appdata/api" Mode="rw" Description="Data"'
+    . ' Type="Path" Display="always" Required="true" Mask="false"/>'
+    . '<VendorThing>keep</VendorThing></Container>';
+$fieldsTpl = $router->handle('POST', 'create', ['filename' => 'api-fields.xml', 'xml' => $fieldsXml]);
+$fieldsId  = (string)$fieldsTpl['id'];
+
+$applied = $router->handle('POST', 'apply', [
+    'id'       => $fieldsId,
+    'revision' => (string)$fieldsTpl['revision'],
+    'fields'   => json_encode(['container' => ['Name' => 'api-fields-2', 'Description' => 'set by fields']]),
+]);
+TsTest::eq('apply reports the new name in the model', 'api-fields-2', $applied['model']['container']['name'] ?? null);
+TsTest::ok('apply produced a new revision', ($applied['revision'] ?? '') !== (string)$fieldsTpl['revision']);
+$onDiskFields = (string)file_get_contents($user . '/api-fields.xml');
+TsTest::ok('apply wrote the new name to flash', str_contains($onDiskFields, '<Name>api-fields-2</Name>'));
+TsTest::ok('apply kept the unknown element', str_contains($onDiskFields, '<VendorThing>keep</VendorThing>'));
+
+$configId = '';
+foreach ($router->handle('GET', 'get', ['id' => $fieldsId])['model']['configs'] as $cfg) {
+    if (($cfg['name'] ?? '') === 'Data') {
+        $configId = (string)$cfg['id'];
+    }
+}
+TsTest::ok('the config id is available for editing', $configId !== '');
+$afterAttr = $router->handle('POST', 'apply', [
+    'id'       => $fieldsId,
+    'revision' => (string)$applied['revision'],
+    'fields'   => json_encode(['attributes' => [['id' => $configId, 'attributes' => ['Target' => '/data/v2']]]]),
+]);
+TsTest::ok('apply can edit a config attribute', str_contains((string)file_get_contents($user . '/api-fields.xml'), 'Target="/data/v2"'));
+
+$staleApply = null;
+try {
+    $router->handle('POST', 'apply', [
+        'id'       => $fieldsId,
+        'revision' => (string)$fieldsTpl['revision'],
+        'fields'   => json_encode(['container' => ['Name' => 'stale']]),
+    ]);
+} catch (\TemplateStudio\Error\TemplateStudioException $e) {
+    $staleApply = $e->errorCode;
+}
+TsTest::eq('apply rejects a stale revision', 'REVISION_CONFLICT', $staleApply);
+TsTest::ok('the refused apply changed nothing', str_contains((string)file_get_contents($user . '/api-fields.xml'), '<Name>api-fields-2</Name>'));
+
+$badField = null;
+try {
+    $router->handle('POST', 'apply', [
+        'id'       => $fieldsId,
+        'revision' => (string)$afterAttr['revision'],
+        'fields'   => json_encode(['container' => ['NotAField' => 'x']]),
+    ]);
+} catch (\TemplateStudio\Error\TemplateStudioException $e) {
+    $badField = $e->errorCode;
+}
+TsTest::eq('apply refuses a field outside the whitelist', 'INVALID_REQUEST', $badField);
+
+$badJson = null;
+try {
+    $router->handle('POST', 'apply', ['id' => $fieldsId, 'revision' => (string)$afterAttr['revision'], 'fields' => 'not-json']);
+} catch (\TemplateStudio\Error\TemplateStudioException $e) {
+    $badJson = $e->errorCode;
+}
+TsTest::eq('apply refuses a non-JSON payload', 'INVALID_REQUEST', $badJson);
+
+TsTest::section('api: preview is a dry run');
+
+// Preview exists so the UI can show the resulting XML (and its validation)
+// before a change becomes a backup plus a write. It must not touch anything.
+$beforePreview  = (string)file_get_contents($user . '/api-fields.xml');
+$backupsBefore  = count($backup->list($fieldsId));
+
+$preview = $router->handle('POST', 'preview', [
+    'id'     => $fieldsId,
+    'fields' => json_encode(['container' => ['Name' => 'preview-only']]),
+]);
+TsTest::ok('preview returns the XML Apply would write', str_contains((string)$preview['xml'], '<Name>preview-only</Name>'));
+TsTest::ok('preview reports the change as changed', ($preview['changed'] ?? null) === true);
+TsTest::ok('preview reports the result as valid', ($preview['valid'] ?? null) === true);
+TsTest::eq('preview wrote nothing to flash', $beforePreview, (string)file_get_contents($user . '/api-fields.xml'));
+TsTest::eq('preview created no backup', $backupsBefore, count($backup->list($fieldsId)));
+
+$unchanged = $router->handle('POST', 'preview', ['id' => $fieldsId, 'fields' => json_encode([])]);
+TsTest::ok('an empty change set is reported as unchanged', ($unchanged['changed'] ?? null) === false);
+
+// Validation is computed from a fresh parse of the produced bytes, exactly
+// like save() does, so a preview cannot promise something the write refuses.
+$invalidPreview = $router->handle('POST', 'preview', [
+    'id'     => $fieldsId,
+    'fields' => json_encode(['container' => ['Name' => '']]),
+]);
+TsTest::ok('preview flags an invalid result', ($invalidPreview['valid'] ?? null) === false);
+TsTest::ok('preview lists the error it found', count($invalidPreview['errors'] ?? []) > 0);
+
+$previewGet = null;
+try {
+    $router->handle('GET', 'preview', ['id' => $fieldsId, 'fields' => '{}']);
+} catch (\TemplateStudio\Error\TemplateStudioException $e) {
+    $previewGet = $e->errorCode;
+}
+TsTest::eq('preview must be POST', 'INVALID_REQUEST', $previewGet);
+
+// Guard against the two action lists drifting apart: anything that mutates
+// must be POST-only, and preview rides along for the payload it carries.
+$missingPostOnly = array_values(array_diff(\TemplateStudio\Api\Router::MUTATIONS, \TemplateStudio\Api\Router::POST_ONLY));
+TsTest::eq('every mutation is POST-only', [], $missingPostOnly);
+$notActions = array_values(array_diff(\TemplateStudio\Api\Router::POST_ONLY, \TemplateStudio\Api\Router::ACTIONS));
+TsTest::eq('every POST-only action is routable', [], $notActions);
+
+$editFieldsPage = PageView::render(['view' => 'edit', 'id' => $fieldsId], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('the edit page offers the field editor', str_contains($editFieldsPage, 'id="ts-fields"'));
+TsTest::ok('the edit page has an apply action', str_contains($editFieldsPage, 'data-action="apply"'));
+TsTest::ok('the field editor carries config ids for editing', str_contains($editFieldsPage, 'data-attribute="Target"'));
+// The form must know each field's original value: the change set sends only
+// what the user edited, so untouched attributes are never rewritten.
+TsTest::ok('every container field records its original value', substr_count($editFieldsPage, 'data-original=') >= 12);
+TsTest::ok('the field editor offers ordering and preview', str_contains($editFieldsPage, 'data-move="up"')
+    && str_contains($editFieldsPage, 'data-action="preview"'));

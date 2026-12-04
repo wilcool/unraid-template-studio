@@ -95,7 +95,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 380 assertions; exit 1 on any failure
+php tests/run.php                  # 456 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
@@ -127,6 +127,19 @@ changes (`AGENTS.md` rule 15).
 | Malformed XML is reported as a validation result, not a 500 | api |
 | Template names/values are HTML-escaped in every view | api |
 | System templates expose no save/delete, only duplicate | api, writer |
+
+### Phase 2 invariants enforced by tests
+
+| Invariant | Suite |
+| --- | --- |
+| Field edits touch only whitelisted `<Container>` children and `<Config>` attributes | editor |
+| A missing field is created only when `docs/XML_SPEC.md` documents it | editor |
+| Mode/Type/Display/Required/Mask accept documented values only | editor |
+| Reordering moves `<Config>` elements only; comments and unknown nodes survive | editor |
+| A duplicate, unknown or malformed `order` entry is refused, not coerced | editor |
+| `apply` reuses `save`, so a stale revision is refused and nothing is written | editor, api |
+| `preview` writes nothing, creates no backup and validates like `save` | api |
+| Every mutation is in the POST-only list, and every POST-only action routes | api |
 
 ### Line endings and versions
 

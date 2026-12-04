@@ -50,6 +50,22 @@ byte-level differences limited to known-normalized constructs.
 
 ## Phase 2 --- Visual Builder
 
+Status (2026-12-05): the field editor is implemented as a change-set editor —
+the browser sends fields, never XML, and the server edits the retained DOM
+through the same validate → backup → temp → rename pipeline with revision
+checks. Verified on Unraid 7.4.1 (`tests/dev-harness/ts-phase2.php`).
+
+| Feature | Status |
+| --- | --- |
+| Basic metadata form (Name, Repository, Network, Icon, WebUI, Description) | done |
+| Path, Port, Variable and Device entries: add, remove, edit | done |
+| Field ordering (up/down, order persisted) | done |
+| Display, Required, Mask, Mode, Type properties | done |
+| Preview (dry run of the change set, with validation) | done (file preview, not the Unraid form) |
+| Source editor alongside the form, sharing one document | done |
+| Undo/redo | not built — undo is backup-based (Restore); no redo stack |
+| Field-type-specific forms (only relevant properties shown) | not built |
+
 Features: - Basic metadata form - Path, Port, Variable and Device
 fields - Field ordering - Display, Required and Mask properties - Source
 editor - Preview - Shared model and undo/redo
@@ -58,6 +74,16 @@ Acceptance: - Visual edits serialize to correct XML for the test
 corpus. - Source edits appear in visual mode when supported. - Unknown
 XML content survives round-trip. - Unsupported structures trigger a
 warning or source-only mode. - Field ordering is preserved.
+
+Acceptance status (2026-12-05):
+
+| Criterion | Status |
+| --- | --- |
+| Visual edits serialize to correct XML | done — `tests/suites/editor.php`, `api.php` |
+| Source edits appear in visual mode | done — both modes read the same document on each request |
+| Unknown XML survives round-trip | done — comments, PIs, unknown elements and attributes asserted after edits, reordering and removal |
+| Unsupported structures warn or fall back to source-only | done — `isSourceOnly()` disables structural edits and the UI says so |
+| Field ordering is preserved | done — `order` group plus on-device check |
 
 ## Phase 3 --- Advanced workflows
 

@@ -16,6 +16,7 @@ namespace TemplateStudio\Ui;
 
 use TemplateStudio\Api\Csrf;
 use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Domain\TemplateDocument;
 use TemplateStudio\Domain\TemplateSerializer;
 use TemplateStudio\Domain\TemplateValidator;
 use TemplateStudio\Error\TemplateStudioException;
@@ -23,6 +24,7 @@ use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\TemplateEditor;
 
 final class PageView
 {
@@ -316,6 +318,7 @@ final class PageView
 
         if ($doc !== null) {
             $html .= self::summaryTable($entry, $doc);
+            $html .= self::fieldEditor($id, $doc, $entry, $writable, $csrf);
         }
 
         if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
@@ -408,6 +411,166 @@ final class PageView
         return $html;
     }
 
+    /**
+     * Structured field editor (Phase 2).
+     *
+     * Sends a change set to the `apply` action instead of XML: the server
+     * edits the retained DOM, so unknown nodes and formatting stay intact.
+     * Only fields listed in TemplateEditor are offered here.
+     */
+    private static function fieldEditor(string $id, TemplateDocument $doc, array $entry, bool $writable, ?string $csrf): string
+    {
+        $container = $doc->container();
+        $disabled  = $writable && $csrf !== null ? '' : ' disabled';
+        // container() keys are lower-case (TemplateParser), the XML element
+        // names are not; map explicitly so the form shows the real values.
+        $value = static function (string $key) use ($container): string {
+            $map = [
+                'Name'        => 'name',
+                'Repository'  => 'repository',
+                'Network'     => 'network',
+                'Icon'        => 'icon',
+                'WebUI'       => 'webui',
+                'Description' => 'description',
+            ];
+            $source = $map[$key] ?? strtolower($key);
+            $raw    = $container[$source] ?? '';
+            return is_scalar($raw) ? (string)$raw : '';
+        };
+
+        // Open by default on editable templates: a collapsed panel hides the
+        // point of this section.
+        $html = '<details class="ts-fields"' . ($writable ? ' open' : '') . '>'
+            . '<summary>Fields &middot; edit without touching the XML</summary>'
+            . '<form id="ts-fields" class="ts-fields-form" data-id="' . self::esc($id) . '">';
+
+        foreach ([
+            ['Name', 'Container name', 64],
+            ['Repository', 'Repository', 120],
+            ['Network', 'Network', 40],
+            ['Icon', 'Icon URL', 200],
+            ['WebUI', 'Web UI', 200],
+        ] as [$field, $label, $max]) {
+            $html .= '<label class="ts-field"><span>' . self::esc($label) . '</span>'
+                . '<input class="ts-input" type="text" data-container="' . self::esc($field) . '"'
+                . ' data-original="' . self::esc($value($field)) . '"'
+                . ' maxlength="' . (int)$max . '" value="' . self::esc($value($field)) . '"' . $disabled . '></label>';
+        }
+        $html .= '<label class="ts-field ts-field-wide"><span>Description</span>'
+            . '<input class="ts-input" type="text" data-container="Description" maxlength="200"'
+            . ' data-original="' . self::esc($value('Description')) . '"'
+            . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
+
+        $configs = $doc->configs();
+        if ($configs !== []) {
+            $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted">(' . count($configs) . ')</span></h4>'
+                . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
+                . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
+                . '<div class="ts-config-list">';
+            foreach ($configs as $config) {
+                $cid = self::esc($config->id);
+                $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
+                    . '<summary>'
+                        . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
+                        . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
+                        . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
+                        . '<span class="ts-config-tools">'
+                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
+                            . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
+                            . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
+                        . '</span>'
+                    . '</summary>'
+                    . '<div class="ts-config-body">'
+                        . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
+                        . self::configInput('Target', $cid, $config->target, 200, $disabled)
+                        . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
+                        . self::configInput('Default', $cid, $config->default, 500, $disabled)
+                        . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
+                        . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                        . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                        . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
+                    . '</div></details>';
+            }
+            $html .= '</div>';
+        }
+
+        // Adding an entry is the one place the form introduces a new node; the
+        // server validates Name, Target and Type before writing.
+        $html .= '<details class="ts-config ts-config-new"><summary>Add an entry</summary>'
+            . '<div class="ts-config-body">'
+                . self::addSelect('Type', TemplateEditor::TYPES, 'Path', $disabled)
+                . self::addInput('Name', '', 120, $disabled)
+                . self::addInput('Target', '', 200, $disabled)
+                . self::addInput('Default', '', 500, $disabled)
+            . '</div>'
+            . '<p class="ts-muted">Added when you press Apply fields. Mode defaults to rw for a Path and tcp for a Port, '
+            . 'Display to always, Required and Mask to false.</p>'
+            . '</details>';
+
+        $html .= '<div class="ts-actions">'
+            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
+            . '<span class="ts-muted">Preview validates without writing. Apply saves through the same backup and revision checks as the XML editor.</span>'
+            . '</div>'
+            . '<div id="ts-preview" class="ts-preview" hidden></div>'
+            . '</form></details>';
+
+        return $html;
+    }
+
+    /** One Config attribute input, tagged for the field change set. */
+    private static function configInput(string $attribute, string $cid, string $value, int $max, string $disabled, bool $wide = false): string
+    {
+        return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"><span>' . self::esc($attribute) . '</span>'
+            . '<input class="ts-input" type="text" data-config="' . $cid . '" data-attribute="' . self::esc($attribute) . '"'
+            . ' data-original="' . self::esc($value) . '"'
+            . ' maxlength="' . $max . '" value="' . self::esc($value) . '"' . $disabled . '></label>';
+    }
+
+    /**
+     * One Config attribute select.
+     *
+     * A stored value outside the documented set is kept as its own option so
+     * opening the page cannot change a file by accident; picking a documented
+     * value replaces it. A missing value gets an explicit "(not set)" option,
+     * because otherwise the browser would show the first allowed value and
+     * look as though it were stored.
+     */
+    private static function configSelect(string $attribute, string $cid, string $current, array $allowed, string $disabled): string
+    {
+        $options = '';
+        if ($current === '') {
+            $options .= '<option value="" selected>(not set)</option>';
+        } elseif (!in_array($current, $allowed, true)) {
+            $options .= '<option value="' . self::esc($current) . '" selected>' . self::esc($current) . ' (unchanged)</option>';
+        }
+        foreach ($allowed as $value) {
+            $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+                . self::esc($value) . '</option>';
+        }
+        return '<label class="ts-field"><span>' . self::esc($attribute) . '</span>'
+            . '<select class="ts-input" data-config="' . $cid . '" data-attribute="' . self::esc($attribute) . '"'
+            . ' data-original="' . self::esc($current) . '"' . $disabled . '>'
+            . $options . '</select></label>';
+    }
+
+    private static function addInput(string $field, string $value, int $max, string $disabled): string
+    {
+        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
+            . '<input class="ts-input" type="text" data-add="' . self::esc($field) . '" maxlength="' . $max . '"'
+            . ' value="' . self::esc($value) . '"' . $disabled . '></label>';
+    }
+
+    private static function addSelect(string $field, array $allowed, string $current, string $disabled): string
+    {
+        $options = '';
+        foreach ($allowed as $value) {
+            $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
+                . self::esc($value) . '</option>';
+        }
+        return '<label class="ts-field"><span>' . self::esc($field) . '</span>'
+            . '<select class="ts-input" data-add="' . self::esc($field) . '"' . $disabled . '>' . $options . '</select></label>';
+    }
     private static function newView(?string $csrf): string
     {
         $disabled = $csrf === null ? ' disabled' : '';

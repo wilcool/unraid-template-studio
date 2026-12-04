@@ -23,15 +23,23 @@ use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply'];
+
+    /**
+     * Actions that must arrive as POST. `preview` writes nothing but still
+     * carries a field payload, so it is POST-only as well; the HTTP shell
+     * requires a CSRF token on every POST, which is what we want here too.
+     */
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
-        'create', 'save', 'duplicate', 'delete', 'restore',
+        'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -53,7 +61,7 @@ final class Router
         if (!in_array($action, self::ACTIONS, true)) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Unknown action.', ['reason' => 'action']);
         }
-        if (in_array($action, self::MUTATIONS, true) && strtoupper($method) !== 'POST') {
+        if (in_array($action, self::POST_ONLY, true) && strtoupper($method) !== 'POST') {
             throw new TemplateStudioException('INVALID_REQUEST', 'This action requires POST.', ['reason' => 'method']);
         }
 
@@ -70,6 +78,8 @@ final class Router
             'duplicate' => $this->duplicate($input),
             'delete'    => $this->delete($input),
             'restore'   => $this->restore($input),
+            'apply'     => $this->applyFields($input),
+            'preview'   => $this->previewFields($input),
         };
     }
 
@@ -296,6 +306,73 @@ final class Router
         return $this->writer->restore($id, $backup);
     }
 
+    /**
+     * Structured field edit (Phase 2).
+     *
+     * The browser sends a change set, never XML: the document is loaded from
+     * flash, edited through TemplateEditor (whitelisted fields only) and then
+     * written through the same validate -> backup -> temp -> rename pipeline
+     * as `save`, including the revision check.
+     */
+    private function applyFields(array $input): array
+    {
+        $id       = $this->requireId($input);
+        $revision = $this->requireRevision($input);
+        $payload  = $this->fieldPayload($input);
+
+        $doc = $this->catalog->document($id);
+        $xml = (new TemplateEditor())->apply($doc, $payload);
+
+        $result = $this->writer->save($id, $revision, $xml, $this->profile($input));
+        // Echo the resulting model so the editor can refresh without a reload.
+        $result['model'] = $this->catalog->document($id)->toModel(true);
+        return $result;
+    }
+
+    /**
+     * Dry run of `apply`: build the XML the same way, validate it, write
+     * nothing. Lets the UI show the result (and any warnings) before a change
+     * becomes a backup plus a file write.
+     */
+    private function previewFields(array $input): array
+    {
+        $id      = $this->requireId($input);
+        $payload = $this->fieldPayload($input);
+
+        $entry = $this->catalog->get($id);
+        $doc   = $this->catalog->document($id);
+        $xml   = (new TemplateEditor())->apply($doc, $payload);
+
+        // Validate a fresh parse of the produced bytes, not the edited DOM:
+        // that is exactly what save() will do, so the preview cannot promise
+        // something the write would refuse.
+        $parsed = $this->parser->parseString($xml, $entry['filename']);
+        $result = $this->validator->validate($parsed, $this->profile($input));
+
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+
+        return [
+            'id'       => $id,
+            'revision' => $current['revision'],
+            'writable' => $this->fs->isWritableOrigin($entry['origin']),
+            'xml'      => $xml,
+            'valid'    => (bool)$result['valid'],
+            'errors'   => $result['errors'],
+            'warnings' => $result['warnings'],
+            'changed'  => $xml !== $current['bytes'],
+        ];
+    }
+
+    /** Decode the `fields` form field shared by `apply` and `preview`. */
+    private function fieldPayload(array $input): array
+    {
+        $raw     = $this->requireString($input, 'fields', Config::MAX_TEMPLATE_BYTES);
+        $payload = json_decode($raw, true);
+        if (!is_array($payload)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'fields must be a JSON object.', ['reason' => 'fields']);
+        }
+        return $payload;
+    }
     private function requireId(array $input): string
     {
         $id = $this->requireString($input, 'id', 40);

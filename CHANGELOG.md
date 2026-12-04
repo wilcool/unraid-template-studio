@@ -4,12 +4,47 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Added — Phase 2 field editor
+- `apply` action: the browser sends a change set (`fields` JSON), never XML.
+  The server edits the retained DOM, so unknown elements, comments, processing
+  instructions and namespaces still survive, and the write goes through the
+  same validate → backup → temp → rename pipeline with a revision check.
+- Field editor on the edit page: metadata inputs plus one collapsible card per
+  Config entry with Type, Target, Mode, Default, Description, Display,
+  Required and Mask. A value outside the documented set is offered as
+  "(unchanged)" so opening the page cannot rewrite a file by accident.
+- Field ordering: move up/down on each entry, sent as an `order` group. Only
+  `<Config>` elements move; a duplicate id is refused, an unknown id is
+  `NOT_FOUND`, and an id removed in the same payload is skipped.
+- Add and remove entries through the same change set.
+- `preview` action: a dry run that returns the XML `apply` would write plus its
+  validation (from a fresh parse, exactly like `save`), writing nothing and
+  creating no backup. The editor's Preview button renders it.
+- `TemplateEditor` service with whitelisted container fields, Config
+  attributes and documented values for Mode, Type, Display, Required and Mask.
+
+### Fixed
+- A full-width field could not fill its row: the base `.ts-input` carries
+  `max-width: 520px` for the toolbar, which also capped inputs inside the field
+  stack.
+- Container inputs rendered empty in the field editor: the model keys are
+  lower-case (`webui`) while the form uses XML element names.
+
 ### Verified on hardware — Unraid 7.4.1
-111 assertions executed on a real server against the installed plugin, 0
+144 assertions executed on a real server against the installed plugin, 0
 failures: install, import, list, save, stale-save rejection, restore, delete,
 recovery of a delete, hostile input, audit redaction, page rendering through
-Unraid's own pipeline, both JSON entry points, CSRF with the live token, and
-uninstall. See `docs/DEVICE_TEST_7.4.1.md`.
+Unraid's own pipeline, both JSON entry points, CSRF with the live token,
+uninstall, and the Phase 2 field editor (apply, preview, ordering, add). See
+`docs/DEVICE_TEST_7.4.1.md`.
+
+### Fixed on hardware — Phase 2
+- Adding a Port entry, or applying any edit to a template containing one,
+  failed with `INVALID_REQUEST`: `Mode` was validated against `rw`/`ro` only,
+  while Port entries carry `Mode="tcp"`. The same check also refused the empty
+  `Mode` that Variable and Device entries normally have. `MODES` now holds the
+  documented union (`rw`, `ro`, `tcp`, `udp`, empty) and a new entry takes its
+  Mode from its type.
 
 ### Fixed (found only on hardware)
 - A deleted template was unrecoverable: `restore`/`backups` returned

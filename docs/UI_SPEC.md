@@ -8,14 +8,18 @@ Single menu entry, three server-rendered views:
 | --- | --- | --- |
 | Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete, recent activity |
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Validate/Duplicate/Download, backup list with Restore; malformed files open as raw source for repair |
+| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
-Progressive enhancement: list, summary, activity and XML render without
-JavaScript; save, create, duplicate, delete and restore require it (and CSRF).
+Progressive enhancement: list, summary, activity, XML and the fields form
+render without JavaScript; save, create, duplicate, delete, restore, apply,
+preview and field reordering require it (and CSRF).
 
-Not built: visual builder (Phase 2), field-level forms, ZIP export,
-undo/redo, multi-select batch actions. Sections 4+ describe the target design.
+Not built: drag-and-drop ordering, undo/redo, CodeMirror-class source
+editing, ZIP export, multi-select batch actions, and the read-only form
+approximation in §7. Sections 4+ describe the target design; where the
+implementation is narrower it is noted at the section.
 
 ## 1. Design principles
 
@@ -76,18 +80,29 @@ should include validation status and category when available.
 
 Each row shows drag handle, name, type, target, visibility and actions.
 
+Implemented as one collapsible card per entry: the summary shows name, type,
+target and the move up/down/remove controls; the body holds the eight
+documented attributes. Drag handles are not built.
+
 ### Field editor
 
 Common properties: - Name - Target - Default - Mode - Description -
 Type - Display - Required - Mask
 
-Only show properties relevant to the selected field type, but preserve
-hidden/unknown attributes.
+All eight are editable, with Type, Display, Required and Mask as selects
+restricted to documented values. A stored value outside that set is offered
+as "(unchanged)" rather than rewritten, so merely opening the page cannot
+change a file. Only show properties relevant to the selected field type, but
+preserve hidden/unknown attributes — unknown attributes are preserved because
+the DOM is edited in place, not rebuilt from the model.
 
 ### Ordering
 
-Drag-and-drop order must match serialized Config order. Provide
-keyboard-accessible move up/down actions.
+Implemented with per-entry move up/down buttons, which reorder the cards
+locally; the resulting sequence is sent with Apply. Drag-and-drop is not
+built, and is not the only way to reorder (see §10). Serialized order matches
+what the cards show, and only `<Config>` elements move — comments and unknown
+elements stay in the document.
 
 ## 6. XML source mode
 
@@ -103,6 +118,11 @@ editor for MVP.
 Show a read-only approximation of the template form. Clearly label it as
 a preview; only native Unraid Docker Manager can confirm final rendering
 and behavior.
+
+Implemented so far: the field editor's Preview button asks the server for the
+XML `apply` would write (dry run, no backup, no write) and shows the result
+with its validation errors and warnings. That previews the file, not the
+Unraid form; the form approximation above is not built.
 
 ## 8. Save behavior
 

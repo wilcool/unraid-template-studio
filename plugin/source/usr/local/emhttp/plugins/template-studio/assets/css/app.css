@@ -252,3 +252,219 @@
   border-radius: 3px;
   background: rgba(128, 128, 128, .16);
 }
+
+/* Phase 2 field editor */
+.ts-fields {
+  margin: 14px 0 18px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 0 12px 12px;
+}
+
+.ts-fields > summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-weight: 600;
+}
+
+.ts-fields-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: flex-end;
+}
+
+.ts-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.ts-field > span {
+  font-size: 12px;
+  opacity: .8;
+}
+
+.ts-field-wide {
+  flex: 1 1 100%;
+}
+
+.ts-field .ts-input {
+  width: 100%;
+  box-sizing: border-box;
+  /* .ts-input is flex:1 with a 520px cap for the toolbar; inside the vertical
+     field stack that both stretched the control and stopped a full-width
+     field from filling its row. */
+  flex: 0 0 auto;
+  max-width: 100%;
+  height: 30px;
+}
+
+.ts-input-sm {
+  width: 100%;
+  min-width: 90px;
+  box-sizing: border-box;
+  font-size: 12px;
+  padding: 3px 6px;
+}
+
+/* Config entries: one collapsible card each. A table could not carry eight
+   attributes plus reorder controls without overflowing the panel width. */
+.ts-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  flex-basis: 100%;
+}
+
+.ts-config {
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 0 10px 8px;
+  background: rgba(128, 128, 128, .04);
+}
+
+.ts-config > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 13px;
+  list-style: none;
+}
+
+.ts-config > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ts-config > summary::before {
+  content: "\25B8";
+  opacity: .6;
+  font-size: 11px;
+}
+
+.ts-config[open] > summary::before {
+  content: "\25BE";
+}
+
+.ts-config-name {
+  font-weight: 600;
+}
+
+.ts-config > summary .ts-mono {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+}
+
+.ts-config-tools {
+  margin-left: auto;
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.ts-btn-icon {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.ts-btn-danger {
+  color: #b3261e;
+}
+
+/* A grid rather than flex: equal tracks keep the eight attributes aligned
+   across entries, which matters when comparing rows (flex sized each control
+   from its content). */
+.ts-config-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(128, 128, 128, .2);
+}
+
+.ts-config-body .ts-field {
+  flex: initial;
+  min-width: 0;
+}
+
+.ts-config-body .ts-field-wide {
+  grid-column: 1 / -1;
+}
+
+/* Selects need room for "always"/"advanced"/"false"; without it the native
+   arrow sits on top of the value and the word looks clipped. */
+.ts-config-body select.ts-input {
+  padding-right: 2px;
+}
+
+@media (max-width: 640px) {
+  .ts-config-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.ts-config-removed {
+  opacity: .45;
+  text-decoration: line-through;
+}
+
+.ts-config-new > summary {
+  font-weight: 600;
+}
+
+/* Preview: the XML Apply would write, plus the issues it would report. */
+.ts-preview {
+  flex-basis: 100%;
+  margin-top: 12px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.ts-preview-status {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.ts-preview-ok {
+  color: #1e7a45;
+}
+
+.ts-preview-bad {
+  color: #b3261e;
+}
+
+.ts-preview-issues {
+  margin: 0 0 8px;
+  padding-left: 20px;
+  font-size: 12px;
+}
+
+.ts-preview-xml {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre;
+  background: rgba(128, 128, 128, .08);
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.ts-fields-form .ts-actions {
+  margin-top: 10px;
+  flex-basis: 100%;
+}
