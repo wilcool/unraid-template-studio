@@ -86,9 +86,11 @@ retention scans because neither ordering nor size accounting needs file
 contents.
 
 Structured field apply carries its retained `TemplateDocument` through the
-writer instead of serializing it and parsing the same XML again. The response
-model is built from the exact serialized bytes, and the temporary-file parse
-before atomic replacement remains the final write check.
+writer instead of serializing it and parsing the same XML again. The final
+temporary-file parse before atomic replacement is reused to build the response
+model, so the exact bytes that passed validation supply the response without a
+second parse. The initial in-memory document validation and temporary-file
+verification remain separate checks.
 
 ## 3. Proposed filesystem layout
 

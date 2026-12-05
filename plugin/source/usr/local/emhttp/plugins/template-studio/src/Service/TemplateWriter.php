@@ -113,19 +113,28 @@ final class TemplateWriter
         $backupFile = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
         $formattedXml = TemplateSerializer::toXmlFormatted($doc);
+        $validatedDocument = null;
+        $modelCallback = $includeModel
+            ? static function (TemplateDocument $validated) use (&$validatedDocument): void {
+                $validatedDocument = $validated;
+            }
+            : null;
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
             $entry['filename'],
             $formattedXml,
-            $this->verifier($profile, $entry['origin'], $entry['filename'], $current['revision'])
+            $this->verifier($profile, $entry['origin'], $entry['filename'], $current['revision'], false, $modelCallback)
         );
 
         $model = null;
         if ($includeModel) {
-            // Build the response model from the exact serialized content. The
-            // retained document's extracted arrays predate the DOM edits.
-            $modelDoc = $this->parser->parseString($formattedXml, $entry['filename']);
-            $model = $modelDoc->toModel(true);
+            // Reuse the document parsed from the temporary file by the final
+            // write verifier. This keeps the response model tied to the exact
+            // bytes that passed validation without parsing them twice.
+            if (!$validatedDocument instanceof TemplateDocument) {
+                throw new TemplateStudioException('INTERNAL_ERROR', 'The written template was not verified.');
+            }
+            $model = $validatedDocument->toModel(true);
             $model['source']['sha256'] = $revision;
         }
 
@@ -379,13 +388,18 @@ final class TemplateWriter
         ?string $origin = null,
         ?string $filename = null,
         ?string $expectedRevision = null,
-        bool $mustNotExist = false
+        bool $mustNotExist = false,
+        ?callable $onValidated = null
     ): callable {
-        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision, $mustNotExist): bool {
+        return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision, $mustNotExist, $onValidated): bool {
             $doc = $this->parser->parseFile($tempPath);
             $result = $this->validator->validate($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
+            }
+
+            if ($onValidated !== null) {
+                $onValidated($doc);
             }
 
             if ($origin !== null && $filename !== null) {

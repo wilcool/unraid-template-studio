@@ -99,6 +99,7 @@ $ui = (string)file_get_contents($uiPath);
 $js = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
 $css = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
 $config = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Config.php');
+$writer = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php');
 
 TsTest::ok('no query-only href is emitted', !preg_match('/href="\?/', $ui));
 TsTest::ok('the URL helper prefixes the page path', str_contains($ui, 'Config::PAGE_PATH'));
@@ -107,6 +108,10 @@ TsTest::ok('the page path starts with a slash', str_contains($config, "PAGE_PATH
 TsTest::ok('the page references same-origin cacheable CSS', str_contains($ui, 'Config::ASSET_PATH') && str_contains($config, "ASSET_PATH = '/plugins/template-studio/assets'"));
 TsTest::ok('the page fingerprints assets for cache invalidation', str_contains($ui, "hash_file('sha256'") && str_contains($ui, 'substr($cssHash, 0, 16)'));
 TsTest::ok('rendered page does not inline the bundled assets', !str_contains($ui, "'<style>' . $css") && !str_contains($ui, "'<script>' . $js"));
+TsTest::ok('apply reuses the verified temporary document for its response model',
+    str_contains($writer, '$this->verifier($profile, $entry[\'origin\'], $entry[\'filename\'], $current[\'revision\'], false, $modelCallback)')
+    && str_contains($writer, '$validatedDocument->toModel(true)')
+    && !str_contains($writer, '$this->parser->parseString($formattedXml'));
 
 /*
  * The API cannot be served by the page URL.
