@@ -80,7 +80,7 @@ bash plugin/build.sh       # .txz tarball for distribution
 | 0 | Discovery and compatibility spike | ✅ done |
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
 | 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
-| 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | 🟨 in progress (Compose import, backup diff, batch edits and retention) |
+| 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | ✅ implemented |
 | 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | ⬜ planned |
 
 Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
@@ -90,8 +90,7 @@ Backed by 547 automated assertions plus 173 run on the server itself. See
 matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the
 on-device verification record.
 
-Still **not** implemented: drag-and-drop ordering, ZIP import/export,
-template-to-template diff and advanced validation settings.
+Still **not** implemented: drag-and-drop ordering and ZIP import/export.
 
 ## Documentation
 

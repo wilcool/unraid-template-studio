@@ -442,10 +442,16 @@ final class PageView
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
         $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="advanced-validation" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Advanced validation</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
+        $html .= '<div class="ts-validation" data-advanced-validation aria-live="polite"></div>';
+        $html .= '<h3 class="ts-subtitle">Compare templates</h3><div class="ts-actions">'
+            . '<label class="ts-label" for="ts-compare-filename">Other template filename</label>'
+            . '<input class="ts-input" id="ts-compare-filename" maxlength="72" placeholder="my-other-template.xml">'
+            . '<button class="ts-btn" type="button" data-action="template-diff" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Compare</button></div>';
 
         $html .= '<h3 class="ts-subtitle">Backups</h3>'
             . '<div class="ts-actions"><button class="ts-btn" type="button" data-action="backup-create" data-id="' . self::esc($id) . '"' . $disabled . '>Create backup now</button>'
@@ -525,6 +531,18 @@ final class PageView
             . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
             . '</form></section>';
+        $validation = (new \TemplateStudio\Service\ValidationSettingsStore(Factory::filesystem()))->get();
+        $html .= '<section class="ts-section"><h2 class="ts-title">Advanced validation</h2>'
+            . '<p class="ts-muted">Checks XML structure, Unraid compatibility and recommended practices. Best Practices are advisory unless changed to block.</p>'
+            . '<form id="ts-validation-settings" class="ts-editor">';
+        foreach (['xmlSyntax' => 'XML Syntax', 'schema' => 'Schema', 'unraidCompatibility' => 'Unraid Compatibility', 'bestPractices' => 'Best Practices'] as $key => $label) {
+            $checked = !empty($validation['layers'][$key]) ? ' checked' : '';
+            $html .= '<label class="ts-label"><input type="checkbox" name="' . $key . '"' . $checked . $disabled . '> ' . $label . '</label>';
+        }
+        $html .= '<label class="ts-label" for="ts-validation-policy">Best Practices policy</label><select class="ts-input" id="ts-validation-policy" name="bestPracticePolicy"' . $disabled . '>'
+            . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
+            . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
         return $html;
     }
 
@@ -984,7 +1002,7 @@ final class PageView
     {
         return '<dialog id="ts-diff-dialog" class="ts-dialog ts-dialog-wide">'
             . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
-            . '<h3 class="ts-dialog-title">Compare with backup</h3>'
+            . '<h3 class="ts-dialog-title" data-diff-title>Compare</h3>'
             . '<p class="ts-dialog-body" data-diff-status></p>'
             . '<pre class="ts-preview-xml" data-diff-lines></pre>'
             . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'

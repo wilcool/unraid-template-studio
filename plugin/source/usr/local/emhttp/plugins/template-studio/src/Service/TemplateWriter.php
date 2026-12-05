@@ -48,7 +48,7 @@ final class TemplateWriter
         }
 
         $doc    = $this->parser->parseString($xml, $filename);
-        $result = $this->validator->validate($doc, $profile);
+        $result = $this->validationResult($doc, $profile);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The template is not valid.', $result);
         }
@@ -105,7 +105,7 @@ final class TemplateWriter
             throw TemplateStudioException::revisionConflict();
         }
 
-        $result = $this->validator->validate($doc, $profile);
+        $result = $this->validationResult($doc, $profile);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The template is not valid.', $result);
         }
@@ -158,6 +158,19 @@ final class TemplateWriter
             $saved['model'] = $model;
         }
         return $saved;
+    }
+
+    public function validationResult(TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        $result = $this->validator->validate($doc, $profile);
+        $advanced = $this->validator->validateAdvanced($doc, (new ValidationSettingsStore($this->fs))->get());
+        $result['advancedValidation'] = $advanced;
+        foreach ($advanced['layers'] as $layer) foreach ($layer['findings'] as $finding) {
+            if ($finding['severity'] === 'error') $result['errors'][] = $finding;
+            elseif ($finding['severity'] === 'warning') $result['warnings'][] = $finding;
+        }
+        $result['valid'] = $result['valid'] && $advanced['valid'];
+        return $result;
     }
 
     /** @return array{id:string,filename:string,backup:string} */
@@ -228,7 +241,7 @@ final class TemplateWriter
             TemplateSerializer::setContainerField($doc, 'Name', $derived);
         }
 
-        $result = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $result = $this->validationResult($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The duplicated template is not valid.', $result);
         }
@@ -278,7 +291,7 @@ final class TemplateWriter
 
         $snapshot = $this->backup->read($entry['id'], $backupName);
         $doc      = $this->parser->parseString($snapshot['bytes'], $entry['filename']);
-        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $result   = $this->validationResult($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The backup is not a valid template.', $result);
         }
@@ -339,7 +352,7 @@ final class TemplateWriter
 
         $snapshot = $this->backup->read($id, $backupName);
         $doc      = $this->parser->parseString($snapshot['bytes'], $filename);
-        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $result   = $this->validationResult($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The backup is not a valid template.', $result);
         }
@@ -393,7 +406,7 @@ final class TemplateWriter
     ): callable {
         return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision, $mustNotExist, $onValidated): bool {
             $doc = $this->parser->parseFile($tempPath);
-            $result = $this->validator->validate($doc, $profile);
+            $result = $this->validationResult($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
             }

@@ -195,6 +195,57 @@ final class FilesystemAdapter
         }
     }
 
+    /** Read a fixed-name plugin setting without exposing a browser path. */
+    public function readPluginSetting(string $filename, int $maxBytes = 8192): ?string
+    {
+        $path = $this->pluginSettingPath($filename);
+        if (!file_exists($path) && !is_link($path)) {
+            return null;
+        }
+        if (is_link(Config::PLUGIN_DIR) || is_link($path) || !is_file($path)) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-path');
+        }
+        $root = realpath(Config::PLUGIN_DIR);
+        $real = realpath($path);
+        $size = @filesize($path);
+        if ($root === false || $real === false || !PathPolicy::isContainedIn($real, $root) || $size === false || $size > $maxBytes) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The local settings file cannot be read safely.', ['reason' => 'settings']);
+        }
+        $bytes = @file_get_contents($real);
+        if ($bytes === false) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The local settings file could not be read.');
+        }
+        return $bytes;
+    }
+
+    /** Atomically replace a fixed-name local plugin setting. */
+    public function writePluginSetting(string $filename, string $bytes): void
+    {
+        $path = $this->pluginSettingPath($filename);
+        if (is_link(Config::PLUGIN_DIR)) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-root-symlink');
+        }
+        if (!is_dir(Config::PLUGIN_DIR) && !@mkdir(Config::PLUGIN_DIR, 0755, true) && !is_dir(Config::PLUGIN_DIR)) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The plugin settings directory could not be created.');
+        }
+        if (is_link($path) || is_dir($path)) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-target');
+        }
+        $root = realpath(Config::PLUGIN_DIR);
+        if ($root === false || dirname($path) !== Config::PLUGIN_DIR) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-containment');
+        }
+        self::writeFileAtomic($path, $bytes);
+    }
+
+    private function pluginSettingPath(string $filename): string
+    {
+        if ($filename !== 'validation-settings.json') {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-name');
+        }
+        return Config::PLUGIN_DIR . DIRECTORY_SEPARATOR . $filename;
+    }
+
     /**
      * Canonicalise an existing file and prove containment. Refuses symlinks
      * even when they point inside the root: a template file is never a link.

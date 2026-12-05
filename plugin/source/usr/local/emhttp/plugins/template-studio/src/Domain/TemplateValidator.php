@@ -123,4 +123,67 @@ final class TemplateValidator
                 : '',
         ];
     }
+
+    /** Four-layer, value-redacted diagnostics. Rules are conservative and never probe the host. */
+    public function validateAdvanced(TemplateDocument $doc, array $settings): array
+    {
+        $enabled = $settings['layers'] ?? [];
+        $policy = ($settings['bestPracticePolicy'] ?? 'advisory') === 'block' ? 'block' : 'advisory';
+        $layers = [];
+        foreach (['xmlSyntax' => 'XML Syntax', 'schema' => 'Schema', 'unraidCompatibility' => 'Unraid Compatibility', 'bestPractices' => 'Best Practices'] as $key => $name) {
+            $layers[$key] = ['name' => $name, 'enabled' => (bool)($enabled[$key] ?? true), 'findings' => []];
+        }
+        $add = static function (string $layer, string $severity, string $code, string $field, string $message) use (&$layers, $policy): void {
+            if ($layer === 'bestPractices' && $policy === 'block') $severity = 'error';
+            $layers[$layer]['findings'][] = compact('layer', 'severity', 'code', 'field', 'message');
+        };
+        // A document reaching this method has already passed secure XML parsing.
+        if ($layers['xmlSyntax']['enabled']) $add('xmlSyntax', 'ok', 'xml-well-formed', 'xml', 'XML is well formed.');
+        $dom = $doc->dom(); $root = $dom->documentElement;
+        if ($layers['schema']['enabled']) {
+            if (!$root || $root->tagName !== 'Container') $add('schema', 'error', 'container-root-required', 'xml', 'Root element must be Container.');
+            $singletonCounts = [];
+            if ($root) foreach ($root->childNodes as $child) if ($child instanceof \DOMElement && in_array($child->tagName, ['Name', 'Repository', 'Registry', 'Privileged'], true)) $singletonCounts[$child->tagName] = ($singletonCounts[$child->tagName] ?? 0) + 1;
+            foreach ($singletonCounts as $tag => $count) if ($count > 1) $add('schema', 'error', 'duplicate-singleton', strtolower($tag), 'A singleton container element is repeated.');
+        }
+        if ($layers['unraidCompatibility']['enabled']) {
+            $base = $this->validate($doc, self::PROFILE_COMPATIBILITY);
+            foreach ($base['errors'] as $finding) $add('unraidCompatibility', 'error', (string)$finding['code'], (string)($finding['field'] ?? 'container'), (string)$finding['message']);
+            $network = trim((string)($doc->container()['network'] ?? ''));
+            if ($network !== '' && (preg_match('/[\x00-\x20]/', $network) || !preg_match('/^[A-Za-z0-9_.:-]+$/', $network))) $add('unraidCompatibility', 'error', 'network-invalid', 'network', 'Network contains an invalid value.');
+            foreach ($doc->configs() as $entry) {
+                $field = 'config.' . $entry->id;
+                if ($entry->type === 'Port') {
+                    foreach ([$entry->target, $entry->default] as $port) if ($port !== '' && !preg_match('/^\d+(?:-\d+)?$/', $port)) { $add('unraidCompatibility', 'error', 'port-invalid', $field, 'Port must be a number or range.'); break; }
+                }
+                if ($entry->type === 'Path' && $entry->target !== '' && !str_starts_with($entry->target, '/')) $add('unraidCompatibility', 'error', 'container-path-invalid', $field, 'Container path must be absolute.');
+            }
+        }
+        if ($layers['bestPractices']['enabled']) {
+            $configs = $doc->configs(); $seen = [];
+            foreach ($configs as $entry) {
+                $field = 'config.' . $entry->id;
+                if ($entry->type === 'Variable' && $entry->target !== '') {
+                    if (isset($seen['var:' . strtolower($entry->target)])) $add('bestPractices', 'warning', 'duplicate-variable', $field, 'Environment variable is defined more than once.');
+                    $seen['var:' . strtolower($entry->target)] = true;
+                }
+                if ($entry->type === 'Path' && $entry->target !== '') {
+                    if (isset($seen['path:' . $entry->target])) $add('bestPractices', 'warning', 'duplicate-container-path', $field, 'Container path is mapped more than once.');
+                    $seen['path:' . $entry->target] = true;
+                    if (in_array(strtolower($entry->default), ['/','/boot','/etc','/root'], true)) $add('bestPractices', 'warning', 'sensitive-host-path', $field, 'Host path appears to expose a sensitive system location.');
+                }
+                if ($entry->type === 'Port' && $entry->default !== '') {
+                    $key = strtolower($entry->mode) . ':' . $entry->default;
+                    if (isset($seen['port:' . $key])) $add('bestPractices', 'warning', 'duplicate-host-port', $field, 'Host port mapping is duplicated.');
+                    $seen['port:' . $key] = true;
+                }
+            }
+            $container = $doc->container();
+            if (strcasecmp(trim((string)($container['privileged'] ?? '')), 'true') === 0) $add('bestPractices', 'warning', 'privileged-container', 'privileged', 'Privileged mode is enabled.');
+            if (preg_match('/(?:^|:)latest$/i', trim((string)($container['repository'] ?? '')))) $add('bestPractices', 'warning', 'latest-image-tag', 'repository', 'The image uses the mutable latest tag.');
+        }
+        foreach ($layers as $key => $layer) if (!$layer['enabled']) $layers[$key]['state'] = 'disabled'; else $layers[$key]['state'] = 'checked';
+        $errors = []; foreach ($layers as $layer) foreach ($layer['findings'] as $f) if ($f['severity'] === 'error') $errors[] = $f;
+        return ['valid' => $errors === [], 'layers' => $layers, 'errors' => $errors, 'policy' => $policy];
+    }
 }

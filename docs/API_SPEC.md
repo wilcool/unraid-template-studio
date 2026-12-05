@@ -143,7 +143,9 @@ only template format.
 
 - `backup-settings` and `backup-settings-save`: local backup retention policy.
 - `backup-create` and `backup-lock`: manual snapshot and version protection.
-- Validation layer settings are still planned.
+- `template-diff`: compare a template ID with a second safe `.xml` filename; masked Config values are redacted.
+- `advanced-validation`: return XML Syntax, Schema, Unraid Compatibility and Best Practices findings for a template ID.
+- `validation-settings` and `validation-settings-save`: get/save the four layer toggles and Best Practices `advisory` or `block` policy. Writes require CSRF; settings use a fixed local plugin config file.
 
 ## 1. General
 

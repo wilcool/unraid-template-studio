@@ -88,18 +88,18 @@ Acceptance status (2026-12-05):
 ## Phase 3 --- Advanced workflows
 
 Status (2026-12-05): Compose import, backup comparison, batch Category/delete
-operations, and backup retention are implemented. JSON template import/export
-is cancelled so Unraid XML remains the sole template format. Template-to-
-template diff and Advanced Validation remain.
+operations, backup retention, template-to-template comparison and configurable
+Advanced Validation are implemented. JSON template import/export is cancelled
+so Unraid XML remains the sole template format.
 
 | Feature | Status |
 | --- | --- |
 | Compare a template with one of its backups | done (read-only API + editor dialog) |
 | Compose import with unsupported-construct reporting | done (bounded YAML subset, preview, per-service create) |
 | JSON template import/export | cancelled (XML remains the sole template format) |
-| Template-to-template diff | not built |
+| Template-to-template diff | done (bounded, masked values redacted) |
 | Batch delete and Category label add/replace | done (per-file outcomes, revision checks and backups) |
-| Advanced validation settings | not built |
+| Advanced validation settings | done (four layers; Best Practices advisory or blocking) |
 | Backup retention settings | done (count/age/mixed/forever, manual snapshots, lock and integrity checks) |
 
 Features: - Compose import - XML diff - Batch

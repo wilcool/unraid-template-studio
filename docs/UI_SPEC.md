@@ -30,7 +30,9 @@ The plugin installs a 128×128 PNG icon that both `.page` headers and the
   per file.
 - Advanced Validation settings expose XML Syntax, Schema, Unraid Compatibility
   and Best Practices as separate layers. Each finding shows severity and the
-  affected field; warnings remain advisory by default. (Not implemented.)
+  affected field; Best Practices are advisory by default and can be set to block
+  writes. The editor can compare the current template with another template by
+  its filename; masked Config values are redacted.
 - Backup settings choose count, age, mixed or keep-forever retention. Mixed
   keeps the newest N versions or versions within D days. Backup history offers
   manual snapshot, restore, lock/unlock and integrity status. Locked versions

@@ -547,6 +547,7 @@
       id: button.getAttribute('data-id') || '',
       backup: button.getAttribute('data-backup') || ''
     }, function (data) {
+      dlg.querySelector('[data-diff-title]').textContent = 'Compare with backup';
       var status = dlg.querySelector('[data-diff-status]');
       status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
         + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
@@ -562,6 +563,52 @@
       });
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
+    });
+  }
+
+  function showTemplateDiff(button) {
+    var dlg = document.getElementById('ts-diff-dialog');
+    var input = document.getElementById('ts-compare-filename');
+    if (!dlg || !input || !input.value.trim()) { setFlash('Enter another template filename.', 'warn'); return; }
+    request('template-diff', { id: button.getAttribute('data-id') || '', otherFilename: input.value.trim() }, function (data) {
+      dlg.querySelector('[data-diff-title]').textContent = 'Compare ' + data.filename + ' with ' + data.otherFilename;
+      renderDiff(dlg, data);
+      dlg.showModal();
+      setFlash('Comparison ready.', 'ok');
+    });
+  }
+
+  function renderDiff(dlg, data) {
+    var status = dlg.querySelector('[data-diff-status]');
+    status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
+      + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
+      + (data.truncated ? ' The displayed diff is truncated.' : '');
+    var diffLines = dlg.querySelector('[data-diff-lines]');
+    var prefixes = { added: '+ ', removed: '- ', same: '  ' };
+    diffLines.replaceChildren();
+    (data.lines || []).forEach(function (line) {
+      var row = document.createElement('span');
+      row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
+      row.textContent = (prefixes[line.type] || '  ') + line.text;
+      diffLines.appendChild(row);
+    });
+  }
+
+  function runAdvancedValidation(button) {
+    request('advanced-validation', { id: button.getAttribute('data-id') || '' }, function (data) {
+      var panel = root.querySelector('[data-advanced-validation]');
+      if (!panel) return;
+      panel.replaceChildren();
+      Object.keys(data.layers || {}).forEach(function (key) {
+        var layer = data.layers[key];
+        var heading = document.createElement('h4'); heading.textContent = layer.name + ' — ' + layer.state;
+        panel.appendChild(heading);
+        (layer.findings || []).forEach(function (finding) {
+          var item = document.createElement('p'); item.className = 'ts-note ts-note-' + (finding.severity === 'error' ? 'error' : 'warn');
+          item.textContent = finding.severity.toUpperCase() + ': ' + finding.message + ' (' + finding.field + ')'; panel.appendChild(item);
+        });
+      });
+      setFlash(data.valid ? 'Advanced validation complete.' : 'Advanced validation found blocking issues.', data.valid ? 'ok' : 'warn');
     });
   }
 
@@ -1090,6 +1137,20 @@
       });
       return;
     }
+    if (action === 'validation-settings-save') {
+      var vf = document.getElementById('ts-validation-settings');
+      if (!vf) return;
+      request('validation-settings-save', {
+        xmlSyntax: vf.elements.xmlSyntax.checked ? '1' : '0',
+        schema: vf.elements.schema.checked ? '1' : '0',
+        unraidCompatibility: vf.elements.unraidCompatibility.checked ? '1' : '0',
+        bestPractices: vf.elements.bestPractices.checked ? '1' : '0',
+        bestPracticePolicy: vf.elements.bestPracticePolicy.value
+      }, function () { setFlash('Advanced validation settings saved.', 'success'); });
+      return;
+    }
+    if (action === 'advanced-validation') { runAdvancedValidation(button); return; }
+    if (action === 'template-diff') { showTemplateDiff(button); return; }
 
     if (action === 'save') {
       saveEditor();

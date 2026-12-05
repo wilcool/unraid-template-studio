@@ -31,20 +31,20 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
-        'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock',
+        'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -77,6 +77,10 @@ final class Router
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
             'diff'      => $this->diffBackup($input),
+            'template-diff' => $this->diffTemplates($input),
+            'advanced-validation' => $this->advancedValidation($input),
+            'validation-settings' => ['settings' => (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->get()],
+            'validation-settings-save' => $this->saveValidationSettings($input),
             'activity'  => $this->activity($input),
             'recoverable' => $this->recoverable($input),
             'create'    => $this->create($input),
@@ -289,6 +293,37 @@ final class Router
             'truncated'=> $diff['truncated'],
             'redacted' => $diff['redacted'],
         ];
+    }
+
+    private function diffTemplates(array $input): array
+    {
+        $id = $this->requireId($input);
+        $filename = $this->requireString($input, 'otherFilename', 72);
+        PathPolicy::assertSafeFilename($filename);
+        $other = $this->catalog->findByFilename($filename);
+        if ($other === null || $other['id'] === $id) throw TemplateStudioException::notFound('The comparison template');
+        $currentRow = $this->catalog->get($id);
+        $diff = (new TemplateDiff())->compare($this->catalog->document($other['id']), $this->catalog->document($id));
+        return ['filename' => $currentRow['filename'], 'otherFilename' => $other['filename'], 'lines' => $diff['lines'], 'added' => $diff['added'], 'removed' => $diff['removed'], 'truncated' => $diff['truncated'], 'redacted' => $diff['redacted']];
+    }
+
+    private function advancedValidation(array $input): array
+    {
+        $opened = $this->catalog->open($this->requireId($input));
+        if ($opened['document'] === null) return ['valid' => false, 'layers' => ['xmlSyntax' => ['name' => 'XML Syntax', 'enabled' => true, 'state' => 'failed', 'findings' => [['layer' => 'xmlSyntax', 'severity' => 'error', 'code' => 'xml-malformed', 'field' => 'xml', 'message' => 'XML could not be parsed.']]]], 'errors' => []];
+        $settings = (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->get();
+        return $this->validator->validateAdvanced($opened['document'], $settings);
+    }
+
+    private function saveValidationSettings(array $input): array
+    {
+        $layers = [];
+        foreach (['xmlSyntax', 'schema', 'unraidCompatibility', 'bestPractices'] as $key) {
+            $value = $input[$key] ?? null;
+            if (!in_array($value, ['0', '1', 0, 1], true)) throw new TemplateStudioException('INVALID_REQUEST', 'Validation layer setting is invalid.', ['reason' => 'validation-settings']);
+            $layers[$key] = (string)$value === '1';
+        }
+        return ['settings' => (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->save(['layers' => $layers, 'bestPracticePolicy' => $input['bestPracticePolicy'] ?? null])];
     }
 
     /**
@@ -740,7 +775,7 @@ final class Router
         // that is exactly what save() will do, so the preview cannot promise
         // something the write would refuse.
         $parsed = $this->parser->parseString($xml, $entry['filename']);
-        $result = $this->validator->validate($parsed, $this->profile($input));
+        $result = $this->writer->validationResult($parsed, $this->profile($input));
 
         $current = $this->fs->read($entry['origin'], $entry['filename']);
 
