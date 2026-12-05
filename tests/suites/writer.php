@@ -90,6 +90,8 @@ $backups = $backup->list($created['id']);
 TsTest::eq('save created exactly one backup', 1, count($backups));
 TsTest::ok('backup name is safe', \TemplateStudio\Fs\PathPolicy::isSafeBackupName($backups[0]['name']));
 TsTest::eq('backup holds the previous content', hash('sha256', $before), $backups[0]['sha256']);
+$metadataOnly = $backup->list($created['id'], false);
+TsTest::ok('metadata-only backup listing skips hashes', !array_key_exists('sha256', $metadataOnly[0]));
 
 TsTest::section('writer: validation happens before backup');
 

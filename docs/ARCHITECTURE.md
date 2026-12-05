@@ -77,6 +77,11 @@ The catalog intentionally keeps **no** `metadata/catalog.json` cache: a few
 dozen small files are cheap to scan, and a stale cache on flash is a
 correctness risk. `settings.json` is introduced when settings ship.
 
+Backup retention scans use backup names and file sizes only. SHA-256 values
+are computed for backup-list responses, but are skipped during global byte
+retention scans because neither ordering nor size accounting needs file
+contents.
+
 ## 3. Proposed filesystem layout
 
 ``` text

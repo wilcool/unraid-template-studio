@@ -113,9 +113,9 @@ final class BackupManager
     }
 
     /**
-     * @return list<array{name:string,size:int,mtime:int,sha256:string}>
+     * @return list<array{name:string,size:int,mtime:int,sha256?:string}>
      */
-    public function list(string $templateId): array
+    public function list(string $templateId, bool $includeHashes = true): array
     {
         $dir = $this->dirFor($templateId);
         if (!is_dir($dir)) {
@@ -132,13 +132,16 @@ final class BackupManager
             }
             $size  = @filesize($path);
             $mtime = @filemtime($path);
-            $hash  = @hash_file('sha256', $path);
-            $out[] = [
+            $row = [
                 'name'   => $name,
                 'size'   => $size === false ? 0 : $size,
                 'mtime'  => $mtime === false ? 0 : $mtime,
-                'sha256' => $hash === false ? '' : $hash,
             ];
+            if ($includeHashes) {
+                $hash = @hash_file('sha256', $path);
+                $row['sha256'] = $hash === false ? '' : $hash;
+            }
+            $out[] = $row;
         }
         // Newest first: compare the parsed (timestamp, sequence) pair, not the
         // raw name — with mixed legacy names, strcmp would misorder versions
@@ -300,7 +303,7 @@ final class BackupManager
             if (!PathPolicy::isSafeId($templateId)) {
                 continue;
             }
-            $entries = $this->list($templateId);
+            $entries = $this->list($templateId, false);
             if ($entries === []) {
                 continue;
             }
