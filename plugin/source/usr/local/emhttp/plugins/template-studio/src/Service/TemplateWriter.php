@@ -89,7 +89,22 @@ final class TemplateWriter
             throw TemplateStudioException::revisionConflict();
         }
 
-        $doc    = $this->parser->parseString($xml, $entry['filename']);
+        $doc = $this->parser->parseString($xml, $entry['filename']);
+        return $this->saveDocument($id, $expectedRevision, $doc, $profile);
+    }
+
+    /** @return array{id:string,filename:string,revision:string,backup:string,warnings:array,model?:array} */
+    public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY, bool $includeModel = false): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only. Duplicate one into user templates instead.');
+        }
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        if ($expectedRevision !== null && $expectedRevision !== '' && !hash_equals($current['revision'], $expectedRevision)) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
         $result = $this->validator->validate($doc, $profile);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The template is not valid.', $result);
@@ -97,12 +112,22 @@ final class TemplateWriter
 
         $backupFile = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
+        $formattedXml = TemplateSerializer::toXmlFormatted($doc);
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
             $entry['filename'],
-            TemplateSerializer::toXml($doc),
+            $formattedXml,
             $this->verifier($profile, $entry['origin'], $entry['filename'], $current['revision'])
         );
+
+        $model = null;
+        if ($includeModel) {
+            // Build the response model from the exact serialized content. The
+            // retained document's extracted arrays predate the DOM edits.
+            $modelDoc = $this->parser->parseString($formattedXml, $entry['filename']);
+            $model = $modelDoc->toModel(true);
+            $model['source']['sha256'] = $revision;
+        }
 
         $this->catalog->refresh();
         $this->log->record('save', [
@@ -113,13 +138,17 @@ final class TemplateWriter
             'profile'  => $profile,
         ]);
 
-        return [
+        $saved = [
             'id'       => $entry['id'],
             'filename' => $entry['filename'],
             'revision' => $revision,
             'backup'   => $backupFile['name'],
             'warnings' => $result['warnings'],
         ];
+        if ($model !== null) {
+            $saved['model'] = $model;
+        }
+        return $saved;
     }
 
     /** @return array{id:string,filename:string,backup:string} */
@@ -425,9 +454,4 @@ final class TemplateWriter
         return 'my-' . $base . '.xml';
     }
 
-    /** Phase 2 uses this for visual edits; kept here so writes stay in one place. */
-    public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
-    {
-        return $this->save($id, $expectedRevision, TemplateSerializer::toXml($doc), $profile);
-    }
 }

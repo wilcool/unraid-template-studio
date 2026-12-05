@@ -434,6 +434,7 @@ $applied = $router->handle('POST', 'apply', [
     'fields'   => json_encode(['container' => ['Name' => 'api-fields-2', 'Description' => 'set by fields']]),
 ]);
 TsTest::eq('apply reports the new name in the model', 'api-fields-2', $applied['model']['container']['name'] ?? null);
+TsTest::eq('apply model revision matches the saved revision', $applied['revision'], $applied['model']['source']['sha256'] ?? null);
 TsTest::ok('apply produced a new revision', ($applied['revision'] ?? '') !== (string)$fieldsTpl['revision']);
 $onDiskFields = (string)file_get_contents($user . '/api-fields.xml');
 TsTest::ok('apply wrote the new name to flash', str_contains($onDiskFields, '<Name>api-fields-2</Name>'));

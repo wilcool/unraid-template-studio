@@ -406,11 +406,9 @@ final class Router
         $payload  = $this->fieldPayload($input);
 
         $doc = $this->catalog->document($id);
-        $xml = (new TemplateEditor())->apply($doc, $payload);
+        (new TemplateEditor())->applyDocument($doc, $payload);
 
-        $result = $this->writer->save($id, $revision, $xml, $this->profile($input));
-        // Echo the resulting model so the editor can refresh without a reload.
-        $result['model'] = $this->catalog->document($id)->toModel(true);
+        $result = $this->writer->saveDocument($id, $revision, $doc, $this->profile($input), true);
         return $result;
     }
 
@@ -432,7 +430,8 @@ final class Router
         // nothing (an unformatted file gains newlines and spaces). The
         // baseline is the same document put through the same serialiser.
         $baseline = TemplateSerializer::toXmlFormatted($doc);
-        $xml      = (new TemplateEditor())->apply($doc, $payload);
+        (new TemplateEditor())->applyDocument($doc, $payload);
+        $xml = TemplateSerializer::toXmlFormatted($doc);
 
         // Validate a fresh parse of the produced bytes, not the edited DOM:
         // that is exactly what save() will do, so the preview cannot promise

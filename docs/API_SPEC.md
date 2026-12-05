@@ -49,6 +49,10 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   `order` — so a payload is deterministic regardless of key order. Only
   documented `<Container>` children and `<Config>` attributes are accepted
   (AGENTS.md rule 5); anything else is `INVALID_REQUEST`.
+- `apply` reuses the request's retained DOM through validation and writing;
+  its response model is extracted from the serialized result rather than
+  re-reading the template from disk. The temporary-file parse before rename
+  remains in place.
 - `order` lists Config ids in the wanted sequence. Listed entries move to the
   front in that order and unlisted ones keep their relative position, so an
   up/down control can send the visible order. Only `<Config>` elements move;

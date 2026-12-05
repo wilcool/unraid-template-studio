@@ -82,6 +82,11 @@ are computed for backup-list responses, but are skipped during global byte
 retention scans because neither ordering nor size accounting needs file
 contents.
 
+Structured field apply carries its retained `TemplateDocument` through the
+writer instead of serializing it and parsing the same XML again. The response
+model is built from the exact serialized bytes, and the temporary-file parse
+before atomic replacement remains the final write check.
+
 ## 3. Proposed filesystem layout
 
 ``` text

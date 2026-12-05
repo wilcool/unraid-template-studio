@@ -84,6 +84,13 @@ final class TemplateEditor
      */
     public function apply(TemplateDocument $doc, array $payload): string
     {
+        $this->applyDocument($doc, $payload);
+        return TemplateSerializer::toXmlFormatted($doc);
+    }
+
+    /** Mutate the retained DOM without serialising it. */
+    public function applyDocument(TemplateDocument $doc, array $payload): void
+    {
         $unknown = array_diff(array_keys($payload), ['container', 'values', 'attributes', 'add', 'remove', 'order']);
         if ($unknown !== []) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Unknown field group.', ['groups' => array_values($unknown)]);
@@ -136,11 +143,6 @@ final class TemplateEditor
             $this->reorder($doc, $order, $nodes, $removed);
         }
 
-        // An edit always writes through this editor, so this is the one place
-        // that can promise a readable file: a new <Config> appended to an
-        // unformatted document used to land on the same line as the previous
-        // one, which made every Apply produce a wall of text.
-        return TemplateSerializer::toXmlFormatted($doc);
     }
 
     /* ------------------------------------------------------------------ */
