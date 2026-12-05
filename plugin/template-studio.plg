@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.234434">
+<!ENTITY version    "2026.12.06.002105">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.234434
+### 2026.12.06.002105
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -334,6 +334,26 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-input::placeholder { color: inherit; opacity: .45; }
 
+/* Native <select> elements: Unraid's global select rule paints its own
+   dropdown caret as two background gradients, but our .ts-input background
+   shorthand wipes that caret while leaving the native browser arrow, so a
+   select ends up with a garbled/duplicated arrow. Restore a single clean caret
+   with appearance:none + an explicit gradient arrow, matching the input's
+   border/radius so the control reads as one coherent field. */
+.ts select.ts-input {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-color: rgba(128, 128, 128, .05);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 26px;
+}
+
 /* File picker: keep the native control but constrain it like other inputs. */
 .ts-file {
   display: block;
@@ -414,48 +434,44 @@ require_once __DIR__ . '/src/bootstrap.php';
   color: #fff;
 }
 
-/* The primary "New" action reuses Unraid's native action-button treatment
-   instead of hard-coding a colour: the WebGUI styles input[type=button] /
-   button / a.button as a ghost button whose red→orange gradient border, text
-   and background all come from theme CSS variables. Mirroring those variables
-   keeps the button theme-correct (white theme = orange outline on light,
-   black theme = red→orange gradient outline) and consistent with the native
-   STOP/CHECK buttons around it. */
+/* The primary "New" action mirrors Unraid's native action button (the WebGUI
+   styles input[type=button] / button / a.button as a ghost button) exactly, by
+   consuming the SAME theme variables the native button uses rather than
+   hard-coding any colour. The native button is driven by four variables:
+   --button-border (white/black = none, gray/azure = a solid outline colour),
+   --button-text-color, --button-background (white/black = a four-layer
+   red→orange gradient outline; gray/azure = a solid fill) and
+   --button-background-size. So the New button tracks every theme: white/black
+   render the red→orange gradient outline, gray/azure render the grey outline,
+   matching the STOP/CHECK buttons beside it. */
 .ts .ts-btn-new {
-  border: none;
-  background-color: transparent;
-  /* Unraid's native action button: a 2px red→orange gradient outline drawn as
-     four background layers (top, bottom, left, right). Colours come from the
-     theme's --brand-red / --brand-orange variables, so the button stays correct
-     in both light and dark themes; the 2px size and positioning are the native
-     geometry, not a theme colour. */
-  background-image:
-    linear-gradient(90deg, var(--brand-red, #e22828) 0, var(--brand-orange, #ff8c2f)),
-    linear-gradient(90deg, var(--brand-red, #e22828) 0, var(--brand-orange, #ff8c2f)),
-    linear-gradient(0deg, var(--brand-red, #e22828) 0, var(--brand-red, #e22828)),
-    linear-gradient(0deg, var(--brand-orange, #ff8c2f) 0, var(--brand-orange, #ff8c2f)) !important;
-  background-size: 100% 2px, 100% 2px, 2px 100%, 2px 100%;
-  background-position: 0 0, 0 100%, 0 100%, 100% 100%;
-  background-repeat: no-repeat;
-  color: var(--brand-orange, #ff8c2f);
+  border: var(--button-border);
+  /* The .ts-btn base rule sets `background-image: none !important` (to keep the
+     ordinary buttons clear of Unraid's global button gradient), so the native
+     gradient outline must be applied via the `background` shorthand with a
+     matching !important. `background` resets background-size to auto, so the
+     size (2px strips for the gradient outline themes, cover for the solid
+     themes) must carry its own !important and sit AFTER the shorthand. */
+  background: var(--button-background) !important;
+  background-size: var(--button-background-size) !important;
+  color: var(--button-text-color);
   font-weight: bold;
-  letter-spacing: 1.2px;
+  letter-spacing: 1.8px;
   text-transform: uppercase;
   padding: 3px 12px;
+  border-radius: 4px;
 }
 
 .ts .ts-btn-new:hover:not([disabled]) {
-  color: var(--inverse-text-color, #fff);
-  background-color: var(--brand-orange, #ff8c2f);
-  background-image: linear-gradient(90deg, var(--brand-red, #e22828) 0, var(--brand-orange, #ff8c2f));
-  background-size: 100% 100%;
+  color: var(--hover-button-text-color);
+  background: var(--hover-button-background) !important;
+  background-size: cover !important;
 }
 
 .ts .ts-btn-new:active:not([disabled]) {
-  color: var(--inverse-text-color, #fff);
-  background-color: var(--brand-orange, #ff8c2f);
-  background-image: linear-gradient(90deg, var(--brand-red, #e22828) 0, var(--brand-orange, #ff8c2f));
-  background-size: 100% 100%;
+  color: var(--hover-button-text-color);
+  background: var(--hover-button-background) !important;
+  background-size: cover !important;
 }
 
 .ts .ts-btn-primary:hover:not([disabled]) {
@@ -9630,7 +9646,7 @@ require_once __DIR__ . '/Factory.php';
 <INLINE>
 <![CDATA[
 mkdir -p /usr/local/emhttp/plugins/template-studio/images
-echo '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' | base64 -d > /usr/local/emhttp/plugins/template-studio/images/template-studio.png
+echo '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' | base64 -d > /usr/local/emhttp/plugins/template-studio/images/template-studio.png
 chmod 644 /usr/local/emhttp/plugins/template-studio/images/template-studio.png
 echo "template-studio: plugin icon installed"
 ]]>
