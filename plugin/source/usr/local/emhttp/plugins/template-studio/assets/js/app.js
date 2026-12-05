@@ -551,10 +551,18 @@
       status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
         + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
         + (data.truncated ? ' The displayed diff is truncated.' : '');
+      var diffLines = dlg.querySelector('[data-diff-lines]');
       var prefixes = { added: '+ ', removed: '- ', same: '  ' };
-      dlg.querySelector('[data-diff-lines]').textContent = (data.lines || []).map(function (line) {
-        return (prefixes[line.type] || '  ') + line.text;
-      }).join('\n');
+      diffLines.replaceChildren();
+      (data.lines || []).forEach(function (line, index) {
+        if (index > 0) {
+          diffLines.appendChild(document.createTextNode('\n'));
+        }
+        var row = document.createElement('span');
+        row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
+        row.textContent = (prefixes[line.type] || '  ') + line.text;
+        diffLines.appendChild(row);
+      });
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
     });

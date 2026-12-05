@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.144056">
+<!ENTITY version    "2026.12.05.153911">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.144056
+### 2026.12.05.153911
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -835,6 +835,25 @@ require_once __DIR__ . '/src/bootstrap.php';
   padding: 10px;
 }
 
+.ts-diff-line {
+  display: block;
+  min-height: 1.5em;
+  padding: 0 6px;
+  border-left: 3px solid transparent;
+}
+
+.ts-diff-line-added {
+  color: #166534;
+  background: rgba(34, 197, 94, .15);
+  border-left-color: #16a34a;
+}
+
+.ts-diff-line-removed {
+  color: #991b1b;
+  background: rgba(239, 68, 68, .15);
+  border-left-color: #dc2626;
+}
+
 .ts-preview-form .ts-actions {
   margin: 2px 0 0;
   justify-content: flex-end;
@@ -1470,10 +1489,18 @@ require_once __DIR__ . '/src/bootstrap.php';
       status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
         + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
         + (data.truncated ? ' The displayed diff is truncated.' : '');
+      var diffLines = dlg.querySelector('[data-diff-lines]');
       var prefixes = { added: '+ ', removed: '- ', same: '  ' };
-      dlg.querySelector('[data-diff-lines]').textContent = (data.lines || []).map(function (line) {
-        return (prefixes[line.type] || '  ') + line.text;
-      }).join('\n');
+      diffLines.replaceChildren();
+      (data.lines || []).forEach(function (line, index) {
+        if (index > 0) {
+          diffLines.appendChild(document.createTextNode('\n'));
+        }
+        var row = document.createElement('span');
+        row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
+        row.textContent = (prefixes[line.type] || '  ') + line.text;
+        diffLines.appendChild(row);
+      });
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
     });

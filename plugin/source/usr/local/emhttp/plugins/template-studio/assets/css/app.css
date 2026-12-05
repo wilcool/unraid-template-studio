@@ -663,6 +663,25 @@
   padding: 10px;
 }
 
+.ts-diff-line {
+  display: block;
+  min-height: 1.5em;
+  padding: 0 6px;
+  border-left: 3px solid transparent;
+}
+
+.ts-diff-line-added {
+  color: #166534;
+  background: rgba(34, 197, 94, .15);
+  border-left-color: #16a34a;
+}
+
+.ts-diff-line-removed {
+  color: #991b1b;
+  background: rgba(239, 68, 68, .15);
+  border-left-color: #dc2626;
+}
+
 .ts-preview-form .ts-actions {
   margin: 2px 0 0;
   justify-content: flex-end;

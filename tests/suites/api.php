@@ -603,6 +603,14 @@ TsTest::ok('the backup list offers comparison', str_contains($editFieldsPage, 'd
     && str_contains($editFieldsPage, '>Compare</button>'));
 TsTest::ok('backup comparison has its own dialog', str_contains($editFieldsPage, 'id="ts-diff-dialog"')
     && str_contains($editFieldsPage, 'data-diff-lines'));
+$diffScript = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
+$diffStyles = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
+TsTest::ok('backup comparison renders typed lines as text nodes', str_contains($diffScript, 'ts-diff-line-')
+    && str_contains($diffScript, 'row.textContent =') && str_contains($diffScript, 'diffLines.appendChild(row)'));
+TsTest::ok('added and removed comparison lines have distinct highlight styles',
+    str_contains($diffStyles, '.ts-diff-line-added') && str_contains($diffStyles, '.ts-diff-line-removed')
+    && str_contains($diffStyles, 'background: rgba(34, 197, 94, .15)')
+    && str_contains($diffStyles, 'background: rgba(239, 68, 68, .15)'));
 TsTest::ok('preview opens in a dialog, not an inline panel', str_contains($editFieldsPage, 'id="ts-preview-dialog"')
     && str_contains($editFieldsPage, 'data-preview-xml') && !str_contains($editFieldsPage, 'id="ts-preview"'));
 // A <form> cannot be nested in another, so the dialog lives in the shell.
