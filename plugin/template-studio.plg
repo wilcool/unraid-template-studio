@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.160732">
+<!ENTITY version    "2026.12.05.155459">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,11 +15,10 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.160732
+### 2026.12.05.155459
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
-- Phase 3: compare backups; import/export versioned JSON template packages.
 - JSON API with CSRF form-field validation and size limits.
 - Diagnostics view retained for environment verification.
 </CHANGES>
@@ -1703,32 +1702,11 @@ require_once __DIR__ . '/src/bootstrap.php';
         if (!form) {
           return;
         }
-        var xmlText = String(reader.result || '');
-        var suggestedName = String(file.name || 'imported.xml');
-        if (/\.json$/i.test(file.name || '')) {
-          var portable;
-          try {
-            portable = JSON.parse(xmlText);
-          } catch (error) {
-            setFlash('That JSON package is not valid JSON.', 'error');
-            importInput.value = '';
-            return;
-          }
-          if (!portable || portable.format !== 'unraid-template-studio/template'
-              || portable.schemaVersion !== 1 || typeof portable.xml !== 'string') {
-            setFlash('That JSON package has an unsupported format or version.', 'error');
-            importInput.value = '';
-            return;
-          }
-          xmlText = portable.xml;
-          suggestedName = typeof portable.filename === 'string' ? portable.filename : 'imported.xml';
-        }
-        form.elements.xml.value = xmlText;
+        form.elements.xml.value = String(reader.result || '');
         // Derive a server-valid filename: one path segment, must start with an
         // alphanumeric, no trailing dot/space, and never cut the .xml suffix.
-        var base = suggestedName
+        var base = String(file.name || 'imported.xml')
           .replace(/\.xml$/i, '')
-          .replace(/\.json$/i, '')
           .replace(/[^A-Za-z0-9._ -]/g, '-');
         base = base.replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '');
         if (!/^[A-Za-z0-9]/.test(base)) {
@@ -2100,11 +2078,6 @@ final class Endpoint
                 JsonResponse::sendXml((string)$data['filename'], (string)$data['xml']);
                 return;
             }
-            if ($action === 'export-json' && isset($data['filename'])) {
-                $filename = (string)$data['filename'];
-                JsonResponse::sendJsonDownload($filename, $data);
-                return;
-            }
             JsonResponse::send(JsonResponse::ok($data, $requestId));
         } catch (TemplateStudioException $e) {
             JsonResponse::send(
@@ -2211,25 +2184,6 @@ final class JsonResponse
         header('X-Content-Type-Options: nosniff');
         echo $xml;
     }
-
-    /** Download a portable JSON envelope containing the exact source XML. */
-    public static function sendJsonDownload(string $filename, array $payload): void
-    {
-        $safe = preg_replace('/[^A-Za-z0-9._ -]/', '_', basename($filename)) ?: 'template.xml';
-        $safe = preg_replace('/\.xml$/i', '', $safe) . '.json';
-        $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
-        if (!is_string($body)) {
-            self::send(self::fail('INTERNAL_ERROR', 'The JSON export could not be encoded.', [], self::requestId()), 500);
-            return;
-        }
-        http_response_code(200);
-        header('Content-Type: application/json; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $safe . '"');
-        header('Content-Length: ' . strlen($body));
-        header('Cache-Control: no-store');
-        header('X-Content-Type-Options: nosniff');
-        echo $body;
-    }
 }
 
 ]]>
@@ -2280,7 +2234,7 @@ final class Router
     public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'export-json', 'validate', 'backups', 'diff', 'activity', 'recoverable',
+        'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted',
     ];
@@ -2312,7 +2266,6 @@ final class Router
             'list'      => $this->listTemplates($input),
             'get'       => $this->getTemplate($input),
             'export'    => $this->exportTemplate($input),
-            'export-json' => $this->exportJson($input),
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
             'diff'      => $this->diffBackup($input),
@@ -2439,19 +2392,6 @@ final class Router
         $entry = $this->catalog->get($this->requireId($input));
         $read  = $this->fs->read($entry['origin'], $entry['filename']);
         return ['filename' => $entry['filename'], 'xml' => $read['bytes']];
-    }
-
-    private function exportJson(array $input): array
-    {
-        $entry = $this->catalog->get($this->requireId($input));
-        $read = $this->fs->read($entry['origin'], $entry['filename']);
-        return [
-            'format' => 'unraid-template-studio/template',
-            'schemaVersion' => 1,
-            'filename' => $entry['filename'],
-            'sha256' => $read['revision'],
-            'xml' => $read['bytes'],
-        ];
     }
 
     private function validateXml(array $input): array
@@ -6810,7 +6750,6 @@ final class PageView
         }
         $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc($name) . '"' . $disabled . '>Duplicate</button>';
         $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
-        $actions .= '<a class="ts-btn" href="' . self::esc(self::exportJsonUrl($id)) . '">JSON</a>';
         if ($writable) {
             $actions .= '<button class="ts-btn" type="button" data-action="delete"'
                 . ' data-id="' . self::esc($id) . '"'
@@ -6920,7 +6859,6 @@ final class PageView
         $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
-        $html .= '<a class="ts-btn" href="' . self::esc(self::exportJsonUrl($id)) . '">JSON</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
 
@@ -7235,8 +7173,8 @@ final class PageView
         }
 
         $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
-            . '<label class="ts-label" for="ts-import">Import an existing XML or JSON package (optional)</label>'
-            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,.json,application/xml,application/json,text/xml">'
+            . '<label class="ts-label" for="ts-import">Import an existing .xml (optional)</label>'
+            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'
             . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
             . 'It is validated on the server first.</p>'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
@@ -7466,11 +7404,6 @@ final class PageView
     private static function exportUrl(string $id): string
     {
         return Config::API_PATH . '?action=export&id=' . rawurlencode($id);
-    }
-
-    private static function exportJsonUrl(string $id): string
-    {
-        return Config::API_PATH . '?action=export-json&id=' . rawurlencode($id);
     }
 
     private static function statusClass(string $status): string

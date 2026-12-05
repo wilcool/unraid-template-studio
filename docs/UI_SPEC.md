@@ -6,10 +6,10 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/JSON/Delete (one style, wrapping as needed), recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
+| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Preview/Duplicate/Download, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
-| New template | `?view=new` | optional `.xml` or versioned JSON package import picker (read locally, then Create), filename + starter XML |
+| New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
 Progressive enhancement: list, summary, activity, XML and the fields form

@@ -41,11 +41,6 @@ final class Endpoint
                 JsonResponse::sendXml((string)$data['filename'], (string)$data['xml']);
                 return;
             }
-            if ($action === 'export-json' && isset($data['filename'])) {
-                $filename = (string)$data['filename'];
-                JsonResponse::sendJsonDownload($filename, $data);
-                return;
-            }
             JsonResponse::send(JsonResponse::ok($data, $requestId));
         } catch (TemplateStudioException $e) {
             JsonResponse::send(

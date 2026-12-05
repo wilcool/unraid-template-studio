@@ -62,7 +62,6 @@ cat <<EOF
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
-- Phase 3: compare backups; import/export versioned JSON template packages.
 - JSON API with CSRF form-field validation and size limits.
 - Diagnostics view retained for environment verification.
 </CHANGES>

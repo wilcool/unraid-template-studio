@@ -40,7 +40,7 @@ final class Router
     public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'export-json', 'validate', 'backups', 'diff', 'activity', 'recoverable',
+        'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted',
     ];
@@ -72,7 +72,6 @@ final class Router
             'list'      => $this->listTemplates($input),
             'get'       => $this->getTemplate($input),
             'export'    => $this->exportTemplate($input),
-            'export-json' => $this->exportJson($input),
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
             'diff'      => $this->diffBackup($input),
@@ -199,19 +198,6 @@ final class Router
         $entry = $this->catalog->get($this->requireId($input));
         $read  = $this->fs->read($entry['origin'], $entry['filename']);
         return ['filename' => $entry['filename'], 'xml' => $read['bytes']];
-    }
-
-    private function exportJson(array $input): array
-    {
-        $entry = $this->catalog->get($this->requireId($input));
-        $read = $this->fs->read($entry['origin'], $entry['filename']);
-        return [
-            'format' => 'unraid-template-studio/template',
-            'schemaVersion' => 1,
-            'filename' => $entry['filename'],
-            'sha256' => $read['revision'],
-            'xml' => $read['bytes'],
-        ];
     }
 
     private function validateXml(array $input): array

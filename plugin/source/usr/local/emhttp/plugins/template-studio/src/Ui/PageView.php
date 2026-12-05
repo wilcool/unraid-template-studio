@@ -310,7 +310,6 @@ final class PageView
         }
         $actions .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc($name) . '"' . $disabled . '>Duplicate</button>';
         $actions .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
-        $actions .= '<a class="ts-btn" href="' . self::esc(self::exportJsonUrl($id)) . '">JSON</a>';
         if ($writable) {
             $actions .= '<button class="ts-btn" type="button" data-action="delete"'
                 . ' data-id="' . self::esc($id) . '"'
@@ -420,7 +419,6 @@ final class PageView
         $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
-        $html .= '<a class="ts-btn" href="' . self::esc(self::exportJsonUrl($id)) . '">JSON</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
 
@@ -735,8 +733,8 @@ final class PageView
         }
 
         $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
-            . '<label class="ts-label" for="ts-import">Import an existing XML or JSON package (optional)</label>'
-            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,.json,application/xml,application/json,text/xml">'
+            . '<label class="ts-label" for="ts-import">Import an existing .xml (optional)</label>'
+            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'
             . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
             . 'It is validated on the server first.</p>'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
@@ -966,11 +964,6 @@ final class PageView
     private static function exportUrl(string $id): string
     {
         return Config::API_PATH . '?action=export&id=' . rawurlencode($id);
-    }
-
-    private static function exportJsonUrl(string $id): string
-    {
-        return Config::API_PATH . '?action=export-json&id=' . rawurlencode($id);
     }
 
     private static function statusClass(string $status): string

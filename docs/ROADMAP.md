@@ -97,7 +97,7 @@ below.
 | --- | --- |
 | Compare a template with one of its backups | done (read-only API + editor dialog) |
 | Compose import with unsupported-construct reporting | not built |
-| JSON import/export | done (versioned, lossless source package) |
+| JSON import/export | not built |
 | Template-to-template diff | not built |
 | Batch operations with per-file outcomes | not built |
 | Advanced validation settings | not built |
@@ -109,8 +109,7 @@ operations - Advanced validation profiles - Backup retention settings
 Acceptance: - Unsupported Compose constructs are reported, not silently
 dropped. - ZIP import rejects traversal attempts. - Batch operations
 provide per-file outcomes. - Diff identifies meaningful changes while
-redacting masked values. JSON packages carry exact source XML, so unknown XML
-nodes, attributes, comments and namespaces survive export and reimport.
+redacting masked values.
 
 ## Phase 4 --- Ecosystem
 
