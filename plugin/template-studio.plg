@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.184308">
+<!ENTITY version    "2026.12.05.204427">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.184308
+### 2026.12.05.204427
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -1526,6 +1526,7 @@ require_once __DIR__ . '/src/bootstrap.php';
       id: button.getAttribute('data-id') || '',
       backup: button.getAttribute('data-backup') || ''
     }, function (data) {
+      dlg.querySelector('[data-diff-title]').textContent = 'Compare with backup';
       var status = dlg.querySelector('[data-diff-status]');
       status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
         + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
@@ -1541,6 +1542,52 @@ require_once __DIR__ . '/src/bootstrap.php';
       });
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
+    });
+  }
+
+  function showTemplateDiff(button) {
+    var dlg = document.getElementById('ts-diff-dialog');
+    var input = document.getElementById('ts-compare-filename');
+    if (!dlg || !input || !input.value.trim()) { setFlash('Enter another template filename.', 'warn'); return; }
+    request('template-diff', { id: button.getAttribute('data-id') || '', otherFilename: input.value.trim() }, function (data) {
+      dlg.querySelector('[data-diff-title]').textContent = 'Compare ' + data.filename + ' with ' + data.otherFilename;
+      renderDiff(dlg, data);
+      dlg.showModal();
+      setFlash('Comparison ready.', 'ok');
+    });
+  }
+
+  function renderDiff(dlg, data) {
+    var status = dlg.querySelector('[data-diff-status]');
+    status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
+      + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
+      + (data.truncated ? ' The displayed diff is truncated.' : '');
+    var diffLines = dlg.querySelector('[data-diff-lines]');
+    var prefixes = { added: '+ ', removed: '- ', same: '  ' };
+    diffLines.replaceChildren();
+    (data.lines || []).forEach(function (line) {
+      var row = document.createElement('span');
+      row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
+      row.textContent = (prefixes[line.type] || '  ') + line.text;
+      diffLines.appendChild(row);
+    });
+  }
+
+  function runAdvancedValidation(button) {
+    request('advanced-validation', { id: button.getAttribute('data-id') || '' }, function (data) {
+      var panel = root.querySelector('[data-advanced-validation]');
+      if (!panel) return;
+      panel.replaceChildren();
+      Object.keys(data.layers || {}).forEach(function (key) {
+        var layer = data.layers[key];
+        var heading = document.createElement('h4'); heading.textContent = layer.name + ' — ' + layer.state;
+        panel.appendChild(heading);
+        (layer.findings || []).forEach(function (finding) {
+          var item = document.createElement('p'); item.className = 'ts-note ts-note-' + (finding.severity === 'error' ? 'error' : 'warn');
+          item.textContent = finding.severity.toUpperCase() + ': ' + finding.message + ' (' + finding.field + ')'; panel.appendChild(item);
+        });
+      });
+      setFlash(data.valid ? 'Advanced validation complete.' : 'Advanced validation found blocking issues.', data.valid ? 'ok' : 'warn');
     });
   }
 
@@ -2069,6 +2116,20 @@ require_once __DIR__ . '/src/bootstrap.php';
       });
       return;
     }
+    if (action === 'validation-settings-save') {
+      var vf = document.getElementById('ts-validation-settings');
+      if (!vf) return;
+      request('validation-settings-save', {
+        xmlSyntax: vf.elements.xmlSyntax.checked ? '1' : '0',
+        schema: vf.elements.schema.checked ? '1' : '0',
+        unraidCompatibility: vf.elements.unraidCompatibility.checked ? '1' : '0',
+        bestPractices: vf.elements.bestPractices.checked ? '1' : '0',
+        bestPracticePolicy: vf.elements.bestPracticePolicy.value
+      }, function () { setFlash('Advanced validation settings saved.', 'success'); });
+      return;
+    }
+    if (action === 'advanced-validation') { runAdvancedValidation(button); return; }
+    if (action === 'template-diff') { showTemplateDiff(button); return; }
 
     if (action === 'save') {
       saveEditor();
@@ -2523,20 +2584,20 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
-        'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock',
+        'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -2569,6 +2630,10 @@ final class Router
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
             'diff'      => $this->diffBackup($input),
+            'template-diff' => $this->diffTemplates($input),
+            'advanced-validation' => $this->advancedValidation($input),
+            'validation-settings' => ['settings' => (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->get()],
+            'validation-settings-save' => $this->saveValidationSettings($input),
             'activity'  => $this->activity($input),
             'recoverable' => $this->recoverable($input),
             'create'    => $this->create($input),
@@ -2781,6 +2846,37 @@ final class Router
             'truncated'=> $diff['truncated'],
             'redacted' => $diff['redacted'],
         ];
+    }
+
+    private function diffTemplates(array $input): array
+    {
+        $id = $this->requireId($input);
+        $filename = $this->requireString($input, 'otherFilename', 72);
+        PathPolicy::assertSafeFilename($filename);
+        $other = $this->catalog->findByFilename($filename);
+        if ($other === null || $other['id'] === $id) throw TemplateStudioException::notFound('The comparison template');
+        $currentRow = $this->catalog->get($id);
+        $diff = (new TemplateDiff())->compare($this->catalog->document($other['id']), $this->catalog->document($id));
+        return ['filename' => $currentRow['filename'], 'otherFilename' => $other['filename'], 'lines' => $diff['lines'], 'added' => $diff['added'], 'removed' => $diff['removed'], 'truncated' => $diff['truncated'], 'redacted' => $diff['redacted']];
+    }
+
+    private function advancedValidation(array $input): array
+    {
+        $opened = $this->catalog->open($this->requireId($input));
+        if ($opened['document'] === null) return ['valid' => false, 'layers' => ['xmlSyntax' => ['name' => 'XML Syntax', 'enabled' => true, 'state' => 'failed', 'findings' => [['layer' => 'xmlSyntax', 'severity' => 'error', 'code' => 'xml-malformed', 'field' => 'xml', 'message' => 'XML could not be parsed.']]]], 'errors' => []];
+        $settings = (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->get();
+        return $this->validator->validateAdvanced($opened['document'], $settings);
+    }
+
+    private function saveValidationSettings(array $input): array
+    {
+        $layers = [];
+        foreach (['xmlSyntax', 'schema', 'unraidCompatibility', 'bestPractices'] as $key) {
+            $value = $input[$key] ?? null;
+            if (!in_array($value, ['0', '1', 0, 1], true)) throw new TemplateStudioException('INVALID_REQUEST', 'Validation layer setting is invalid.', ['reason' => 'validation-settings']);
+            $layers[$key] = (string)$value === '1';
+        }
+        return ['settings' => (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->save(['layers' => $layers, 'bestPracticePolicy' => $input['bestPracticePolicy'] ?? null])];
     }
 
     /**
@@ -3232,7 +3328,7 @@ final class Router
         // that is exactly what save() will do, so the preview cannot promise
         // something the write would refuse.
         $parsed = $this->parser->parseString($xml, $entry['filename']);
-        $result = $this->validator->validate($parsed, $this->profile($input));
+        $result = $this->writer->validationResult($parsed, $this->profile($input));
 
         $current = $this->fs->read($entry['origin'], $entry['filename']);
 
@@ -4833,6 +4929,69 @@ final class TemplateValidator
                 : '',
         ];
     }
+
+    /** Four-layer, value-redacted diagnostics. Rules are conservative and never probe the host. */
+    public function validateAdvanced(TemplateDocument $doc, array $settings): array
+    {
+        $enabled = $settings['layers'] ?? [];
+        $policy = ($settings['bestPracticePolicy'] ?? 'advisory') === 'block' ? 'block' : 'advisory';
+        $layers = [];
+        foreach (['xmlSyntax' => 'XML Syntax', 'schema' => 'Schema', 'unraidCompatibility' => 'Unraid Compatibility', 'bestPractices' => 'Best Practices'] as $key => $name) {
+            $layers[$key] = ['name' => $name, 'enabled' => (bool)($enabled[$key] ?? true), 'findings' => []];
+        }
+        $add = static function (string $layer, string $severity, string $code, string $field, string $message) use (&$layers, $policy): void {
+            if ($layer === 'bestPractices' && $policy === 'block') $severity = 'error';
+            $layers[$layer]['findings'][] = compact('layer', 'severity', 'code', 'field', 'message');
+        };
+        // A document reaching this method has already passed secure XML parsing.
+        if ($layers['xmlSyntax']['enabled']) $add('xmlSyntax', 'ok', 'xml-well-formed', 'xml', 'XML is well formed.');
+        $dom = $doc->dom(); $root = $dom->documentElement;
+        if ($layers['schema']['enabled']) {
+            if (!$root || $root->tagName !== 'Container') $add('schema', 'error', 'container-root-required', 'xml', 'Root element must be Container.');
+            $singletonCounts = [];
+            if ($root) foreach ($root->childNodes as $child) if ($child instanceof \DOMElement && in_array($child->tagName, ['Name', 'Repository', 'Registry', 'Privileged'], true)) $singletonCounts[$child->tagName] = ($singletonCounts[$child->tagName] ?? 0) + 1;
+            foreach ($singletonCounts as $tag => $count) if ($count > 1) $add('schema', 'error', 'duplicate-singleton', strtolower($tag), 'A singleton container element is repeated.');
+        }
+        if ($layers['unraidCompatibility']['enabled']) {
+            $base = $this->validate($doc, self::PROFILE_COMPATIBILITY);
+            foreach ($base['errors'] as $finding) $add('unraidCompatibility', 'error', (string)$finding['code'], (string)($finding['field'] ?? 'container'), (string)$finding['message']);
+            $network = trim((string)($doc->container()['network'] ?? ''));
+            if ($network !== '' && (preg_match('/[\x00-\x20]/', $network) || !preg_match('/^[A-Za-z0-9_.:-]+$/', $network))) $add('unraidCompatibility', 'error', 'network-invalid', 'network', 'Network contains an invalid value.');
+            foreach ($doc->configs() as $entry) {
+                $field = 'config.' . $entry->id;
+                if ($entry->type === 'Port') {
+                    foreach ([$entry->target, $entry->default] as $port) if ($port !== '' && !preg_match('/^\d+(?:-\d+)?$/', $port)) { $add('unraidCompatibility', 'error', 'port-invalid', $field, 'Port must be a number or range.'); break; }
+                }
+                if ($entry->type === 'Path' && $entry->target !== '' && !str_starts_with($entry->target, '/')) $add('unraidCompatibility', 'error', 'container-path-invalid', $field, 'Container path must be absolute.');
+            }
+        }
+        if ($layers['bestPractices']['enabled']) {
+            $configs = $doc->configs(); $seen = [];
+            foreach ($configs as $entry) {
+                $field = 'config.' . $entry->id;
+                if ($entry->type === 'Variable' && $entry->target !== '') {
+                    if (isset($seen['var:' . strtolower($entry->target)])) $add('bestPractices', 'warning', 'duplicate-variable', $field, 'Environment variable is defined more than once.');
+                    $seen['var:' . strtolower($entry->target)] = true;
+                }
+                if ($entry->type === 'Path' && $entry->target !== '') {
+                    if (isset($seen['path:' . $entry->target])) $add('bestPractices', 'warning', 'duplicate-container-path', $field, 'Container path is mapped more than once.');
+                    $seen['path:' . $entry->target] = true;
+                    if (in_array(strtolower($entry->default), ['/','/boot','/etc','/root'], true)) $add('bestPractices', 'warning', 'sensitive-host-path', $field, 'Host path appears to expose a sensitive system location.');
+                }
+                if ($entry->type === 'Port' && $entry->default !== '') {
+                    $key = strtolower($entry->mode) . ':' . $entry->default;
+                    if (isset($seen['port:' . $key])) $add('bestPractices', 'warning', 'duplicate-host-port', $field, 'Host port mapping is duplicated.');
+                    $seen['port:' . $key] = true;
+                }
+            }
+            $container = $doc->container();
+            if (strcasecmp(trim((string)($container['privileged'] ?? '')), 'true') === 0) $add('bestPractices', 'warning', 'privileged-container', 'privileged', 'Privileged mode is enabled.');
+            if (preg_match('/(?:^|:)latest$/i', trim((string)($container['repository'] ?? '')))) $add('bestPractices', 'warning', 'latest-image-tag', 'repository', 'The image uses the mutable latest tag.');
+        }
+        foreach ($layers as $key => $layer) if (!$layer['enabled']) $layers[$key]['state'] = 'disabled'; else $layers[$key]['state'] = 'checked';
+        $errors = []; foreach ($layers as $layer) foreach ($layer['findings'] as $f) if ($f['severity'] === 'error') $errors[] = $f;
+        return ['valid' => $errors === [], 'layers' => $layers, 'errors' => $errors, 'policy' => $policy];
+    }
 }
 
 ]]>
@@ -5781,6 +5940,57 @@ final class FilesystemAdapter
         if (!@unlink($path)) {
             throw new TemplateStudioException('WRITE_FAILED', 'The template file could not be deleted.');
         }
+    }
+
+    /** Read a fixed-name plugin setting without exposing a browser path. */
+    public function readPluginSetting(string $filename, int $maxBytes = 8192): ?string
+    {
+        $path = $this->pluginSettingPath($filename);
+        if (!file_exists($path) && !is_link($path)) {
+            return null;
+        }
+        if (is_link(Config::PLUGIN_DIR) || is_link($path) || !is_file($path)) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-path');
+        }
+        $root = realpath(Config::PLUGIN_DIR);
+        $real = realpath($path);
+        $size = @filesize($path);
+        if ($root === false || $real === false || !PathPolicy::isContainedIn($real, $root) || $size === false || $size > $maxBytes) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The local settings file cannot be read safely.', ['reason' => 'settings']);
+        }
+        $bytes = @file_get_contents($real);
+        if ($bytes === false) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'The local settings file could not be read.');
+        }
+        return $bytes;
+    }
+
+    /** Atomically replace a fixed-name local plugin setting. */
+    public function writePluginSetting(string $filename, string $bytes): void
+    {
+        $path = $this->pluginSettingPath($filename);
+        if (is_link(Config::PLUGIN_DIR)) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-root-symlink');
+        }
+        if (!is_dir(Config::PLUGIN_DIR) && !@mkdir(Config::PLUGIN_DIR, 0755, true) && !is_dir(Config::PLUGIN_DIR)) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The plugin settings directory could not be created.');
+        }
+        if (is_link($path) || is_dir($path)) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-target');
+        }
+        $root = realpath(Config::PLUGIN_DIR);
+        if ($root === false || dirname($path) !== Config::PLUGIN_DIR) {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-containment');
+        }
+        self::writeFileAtomic($path, $bytes);
+    }
+
+    private function pluginSettingPath(string $filename): string
+    {
+        if ($filename !== 'validation-settings.json') {
+            throw TemplateStudioException::pathNotAllowed('plugin-setting-name');
+        }
+        return Config::PLUGIN_DIR . DIRECTORY_SEPARATOR . $filename;
     }
 
     /**
@@ -7477,7 +7687,7 @@ final class TemplateWriter
         }
 
         $doc    = $this->parser->parseString($xml, $filename);
-        $result = $this->validator->validate($doc, $profile);
+        $result = $this->validationResult($doc, $profile);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The template is not valid.', $result);
         }
@@ -7534,7 +7744,7 @@ final class TemplateWriter
             throw TemplateStudioException::revisionConflict();
         }
 
-        $result = $this->validator->validate($doc, $profile);
+        $result = $this->validationResult($doc, $profile);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The template is not valid.', $result);
         }
@@ -7587,6 +7797,19 @@ final class TemplateWriter
             $saved['model'] = $model;
         }
         return $saved;
+    }
+
+    public function validationResult(TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
+    {
+        $result = $this->validator->validate($doc, $profile);
+        $advanced = $this->validator->validateAdvanced($doc, (new ValidationSettingsStore($this->fs))->get());
+        $result['advancedValidation'] = $advanced;
+        foreach ($advanced['layers'] as $layer) foreach ($layer['findings'] as $finding) {
+            if ($finding['severity'] === 'error') $result['errors'][] = $finding;
+            elseif ($finding['severity'] === 'warning') $result['warnings'][] = $finding;
+        }
+        $result['valid'] = $result['valid'] && $advanced['valid'];
+        return $result;
     }
 
     /** @return array{id:string,filename:string,backup:string} */
@@ -7657,7 +7880,7 @@ final class TemplateWriter
             TemplateSerializer::setContainerField($doc, 'Name', $derived);
         }
 
-        $result = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $result = $this->validationResult($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The duplicated template is not valid.', $result);
         }
@@ -7707,7 +7930,7 @@ final class TemplateWriter
 
         $snapshot = $this->backup->read($entry['id'], $backupName);
         $doc      = $this->parser->parseString($snapshot['bytes'], $entry['filename']);
-        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $result   = $this->validationResult($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The backup is not a valid template.', $result);
         }
@@ -7768,7 +7991,7 @@ final class TemplateWriter
 
         $snapshot = $this->backup->read($id, $backupName);
         $doc      = $this->parser->parseString($snapshot['bytes'], $filename);
-        $result   = $this->validator->validate($doc, TemplateValidator::PROFILE_COMPATIBILITY);
+        $result   = $this->validationResult($doc, TemplateValidator::PROFILE_COMPATIBILITY);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The backup is not a valid template.', $result);
         }
@@ -7822,7 +8045,7 @@ final class TemplateWriter
     ): callable {
         return function (string $tempPath) use ($profile, $origin, $filename, $expectedRevision, $mustNotExist, $onValidated): bool {
             $doc = $this->parser->parseFile($tempPath);
-            $result = $this->validator->validate($doc, $profile);
+            $result = $this->validationResult($doc, $profile);
             if (!$result['valid']) {
                 throw new TemplateStudioException('WRITE_FAILED', 'The written template failed validation.', $result);
             }
@@ -7897,6 +8120,88 @@ final class TemplateWriter
         return 'my-' . $base . '.xml';
     }
 
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/ValidationSettingsStore.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\FilesystemAdapter;
+
+/** Local, versioned settings for the optional advanced validation layers. */
+final class ValidationSettingsStore
+{
+    private const FILE = 'validation-settings.json';
+
+    public function __construct(private readonly FilesystemAdapter $fs) {}
+
+    public function get(): array
+    {
+        $defaults = self::defaults();
+        try {
+            $bytes = $this->fs->readPluginSetting(self::FILE);
+        } catch (TemplateStudioException) {
+            return $defaults + ['warning' => 'Advanced validation settings could not be read; defaults are being used.'];
+        }
+        if ($bytes === null) {
+            return $defaults;
+        }
+        $data = json_decode($bytes, true);
+        if (!is_array($data) || ($data['version'] ?? null) !== 1 || !is_array($data['layers'] ?? null)
+            || !in_array($data['bestPracticePolicy'] ?? null, ['advisory', 'block'], true)) {
+            return $defaults + ['warning' => 'Advanced validation settings are invalid; defaults are being used.'];
+        }
+        foreach (array_keys($defaults['layers']) as $layer) {
+            if (!is_bool($data['layers'][$layer] ?? null)) {
+                return $defaults + ['warning' => 'Advanced validation settings are invalid; defaults are being used.'];
+            }
+        }
+        return ['layers' => array_intersect_key($data['layers'], $defaults['layers']), 'bestPracticePolicy' => $data['bestPracticePolicy']];
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'layers' => [
+                'xmlSyntax' => true,
+                'schema' => true,
+                'unraidCompatibility' => true,
+                'bestPractices' => true,
+            ],
+            'bestPracticePolicy' => 'advisory',
+        ];
+    }
+
+    public function save(array $input): array
+    {
+        $policy = $input['bestPracticePolicy'] ?? null;
+        $layers = $input['layers'] ?? null;
+        if (!is_array($layers) || !in_array($policy, ['advisory', 'block'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Advanced validation settings are invalid.', ['reason' => 'validation-settings']);
+        }
+        $normalized = [];
+        foreach (array_keys(self::defaults()['layers']) as $layer) {
+            if (!is_bool($layers[$layer] ?? null)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Each validation layer must be enabled or disabled.', ['reason' => 'validation-settings']);
+            }
+            $normalized[$layer] = $layers[$layer];
+        }
+        $data = ['version' => 1, 'layers' => $normalized, 'bestPracticePolicy' => $policy];
+        $bytes = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if (!is_string($bytes)) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'Advanced validation settings could not be encoded.');
+        }
+        $this->fs->writePluginSetting(self::FILE, $bytes . "\n");
+        return ['layers' => $normalized, 'bestPracticePolicy' => $policy];
+    }
 }
 
 ]]>
@@ -8349,10 +8654,16 @@ final class PageView
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
         $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="advanced-validation" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Advanced validation</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
+        $html .= '<div class="ts-validation" data-advanced-validation aria-live="polite"></div>';
+        $html .= '<h3 class="ts-subtitle">Compare templates</h3><div class="ts-actions">'
+            . '<label class="ts-label" for="ts-compare-filename">Other template filename</label>'
+            . '<input class="ts-input" id="ts-compare-filename" maxlength="72" placeholder="my-other-template.xml">'
+            . '<button class="ts-btn" type="button" data-action="template-diff" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Compare</button></div>';
 
         $html .= '<h3 class="ts-subtitle">Backups</h3>'
             . '<div class="ts-actions"><button class="ts-btn" type="button" data-action="backup-create" data-id="' . self::esc($id) . '"' . $disabled . '>Create backup now</button>'
@@ -8432,6 +8743,18 @@ final class PageView
             . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
             . '</form></section>';
+        $validation = (new \TemplateStudio\Service\ValidationSettingsStore(Factory::filesystem()))->get();
+        $html .= '<section class="ts-section"><h2 class="ts-title">Advanced validation</h2>'
+            . '<p class="ts-muted">Checks XML structure, Unraid compatibility and recommended practices. Best Practices are advisory unless changed to block.</p>'
+            . '<form id="ts-validation-settings" class="ts-editor">';
+        foreach (['xmlSyntax' => 'XML Syntax', 'schema' => 'Schema', 'unraidCompatibility' => 'Unraid Compatibility', 'bestPractices' => 'Best Practices'] as $key => $label) {
+            $checked = !empty($validation['layers'][$key]) ? ' checked' : '';
+            $html .= '<label class="ts-label"><input type="checkbox" name="' . $key . '"' . $checked . $disabled . '> ' . $label . '</label>';
+        }
+        $html .= '<label class="ts-label" for="ts-validation-policy">Best Practices policy</label><select class="ts-input" id="ts-validation-policy" name="bestPracticePolicy"' . $disabled . '>'
+            . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
+            . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
         return $html;
     }
 
@@ -8891,7 +9214,7 @@ final class PageView
     {
         return '<dialog id="ts-diff-dialog" class="ts-dialog ts-dialog-wide">'
             . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
-            . '<h3 class="ts-dialog-title">Compare with backup</h3>'
+            . '<h3 class="ts-dialog-title" data-diff-title>Compare</h3>'
             . '<p class="ts-dialog-body" data-diff-status></p>'
             . '<pre class="ts-preview-xml" data-diff-lines></pre>'
             . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
@@ -9027,6 +9350,7 @@ require_once __DIR__ . '/Service/AuditLog.php';
 require_once __DIR__ . '/Service/RecoveryIndex.php';
 require_once __DIR__ . '/Service/TemplateEditor.php';
 require_once __DIR__ . '/Service/TemplateDiff.php';
+require_once __DIR__ . '/Service/ValidationSettingsStore.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Service/ComposeImporter.php';
 require_once __DIR__ . '/Api/Csrf.php';
