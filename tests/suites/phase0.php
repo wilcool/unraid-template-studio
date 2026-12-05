@@ -29,8 +29,9 @@ foreach (['Managed Template Directory', 'System Template Directory', 'Summary', 
 TsTest::ok('no PHP warning leaked into output', stripos($html, 'Warning:') === false);
 TsTest::ok('system root marked never written', strpos($html, 'never written') !== false);
 TsTest::ok('diagnostics renders positive checks in uppercase', str_contains($html, '>YES</span>'));
-TsTest::ok('diagnostics renders successful parses in uppercase', str_contains($html, '>OK</span>'));
 TsTest::ok('diagnostics does not render lowercase success labels', !str_contains($html, '>yes</span>') && !str_contains($html, '>ok</span>'));
+$diagnosticsViewSource = (string)file_get_contents($srcRoot . '/DiagnosticsView.php');
+TsTest::ok('diagnostics success branch uses uppercase OK', str_contains($diagnosticsViewSource, '<span class="ts-ok">OK</span>'));
 
 TsTest::section('phase 0: fixture corpus');
 

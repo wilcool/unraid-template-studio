@@ -256,6 +256,7 @@ $page = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup);
 TsTest::ok('list page renders', str_contains($page, 'Template Studio'));
 TsTest::ok('list page carries the CSRF token', str_contains($page, 'data-csrf="csrf-test"'));
 TsTest::ok('list page has the search form', str_contains($page, 'name="search"'));
+TsTest::ok('list page no longer shows the Configs column', !str_contains($page, '<th>Configs</th>'));
 TsTest::ok('list page shows origin badges', str_contains($page, 'ts-badge-user'));
 TsTest::ok('list page flags the malformed template', str_contains($page, 'ts-status-bad'));
 TsTest::ok('styles use the cacheable plugin asset URL', str_contains($page, '<link rel="stylesheet" href="/plugins/template-studio/assets/css/app.css?v='));

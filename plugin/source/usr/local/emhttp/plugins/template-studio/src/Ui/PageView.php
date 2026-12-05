@@ -124,7 +124,7 @@ final class PageView
         } else {
             [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
-                . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
+                . '<th>Template</th><th>Origin</th><th>Repository</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
@@ -323,7 +323,6 @@ final class PageView
             . ($badgeSystem . $badgeSource) . '</td>'
             . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc($row['origin']) . '</span></td>'
             . '<td class="ts-mono ts-wrap">' . self::esc((string)$row['repository']) . '</td>'
-            . '<td>' . (int)$row['configCount'] . '</td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
