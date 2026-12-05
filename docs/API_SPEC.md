@@ -102,8 +102,29 @@ first slice.
 XML import is a UI flow (file picker reads locally, then `create` validates
 and writes); no separate upload endpoint exists, so no file ever lands in a
 temporary server directory.
-Not implemented: `POST /export/zip`, `GET/PUT /settings`,
-template-to-template diff and Compose/JSON import/export.
+Not implemented: `POST /export/zip`, settings, template-to-template diff and
+Compose import. JSON template import/export is intentionally out of scope;
+Unraid XML remains the only template format.
+
+### Proposed Phase 3 API contracts (not implemented)
+
+- `POST batch-delete`: `{items:[{id,revision}], confirmed:"1"}`. For each
+  item, verify user-writable origin and revision, create a recoverable backup,
+  then delete. Return per-item outcomes; one failure does not roll back other
+  completed items.
+- `POST batch-category`: `{operation:"replace"|"add", values:[...],
+  items:[{id,revision}]}`. Edit only the documented `<Category>` element using
+  the existing safe writer pipeline, with per-template backups before writes.
+  Values are whitespace-separated category
+  paths such as `MediaApp:Video`; the colon is part of a path, not a delimiter.
+  `add` is idempotent. Return each item's
+  new revision or an error/skip reason.
+- `GET/PUT settings`: validation layer toggles and warning policy, plus backup
+  retention mode and count/day limits. Settings stay local and offline-capable.
+- `POST backup-create` and `POST backup-lock`: create a named snapshot and
+  protect/unprotect a selected version. `backups` includes lock and integrity
+  status. Restore verifies integrity first and never prunes the only
+  recoverable version of a deleted template.
 
 ## 1. General
 

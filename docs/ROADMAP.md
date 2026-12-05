@@ -90,26 +90,100 @@ Acceptance status (2026-12-05):
 Status (2026-12-05): the first vertical slice is implemented: compare a live
 template with a selected backup from the editor. The bounded line diff keeps
 unknown XML visible and redacts Config defaults/text in both snapshots when
-either version contains a masked entry. Remaining Phase 3 work is listed
-below.
+either version contains a masked entry. JSON template import/export is
+cancelled so Unraid XML remains the sole template format. Remaining Phase 3
+work is specified below.
 
 | Feature | Status |
 | --- | --- |
 | Compare a template with one of its backups | done (read-only API + editor dialog) |
 | Compose import with unsupported-construct reporting | not built |
-| JSON import/export | not built |
+| JSON template import/export | cancelled (XML remains the sole template format) |
 | Template-to-template diff | not built |
 | Batch operations with per-file outcomes | not built |
 | Advanced validation settings | not built |
 | Backup retention settings | not built |
 
-Features: - Compose import - JSON import/export - XML diff - Batch
+Features: - Compose import - XML diff - Batch
 operations - Advanced validation profiles - Backup retention settings
 
 Acceptance: - Unsupported Compose constructs are reported, not silently
 dropped. - ZIP import rejects traversal attempts. - Batch operations
 provide per-file outcomes. - Diff identifies meaningful changes while
-redacting masked values.
+redacting masked values. JSON remains out of scope; XML is the sole template
+format.
+
+### Batch operations
+
+The initial batch scope is limited to user templates:
+
+- **Batch delete:** select multiple templates and confirm once. Back up each
+  template before deleting it.
+- **Replace Category labels:** replace each selected template's `<Category>`
+  values with the supplied set.
+- **Add Category labels:** add supplied values to the existing `<Category>`
+  list. Adding an existing value is idempotent.
+
+The XML `<Category>` element remains the source of truth. It contains a
+whitespace-separated list of category paths; a colon is part of a category
+path (for example, `MediaApp:Video`) and must not be used as the token
+separator. Do not invent a separate tag store. Preserve unrelated XML and
+comments. Check writable origin and expected revision per
+file, and return an independent result for every item. Successful items are
+not rolled back when another item fails. Requests contain catalog IDs,
+revisions and category changes, never filesystem paths or template XML.
+
+### Advanced Validation
+
+Report four independently identifiable layers. XML Syntax errors and
+documented Schema violations block writes. Unraid Compatibility errors block
+writes; Best Practices findings are warnings by default.
+
+| Layer | Checks |
+| --- | --- |
+| XML Syntax | Well-formed XML, supported encoding and safe parser settings (XXE and network resolution disabled) |
+| Schema | Root and known-node placement/cardinality, documented element types and value shapes; unknown constructs are preserved and are not rejected solely because they are unknown |
+| Unraid Compatibility | Required template fields, non-empty Name and Repository where required (without online registry lookups), documented Port/Path forms, supported Network values for the target Unraid version |
+| Best Practices | Duplicate host ports, duplicate container paths, duplicate environment-variable names, invalid Network values, missing important configuration, privileged mode, `latest` image tags and path-permission concerns |
+
+For Port entries, validate provided port values and ranges. For Path entries,
+check required mapping fields and container-path shape. Do not test host-path
+existence or permissions; report only safe, explainable heuristics.
+
+Each finding includes layer, severity, code and affected field; messages never
+include secret values. Back rules with verified Unraid documentation and
+fixtures. Detect duplicate host ports with protocol-aware comparisons.
+Path-permission findings are advisory heuristics only: never probe arbitrary host
+paths, change permissions or access Docker. Initial settings may toggle layers
+and warning policy. User-authored rules are deferred to a later phase.
+
+### Backup Retention
+
+Support count, age, mixed and keep-forever policies, plus a manual protection
+lock for important versions. Proposed defaults are 20 versions and 30 days.
+Persist lock metadata separately from immutable backup XML and keep settings
+local; no database or background service is introduced.
+Mixed retention keeps a backup if it is among the newest N **or** is within D
+days; prune only when it is outside both windows. Keep-forever disables
+automatic pruning. Locked backups are never automatically deleted.
+
+Retain automatic backup before every overwrite, delete and restore. Add manual
+backup creation, history viewing, restore of a chosen version, automatic
+pruning and integrity verification. Verify hashes before restore and surface
+corruption instead of silently using it. Never delete the only recoverable
+backup for a deleted template; explain when this invariant prevents cleanup.
+Removing a locked backup or purging its template requires a separate explicit
+user action.
+
+### Remaining acceptance criteria
+
+- Unsupported Compose constructs are reported, not silently dropped.
+- Batch results identify changed, failed and skipped templates with a reason;
+  stale revisions leave that template untouched.
+- Validation displays the four layers separately and distinguishes blocking
+  errors from advisory warnings.
+- Automatic pruning respects locks and the unique-recovery invariant; restore
+  verifies backup integrity before writing.
 
 ## Phase 4 --- Ecosystem
 
