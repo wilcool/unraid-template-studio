@@ -129,6 +129,38 @@ TsTest::ok(
 $bom = $parser->parseString("\xEF\xBB\xBF" . '<?xml version="1.0"?><Container version="2"><Name>b</Name></Container>');
 TsTest::eq('UTF-8 BOM tolerated', 'b', $bom->container()['name']);
 
+// Unraid users label templates in their own language, so CJK names, full-width
+// punctuation and emoji have to survive a save. A serializer that turned them
+// into character references would still parse, but it would rewrite the file
+// the user diffed in Git and change what Docker Manager shows.
+$unicode = $parseable['non-ascii-unicode.xml'] ?? null;
+TsTest::eq('non-ASCII container name survives parsing', '我的笔记 · 中文容器', $unicode?->container()['name'] ?? '');
+
+$unicodeXml = $unicode === null ? '' : TemplateSerializer::toXml($unicode);
+TsTest::ok(
+    'non-ASCII text is written literally, not as character references',
+    str_contains($unicodeXml, '我的笔记 · 中文容器') && !str_contains($unicodeXml, '&#25105;')
+);
+TsTest::ok('an emoji in Overview survives serialization', str_contains($unicodeXml, '🚀'));
+TsTest::ok(
+    'a multi-line description keeps both lines',
+    str_contains($unicodeXml, '第一行') && str_contains($unicodeXml, '第二行')
+);
+
+$unicodeAgain = $unicode === null ? null : $parser->parseString($unicodeXml, 'non-ascii-unicode.xml');
+$unicodeConfigs = $unicodeAgain === null
+    ? []
+    : array_map(static fn($entry): array => [$entry->name, $entry->default], $unicodeAgain->configs());
+TsTest::eq(
+    'non-ASCII Config names and defaults round-trip unchanged',
+    [['数据目录', '/mnt/user/数据'], ['语言', 'zh_CN.UTF-8'], ['口令', '']],
+    $unicodeConfigs
+);
+TsTest::ok(
+    'the escaped ampersand in a non-ASCII overview is not double-escaped',
+    $unicodeAgain !== null && str_contains((string)$unicodeAgain->container()['overview'], '中文概览：包含 & 转义符号')
+);
+
 $xxe = $parseable['xxe-probe.xml'];
 foreach ($xxe->configs() as $entry) {
     TsTest::ok('XXE payload not expanded into model', !str_contains($entry->value, 'root:'));

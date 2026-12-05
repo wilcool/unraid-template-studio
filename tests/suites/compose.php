@@ -43,3 +43,17 @@ TsTest::ok('unsupported flow YAML rejected', $flow['errors'] !== []);
 $unsafe = $importer->preview("services:\n  app:\n    image: 'x</Repository><Injected>yes</Injected>'\n", 'sample');
 TsTest::ok('XML special characters are escaped', str_contains($unsafe['services'][0]['xml'], '&lt;/Repository&gt;'));
 
+// Interpolation is the one Compose feature that cannot be resolved offline:
+// .env files and the host shell are not read, so "$" expressions are carried
+// through literally and the user is told. Guessing a value would silently
+// change what the container runs.
+$interpolated = $importer->preview(
+    "services:\n  app:\n    image: \"\${REGISTRY}/app:latest\"\n    environment:\n      - API_URL=https://\${HOST}:8080/v1\n",
+    'sample'
+);
+$codes = array_column($interpolated['services'][0]['warnings'], 'code');
+TsTest::eq('image interpolation is reported twice (image and env value)', 2, count(array_keys($codes, 'interpolation-not-resolved', true)));
+TsTest::ok('an interpolated image is kept literal, not guessed', str_contains($interpolated['services'][0]['xml'], '${REGISTRY}/app:latest'));
+TsTest::ok('an interpolated env value stays literal', str_contains($interpolated['services'][0]['xml'], 'https://${HOST}:8080/v1'));
+TsTest::ok('a template with unresolved interpolation is still convertible', $interpolated['services'][0]['canCreate']);
+

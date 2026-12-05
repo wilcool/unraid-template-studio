@@ -18,6 +18,7 @@ verbatim from public template repositories and contains no secrets.
 | `unknown-elements-attributes.xml` | Vendor elements (`Beta`, `PrivilegedReq`, `ExtraParams`, `Shell`, `GitHub`, `ReadMe`, `Donate*`, `Date`, `Changes`) and an unknown `Custom` attribute |
 | `comments-namespaces.xml` | Comments, CDATA, processing instruction, entity references, `&#13;`, foreign namespace |
 | `empty-template.xml` | Empty `Name`/`Repository`, self-closing `Config` |
+| `non-ascii-unicode.xml` | CJK name, full-width punctuation, emoji, an escaped `&` and a multi-line `Description`; guards literal UTF-8 output (no character references) through a save |
 | `large-500-configs.xml` | 500 Config entries (~80 KB) for performance and UI-freeze testing |
 | `malformed-unclosed.xml` | Unclosed element; must be rejected, never written |
 | `xxe-probe.xml` | Local-file external entity; must not resolve (`/etc/passwd` contents must never appear) |

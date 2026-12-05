@@ -143,7 +143,7 @@ they differ slightly from a local run.
 
 | Suite | Where it ran | Latest result |
 | --- | --- | --- |
-| `tests/run.php` | local, PHP 8.4.1 | **672 assertions, 0 failures** |
+| `tests/run.php` | local, PHP 8.4.1 | **689 assertions, 0 failures** |
 | `tests/run.php` | on the 7.4.1 server | 638 assertions, 0 failures (2026-12-05) |
 | `ts-devtest`, `ts-webgui`, `ts-webgui-json`, `ts-csrf`, `ts-phase2` | on the 7.4.1 server | 169 assertions, 0 failures (2026-12-05) |
 

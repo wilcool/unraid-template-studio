@@ -94,6 +94,14 @@ $created = $router->handle('POST', 'create', ['filename' => 'xss.xml', 'xml' => 
 TsTest::ok('create returns a user id', str_starts_with((string)$created['id'], 'u-'));
 TsTest::ok('created file exists', $fs->exists('user', 'xss.xml'));
 
+// A taken filename is an error, never a silent overwrite: plain create has no
+// revision to check and no backup has been taken yet (AGENTS rules 8 and 9).
+TsTest::throwsCode(
+    'create refuses a filename that already exists',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'create', ['filename' => 'xss.xml', 'xml' => $xssXml])
+);
+
 $get = $router->handle('GET', 'get', ['id' => $created['id']]);
 TsTest::eq('get returns the model name', '<script>alert(1)</script>', $get['model']['container']['name']);
 TsTest::eq('get includes validation', true, $get['validation']['valid']);
@@ -211,6 +219,21 @@ TsTest::throwsCode(
 $dup = $router->handle('POST', 'duplicate', ['id' => $created['id'], 'name' => 'copy name']);
 TsTest::ok('duplicate creates a user template', $fs->exists('user', (string)$dup['filename']));
 TsTest::eq('duplicate applies the new name', 'copy name', $router->handle('GET', 'get', ['id' => $dup['id']])['model']['container']['name']);
+
+// Duplicating twice under the same name targets the same filename, so the
+// writer allocates a free one (…-2.xml) instead of overwriting the first copy.
+// Create is the opposite: an explicit filename that is taken is an error.
+$dupAgain = $router->handle('POST', 'duplicate', ['id' => $created['id'], 'name' => 'copy name']);
+TsTest::ok('the second duplicate gets its own filename', $dupAgain['filename'] !== $dup['filename']);
+TsTest::ok(
+    'both copies exist on disk',
+    $fs->exists('user', (string)$dup['filename']) && $fs->exists('user', (string)$dupAgain['filename'])
+);
+TsTest::eq(
+    'the first duplicate is not overwritten',
+    'copy name',
+    $router->handle('GET', 'get', ['id' => $dup['id']])['model']['container']['name']
+);
 
 // A duplicate without an explicit name re-derives the container name from the
 // new filename (dropping .xml and the my- convention), so my-<x>-copy.xml no

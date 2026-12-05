@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Container version="2">
+  <Name>我的笔记 · 中文容器</Name>
+  <Repository>example/notes:latest</Repository>
+  <Network>bridge</Network>
+  <Overview>中文概览：包含 &amp; 转义符号、全角标点，以及 emoji 🚀 与制表符前一字节的多字节字符。</Overview>
+  <Description>描述中的换行与缩进必须保持语义：第一行
+第二行</Description>
+  <WebUI>http://[IP]:[PORT:8080]</WebUI>
+  <Config Name="数据目录" Target="/data" Default="/mnt/user/数据" Mode="rw" Description="含中文的路径值。" Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="语言" Target="LANG" Default="zh_CN.UTF-8" Mode="" Description="编码类变量。" Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="口令" Target="PASSWORD" Default="" Mode="" Description="掩码值不写入日志。" Type="Variable" Display="advanced" Required="false" Mask="true"/>
+</Container>
