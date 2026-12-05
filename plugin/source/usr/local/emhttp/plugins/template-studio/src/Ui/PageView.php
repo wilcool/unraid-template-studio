@@ -417,7 +417,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
@@ -602,7 +602,7 @@ final class PageView
 
         $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
             . '<div class="ts-actions">'
-            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
+            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview fields</button>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
             . '<span class="ts-muted">Preview opens the XML Apply would write, without saving. Apply goes through the same backup and revision checks as the XML editor.</span>'
             . '</div>'

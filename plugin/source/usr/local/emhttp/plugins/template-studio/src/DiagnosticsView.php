@@ -40,10 +40,10 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <tr><th>Check</th><th>Result</th></tr>
     <tr><td>Unraid version</td><td><?= h($unraid) ?></td></tr>
     <tr><td>PHP version</td><td><?= h($php) ?></td></tr>
-    <tr><td>DOM extension</td><td><?= $exts['dom'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>DOM extension</td><td><?= $exts['dom'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
     <tr><td>libxml version</td><td><?= h((string)$exts['libxml_version']) ?></td></tr>
-    <tr><td>Zip extension (Phase 3)</td><td><?= $exts['zip'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-warn">no</span>' ?></td></tr>
-    <tr><td>JSON extension</td><td><?= $exts['json'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>Zip extension (Phase 3)</td><td><?= $exts['zip'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-warn">NO</span>' ?></td></tr>
+    <tr><td>JSON extension</td><td><?= $exts['json'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
   </table>
 </div>
 
@@ -52,10 +52,10 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
   <table class="ts-table">
     <tr><th>Property</th><th>Value</th></tr>
     <tr><td>Path</td><td><?= h($userRoot['path']) ?></td></tr>
-    <tr><td>Exists</td><td><?= $userRoot['exists'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-warn">no (created on first use)</span>' ?></td></tr>
-    <tr><td>Readable</td><td><?= $userRoot['readable'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">no</span>' ?></td></tr>
-    <tr><td>Writable</td><td><?= $userRoot['writable_fs'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">no</span>' ?></td></tr>
-    <tr><td>Write allowed by policy</td><td><span class="ts-ok">yes</span></td></tr>
+    <tr><td>Exists</td><td><?= $userRoot['exists'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-warn">NO (created on first use)</span>' ?></td></tr>
+    <tr><td>Readable</td><td><?= $userRoot['readable'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>Writable</td><td><?= $userRoot['writable_fs'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>Write allowed by policy</td><td><span class="ts-ok">YES</span></td></tr>
     <tr><td>Templates found</td><td><?= count($userRows) ?></td></tr>
   </table>
   <?php if (count($userRows) > 0): ?>
@@ -64,7 +64,7 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <?php foreach ($userRows as $r): ?>
     <tr>
       <td><?= h($r['file']) ?></td>
-      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">ok</span>' : '<span class="ts-bad">' . h($r['parse']) . '</span>' ?></td>
+      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">OK</span>' : '<span class="ts-bad">' . h(strtoupper($r['parse'])) . '</span>' ?></td>
       <td><?= h($r['root'] ?? '') ?></td>
       <td><?= (int)$r['configs'] ?></td>
       <td><?= (int)$r['unknown_nodes'] ?></td>
@@ -79,8 +79,8 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
   <table class="ts-table">
     <tr><th>Property</th><th>Value</th></tr>
     <tr><td>Path</td><td><?= h($systemRoot['path']) ?></td></tr>
-    <tr><td>Exists</td><td><?= $systemRoot['exists'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-warn">no (dockerMan templates not downloaded)</span>' ?></td></tr>
-    <tr><td>Readable</td><td><?= $systemRoot['readable'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">no</span>' ?></td></tr>
+    <tr><td>Exists</td><td><?= $systemRoot['exists'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-warn">NO (dockerMan templates not downloaded)</span>' ?></td></tr>
+    <tr><td>Readable</td><td><?= $systemRoot['readable'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
     <tr><td>Write allowed by policy</td><td><span class="ts-bad">no — never written</span></td></tr>
     <tr><td>Templates found</td><td><?= count($systemRows) ?></td></tr>
     <?php if ($dupes > 0): ?>
@@ -93,7 +93,7 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <?php foreach ($systemRows as $r): ?>
     <tr>
       <td><?= h($r['file']) ?></td>
-      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">ok</span>' : '<span class="ts-bad">' . h($r['parse']) . '</span>' ?></td>
+      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">OK</span>' : '<span class="ts-bad">' . h(strtoupper($r['parse'])) . '</span>' ?></td>
       <td><?= h($r['root'] ?? '') ?></td>
       <td><?= (int)$r['configs'] ?></td>
       <td><?= (int)$r['unknown_nodes'] ?></td>

@@ -508,6 +508,21 @@ TsTest::ok('preview reports the result as valid', ($preview['valid'] ?? null) ==
 TsTest::eq('preview wrote nothing to flash', $beforePreview, (string)file_get_contents($user . '/api-fields.xml'));
 TsTest::eq('preview created no backup', $backupsBefore, count($backup->list($fieldsId)));
 
+$existingConfig = $router->handle('GET', 'get', ['id' => $fieldsId])['model']['configs'][0] ?? null;
+TsTest::ok('preview fixture has an existing Config entry', is_array($existingConfig));
+if (is_array($existingConfig)) {
+    $configPreview = $router->handle('POST', 'preview', [
+        'id' => $fieldsId,
+        'fields' => json_encode(['attributes' => [[
+            'id' => $existingConfig['id'],
+            'attributes' => ['Target' => '/preview-target'],
+        ]]]),
+    ]);
+    TsTest::ok('preview includes changed existing Config attributes', str_contains((string)$configPreview['xml'], 'Target="/preview-target"'));
+    TsTest::ok('existing Config attribute preview is marked changed', ($configPreview['changed'] ?? null) === true);
+    TsTest::eq('existing Config preview remains a dry run', $beforePreview, (string)file_get_contents($user . '/api-fields.xml'));
+}
+
 $unchanged = $router->handle('POST', 'preview', ['id' => $fieldsId, 'fields' => json_encode([])]);
 TsTest::ok('an empty change set is reported as unchanged', ($unchanged['changed'] ?? null) === false);
 
@@ -543,7 +558,9 @@ TsTest::ok('the field editor carries config ids for editing', str_contains($edit
 // what the user edited, so untouched attributes are never rewritten.
 TsTest::ok('every container field records its original value', substr_count($editFieldsPage, 'data-original=') >= 12);
 TsTest::ok('the field editor offers ordering and preview', str_contains($editFieldsPage, 'data-move="up"')
-    && str_contains($editFieldsPage, 'data-action="preview"'));
+    && str_contains($editFieldsPage, 'data-action="preview"')
+    && str_contains($editFieldsPage, '>Preview fields</button>')
+    && str_contains($editFieldsPage, '>Preview source XML</button>'));
 TsTest::ok('the field editor provides disabled undo and redo controls', str_contains($editFieldsPage, 'data-action="undo-fields" disabled')
     && str_contains($editFieldsPage, 'data-action="redo-fields" disabled'));
 TsTest::ok('type-specific controls retain their hidden values in the form', str_contains($editFieldsPage, 'data-visible-types="Path,Port,Device"')
