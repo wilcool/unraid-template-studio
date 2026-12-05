@@ -554,10 +554,7 @@
       var diffLines = dlg.querySelector('[data-diff-lines]');
       var prefixes = { added: '+ ', removed: '- ', same: '  ' };
       diffLines.replaceChildren();
-      (data.lines || []).forEach(function (line, index) {
-        if (index > 0) {
-          diffLines.appendChild(document.createTextNode('\n'));
-        }
+      (data.lines || []).forEach(function (line) {
         var row = document.createElement('span');
         row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
         row.textContent = (prefixes[line.type] || '  ') + line.text;

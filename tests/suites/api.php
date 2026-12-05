@@ -606,7 +606,8 @@ TsTest::ok('backup comparison has its own dialog', str_contains($editFieldsPage,
 $diffScript = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
 $diffStyles = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
 TsTest::ok('backup comparison renders typed lines as text nodes', str_contains($diffScript, 'ts-diff-line-')
-    && str_contains($diffScript, 'row.textContent =') && str_contains($diffScript, 'diffLines.appendChild(row)'));
+    && str_contains($diffScript, 'row.textContent =') && str_contains($diffScript, 'diffLines.appendChild(row)')
+    && !str_contains($diffScript, "createTextNode('\\n')"));
 TsTest::ok('added and removed comparison lines have distinct highlight styles',
     str_contains($diffStyles, '.ts-diff-line-added') && str_contains($diffStyles, '.ts-diff-line-removed')
     && str_contains($diffStyles, 'background: rgba(34, 197, 94, .15)')
