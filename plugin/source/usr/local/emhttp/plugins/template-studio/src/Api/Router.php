@@ -30,19 +30,19 @@ use TemplateStudio\Service\TemplateWriter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
-        'deletebackup', 'purgedeleted',
+        'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -86,6 +86,8 @@ final class Router
             'preview'   => $this->previewFields($input),
             'deletebackup' => $this->deleteBackup($input),
             'purgedeleted' => $this->purgeDeleted($input),
+            'batch-delete' => $this->batchDelete($input),
+            'batch-category' => $this->batchCategory($input),
         };
     }
 
@@ -345,6 +347,168 @@ final class Router
      * makes it restorable), the name must pass PathPolicy, and the caller has
      * to confirm. No revision is needed — the template file is not touched.
      */
+    private function batchDelete(array $input): array
+    {
+        if (!in_array($this->optionalString($input, 'confirmed'), ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Batch deletion requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+
+        $results = [];
+        foreach ($this->batchItems($input) as $item) {
+            $id = $item['id'];
+            $entry = null;
+            try {
+                $entry = $this->catalog->get($id);
+                $deleted = $this->writer->delete($id, $item['revision']);
+                $results[] = [
+                    'id' => $id,
+                    'filename' => $deleted['filename'],
+                    'ok' => true,
+                    'backup' => $deleted['backup'],
+                ];
+            } catch (TemplateStudioException $e) {
+                $results[] = [
+                    'id' => $id,
+                    'filename' => $entry['filename'] ?? '',
+                    'ok' => false,
+                    'code' => $e->errorCode,
+                    'message' => $e->getMessage(),
+                ];
+            } catch (\Throwable) {
+                $results[] = [
+                    'id' => $id,
+                    'filename' => $entry['filename'] ?? '',
+                    'ok' => false,
+                    'code' => 'INTERNAL_ERROR',
+                    'message' => 'The template could not be deleted.',
+                ];
+            }
+        }
+
+        return $this->batchSummary($results);
+    }
+
+    private function batchCategory(array $input): array
+    {
+        $operation = $this->requireString($input, 'operation', 16);
+        if (!in_array($operation, ['replace', 'add'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Category operation must be replace or add.', ['reason' => 'operation']);
+        }
+        $values = $this->batchCategoryValues($input);
+        $results = [];
+
+        foreach ($this->batchItems($input) as $item) {
+            $id = $item['id'];
+            $entry = null;
+            try {
+                $entry = $this->catalog->get($id);
+                if (!$this->fs->isWritableOrigin($entry['origin'])) {
+                    throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only.');
+                }
+                $doc = $this->catalog->document($id);
+                $existing = preg_split('/\s+/u', trim((string)($doc->container()['category'] ?? '')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+                $categories = $operation === 'add'
+                    ? array_values(array_unique(array_merge($existing, $values)))
+                    : $values;
+                (new TemplateEditor())->applyDocument($doc, [
+                    'container' => ['Category' => implode(' ', $categories)],
+                ]);
+                $saved = $this->writer->saveDocument(
+                    $id,
+                    $item['revision'],
+                    $doc,
+                    TemplateValidator::PROFILE_COMPATIBILITY
+                );
+                $results[] = [
+                    'id' => $id,
+                    'filename' => $saved['filename'],
+                    'ok' => true,
+                    'revision' => $saved['revision'],
+                    'backup' => $saved['backup'],
+                    'category' => implode(' ', $categories),
+                ];
+            } catch (TemplateStudioException $e) {
+                $results[] = [
+                    'id' => $id,
+                    'filename' => $entry['filename'] ?? '',
+                    'ok' => false,
+                    'code' => $e->errorCode,
+                    'message' => $e->getMessage(),
+                ];
+            } catch (\Throwable) {
+                $results[] = [
+                    'id' => $id,
+                    'filename' => $entry['filename'] ?? '',
+                    'ok' => false,
+                    'code' => 'INTERNAL_ERROR',
+                    'message' => 'The template categories could not be updated.',
+                ];
+            }
+        }
+
+        return $this->batchSummary($results);
+    }
+
+    /** @return list<array{id:string,revision:string}> */
+    private function batchItems(array $input): array
+    {
+        $raw = $this->requireString($input, 'items', 65536);
+        $items = json_decode($raw, true);
+        if (!is_array($items) || !array_is_list($items) || $items === [] || count($items) > 50) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Select between 1 and 50 templates.', ['reason' => 'items']);
+        }
+
+        $normalized = [];
+        $seen = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || array_diff(array_keys($item), ['id', 'revision']) !== []) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Each selected template needs an id and revision.', ['reason' => 'items']);
+            }
+            $id = $this->requireId($item);
+            if (isset($seen[$id])) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'A template may appear only once in a batch.', ['reason' => 'duplicate-id']);
+            }
+            $seen[$id] = true;
+            $normalized[] = ['id' => $id, 'revision' => $this->requireRevision($item)];
+        }
+        return $normalized;
+    }
+
+    /** @return list<string> */
+    private function batchCategoryValues(array $input): array
+    {
+        $raw = $this->requireString($input, 'values', 8192);
+        $values = json_decode($raw, true);
+        if (!is_array($values) || !array_is_list($values) || count($values) > 30) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Category values must be a list of at most 30 items.', ['reason' => 'values']);
+        }
+        $normalized = [];
+        foreach ($values as $value) {
+            if (!is_string($value)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Each category value must be text.', ['reason' => 'values']);
+            }
+            $value = trim($value);
+            if ($value === '' || strlen($value) > 120 || preg_match('/^[^\s\x00-\x1F\x7F<>]+$/u', $value) !== 1) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Category values must be non-empty single tokens.', ['reason' => 'values']);
+            }
+            $normalized[] = $value;
+        }
+        return array_values(array_unique($normalized));
+    }
+
+    private function batchSummary(array $results): array
+    {
+        $succeeded = count(array_filter($results, static fn(array $result): bool => $result['ok']));
+        return [
+            'results' => $results,
+            'counts' => [
+                'total' => count($results),
+                'succeeded' => $succeeded,
+                'failed' => count($results) - $succeeded,
+            ],
+        ];
+    }
+
     private function deleteBackup(array $input): array
     {
         $id        = $this->requireId($input);

@@ -22,7 +22,15 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
-  `deletebackup`, `purgedeleted` (`POST` only).
+  `deletebackup`, `purgedeleted`, `batch-delete`, `batch-category` (`POST` only).
+- `batch-delete` and `batch-category` take an `items` JSON list of catalog
+  IDs and expected revisions (maximum 50). Delete also requires
+  `confirmed:"1"`; each file is backed up before deletion. Category edits take
+  `operation` (`add` or `replace`) and a JSON `values` list (at most 30
+  single-token paths, 120 bytes each). Values are
+  whitespace-separated Category paths such as `MediaApp:Video`; `add` is
+  idempotent. Both actions return per-item outcomes and do not roll back
+  successful items when another item fails.
 - Extra: `validate` (`POST`, returns validation plus the indented `xml`,
   instead of saving) and `preview` (`POST`, returns the XML `apply` would
   write, plus its validation, without writing or backing up).
@@ -108,17 +116,6 @@ Unraid XML remains the only template format.
 
 ### Proposed Phase 3 API contracts (not implemented)
 
-- `POST batch-delete`: `{items:[{id,revision}], confirmed:"1"}`. For each
-  item, verify user-writable origin and revision, create a recoverable backup,
-  then delete. Return per-item outcomes; one failure does not roll back other
-  completed items.
-- `POST batch-category`: `{operation:"replace"|"add", values:[...],
-  items:[{id,revision}]}`. Edit only the documented `<Category>` element using
-  the existing safe writer pipeline, with per-template backups before writes.
-  Values are whitespace-separated category
-  paths such as `MediaApp:Video`; the colon is part of a path, not a delimiter.
-  `add` is idempotent. Return each item's
-  new revision or an error/skip reason.
 - `GET/PUT settings`: validation layer toggles and warning policy, plus backup
   retention mode and count/day limits. Settings stay local and offline-capable.
 - `POST backup-create` and `POST backup-lock`: create a named snapshot and

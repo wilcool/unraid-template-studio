@@ -102,6 +102,53 @@ TsTest::eq('get lists backups (none yet)', 0, count($get['backups']));
 $export = $router->handle('GET', 'export', ['id' => $created['id']]);
 TsTest::eq('export is byte-exact source', hash_file('sha256', $user . '/xss.xml'), hash('sha256', (string)$export['xml']));
 
+$batchXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>batch-a</Name><Repository>example/batch</Repository><Network>bridge</Network>'
+    . '<Category>Tools: MediaApp:Video</Category><VendorNote keep="yes">preserve</VendorNote></Container>';
+$batchA = $router->handle('POST', 'create', ['filename' => 'batch-a.xml', 'xml' => $batchXml]);
+$batchXmlB = str_replace('<Name>batch-a</Name>', '<Name>batch-b</Name>', $batchXml);
+$batchB = $router->handle('POST', 'create', ['filename' => 'batch-b.xml', 'xml' => $batchXmlB]);
+$batchItems = [
+    ['id' => $batchA['id'], 'revision' => $batchA['revision']],
+    ['id' => $batchB['id'], 'revision' => $batchB['revision']],
+];
+$batchAdded = $router->handle('POST', 'batch-category', [
+    'operation' => 'add',
+    'values' => json_encode(['Tools:', 'Utilities:']),
+    'items' => json_encode($batchItems),
+]);
+TsTest::eq('batch category add updates each selected template', 2, $batchAdded['counts']['succeeded']);
+TsTest::eq('batch category add is idempotent for existing values', 'Tools: MediaApp:Video Utilities:', $batchAdded['results'][0]['category']);
+TsTest::ok('batch category edits keep unknown XML nodes', str_contains((string)file_get_contents($user . '/batch-a.xml'), '<VendorNote keep="yes">preserve</VendorNote>'));
+$staleItems = [
+    ['id' => $batchA['id'], 'revision' => str_repeat('a', 64)],
+    ['id' => $batchB['id'], 'revision' => $batchAdded['results'][1]['revision']],
+];
+$batchReplace = $router->handle('POST', 'batch-category', [
+    'operation' => 'replace',
+    'values' => json_encode(['Productivity:', 'Tools:']),
+    'items' => json_encode($staleItems),
+]);
+TsTest::eq('batch reports stale template as a per-item failure', 'REVISION_CONFLICT', $batchReplace['results'][0]['code']);
+TsTest::eq('batch continues after a stale item', 1, $batchReplace['counts']['succeeded']);
+TsTest::eq('batch replace writes the selected XML Category values', 'Productivity: Tools:', $batchReplace['results'][1]['category']);
+$batchDelete = $router->handle('POST', 'batch-delete', [
+    'confirmed' => '1',
+    'items' => json_encode([['id' => $batchA['id'], 'revision' => $batchAdded['results'][0]['revision']]]),
+]);
+TsTest::ok('batch delete removes the selected user template', !$fs->exists('user', 'batch-a.xml'));
+TsTest::ok('batch delete creates a recoverable backup', isset($batchDelete['results'][0]['backup'])
+    && count($backup->list($batchA['id'])) === 2);
+TsTest::throwsCode('batch delete requires explicit confirmation', 'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'batch-delete', ['items' => json_encode($batchItems)]));
+TsTest::throwsCode('batch category rejects whitespace inside a tag path', 'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'batch-category', [
+        'operation' => 'add', 'values' => json_encode(['not one token']),
+        'items' => json_encode([['id' => $batchB['id'], 'revision' => $batchReplace['results'][1]['revision']]]),
+    ]));
+TsTest::throwsCode('batch actions require POST', 'INVALID_REQUEST',
+    fn() => $router->handle('GET', 'batch-category', []));
+
 TsTest::throwsCode(
     'create requires POST',
     'INVALID_REQUEST',
@@ -230,6 +277,11 @@ TsTest::section('api: system templates are read-only');
 $sysId = TemplateCatalog::idFor('system', 'sys.xml');
 $sysGet = $router->handle('GET', 'get', ['id' => $sysId]);
 TsTest::ok('system template is readable', $sysGet['template']['origin'] === 'system');
+TsTest::eq('batch category refuses read-only system templates', 'FORBIDDEN',
+    $router->handle('POST', 'batch-category', [
+        'operation' => 'add', 'values' => json_encode(['Tools:']),
+        'items' => json_encode([['id' => $sysId, 'revision' => $sysGet['template']['revision']]]),
+    ])['results'][0]['code']);
 TsTest::throwsCode(
     'system template cannot be saved',
     'FORBIDDEN',
@@ -257,6 +309,10 @@ TsTest::ok('list page renders', str_contains($page, 'Template Studio'));
 TsTest::ok('list page carries the CSRF token', str_contains($page, 'data-csrf="csrf-test"'));
 TsTest::ok('list page has the search form', str_contains($page, 'name="search"'));
 TsTest::ok('list page no longer shows the Configs column', !str_contains($page, '<th>Configs</th>'));
+TsTest::ok('list page renders user-template batch controls', str_contains($page, 'data-batch-item')
+    && str_contains($page, 'data-action="batch-delete"')
+    && str_contains($page, 'data-action="batch-category-add"')
+    && str_contains($page, 'data-action="batch-category-replace"'));
 TsTest::ok('list page shows origin badges', str_contains($page, 'ts-badge-user'));
 TsTest::ok('list page flags the malformed template', str_contains($page, 'ts-status-bad'));
 TsTest::ok('styles use the cacheable plugin asset URL', str_contains($page, '<link rel="stylesheet" href="/plugins/template-studio/assets/css/app.css?v='));

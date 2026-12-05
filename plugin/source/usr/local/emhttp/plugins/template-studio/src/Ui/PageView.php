@@ -123,7 +123,25 @@ final class PageView
                 . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
             [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
+            $hasWritableRows = $csrf !== null && count(array_filter(
+                $pageRows,
+                static fn(array $row): bool => (bool)$row['writable']
+            )) > 0;
+            if ($hasWritableRows) {
+                $html .= '<div class="ts-batch-toolbar" data-batch-toolbar>'
+                    . '<label class="ts-batch-select-all"><input type="checkbox" data-batch-select-all> Select all on this page</label>'
+                    . '<span class="ts-muted" data-batch-selected-count>0 selected</span>'
+                    . '<label class="ts-batch-category-label" for="ts-batch-categories">Category labels</label>'
+                    . '<input id="ts-batch-categories" class="ts-input ts-batch-category-input" type="text" data-batch-categories'
+                    . ' placeholder="Tools: MediaApp:Video" aria-label="Space-separated Category paths">'
+                    . '<button class="ts-btn" type="button" data-action="batch-category-add">Add labels</button>'
+                    . '<button class="ts-btn" type="button" data-action="batch-category-replace">Replace labels</button>'
+                    . '<button class="ts-btn ts-btn-danger" type="button" data-action="batch-delete">Delete selected</button>'
+                    . '</div><div class="ts-batch-results" data-batch-results aria-live="polite"></div>';
+            }
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
+                . '<th class="ts-select-col"><input type="checkbox" data-batch-select-all aria-label="Select all editable templates on this page"'
+                . ($hasWritableRows ? '' : ' disabled') . '></th>'
                 . '<th>Template</th><th>Origin</th><th>Repository</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
@@ -305,6 +323,11 @@ final class PageView
 
         $actions  = '';
         $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
+        $selection = $writable && $csrf !== null
+            ? '<input type="checkbox" data-batch-item data-id="' . self::esc($id) . '"'
+                . ' data-revision="' . self::esc((string)$row['revision']) . '"'
+                . ' data-name="' . self::esc($name) . '" aria-label="Select ' . self::esc($name) . '">'
+            : '<input type="checkbox" disabled aria-label="Read-only template">';
         if ($writable) {
             $actions .= '<a class="ts-btn" href="' . self::esc(self::url(['view' => 'edit', 'id' => $id])) . '">Edit</a>';
         }
@@ -318,6 +341,7 @@ final class PageView
         }
 
         return '<tr>'
+            . '<td class="ts-select-col">' . $selection . '</td>'
             . '<td><div class="ts-name">' . $title . '</div>'
             . '<div class="ts-muted ts-mono">' . self::esc($filename) . '</div>'
             . ($badgeSystem . $badgeSource) . '</td>'

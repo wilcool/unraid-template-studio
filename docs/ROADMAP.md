@@ -100,7 +100,7 @@ work is specified below.
 | Compose import with unsupported-construct reporting | not built |
 | JSON template import/export | cancelled (XML remains the sole template format) |
 | Template-to-template diff | not built |
-| Batch operations with per-file outcomes | not built |
+| Batch delete and Category label add/replace | done (per-file outcomes, revision checks and backups) |
 | Advanced validation settings | not built |
 | Backup retention settings | not built |
 

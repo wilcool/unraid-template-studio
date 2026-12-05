@@ -78,7 +78,7 @@ bash plugin/build.sh       # .txz tarball for distribution
 | 0 | Discovery and compatibility spike | ✅ done |
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
 | 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
-| 3 | Advanced workflows (Compose import, diff, batch operations, retention settings) | 🟨 in progress (backup diff) |
+| 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | 🟨 in progress (backup diff, batch delete and Category edits) |
 | 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | ⬜ planned |
 
 Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
@@ -89,7 +89,8 @@ matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the
 on-device verification record.
 
 Still **not** implemented: drag-and-drop ordering, ZIP import/export,
-Compose import, template-to-template diff, batch operations, and settings.
+Compose import, template-to-template diff, advanced validation settings,
+and backup retention settings.
 
 ## Documentation
 

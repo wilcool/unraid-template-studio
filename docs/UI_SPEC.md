@@ -21,18 +21,20 @@ Successful mutations return to the list with a notice banner
 The plugin installs a 128×128 PNG icon that both `.page` headers and the
 `.plg` reference, so the Plugins row and Tools card are branded.
 
-## Phase 3 planned workflows (not implemented)
+## Phase 3 workflows
 
-- List selection supports batch delete and Category-label replacement/addition.
-  The confirmation names the selected templates; results show success, skip or
-  failure per file. Batch actions are restricted to user templates.
+- The template list supports batch delete and Category-label
+  replacement/addition for editable user templates on the current page. The
+  confirmation names the selected templates; results show success or failure
+  per file.
 - Advanced Validation settings expose XML Syntax, Schema, Unraid Compatibility
   and Best Practices as separate layers. Each finding shows severity and the
-  affected field; warnings remain advisory by default.
+  affected field; warnings remain advisory by default. (Not implemented.)
 - Backup settings choose count, age, mixed or keep-forever retention. Mixed
   keeps the newest N versions or versions within D days. Backup history offers
   manual snapshot, restore, lock/unlock and integrity status. Locked versions
-  and the unique recovery version are excluded from automatic pruning.
+  and the unique recovery version are excluded from automatic pruning. (Not
+  implemented.)
 
 The list shows a **display name** derived from the filename: the `my-` prefix
 and `.xml` suffix are dropped, so `my-mi-gpt-copy.xml` reads "mi-gpt-copy".

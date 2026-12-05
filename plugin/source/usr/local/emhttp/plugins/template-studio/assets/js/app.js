@@ -565,6 +565,123 @@
     });
   }
 
+  function selectedBatchItems() {
+    return Array.prototype.map.call(document.querySelectorAll('[data-batch-item]:checked'), function (input) {
+      return {
+        id: input.getAttribute('data-id') || '',
+        revision: input.getAttribute('data-revision') || '',
+        name: input.getAttribute('data-name') || input.getAttribute('data-id') || ''
+      };
+    });
+  }
+
+  function syncBatchSelection() {
+    var items = Array.prototype.slice.call(document.querySelectorAll('[data-batch-item]'));
+    var selected = selectedBatchItems();
+    var count = root.querySelector('[data-batch-selected-count]');
+    var all = Array.prototype.slice.call(root.querySelectorAll('[data-batch-select-all]'));
+    if (count) {
+      count.textContent = selected.length + ' selected';
+    }
+    all.forEach(function (checkbox) {
+      checkbox.checked = items.length > 0 && selected.length === items.length;
+      checkbox.indeterminate = selected.length > 0 && selected.length < items.length;
+    });
+  }
+
+  function showBatchResults(data, action) {
+    var output = root.querySelector('[data-batch-results]');
+    if (!output) {
+      return;
+    }
+    output.replaceChildren();
+    (data.results || []).forEach(function (result) {
+      var row = document.createElement('div');
+      row.className = result.ok ? 'ts-batch-result-ok' : 'ts-batch-result-error';
+      var outcome = result.ok
+        ? (action === 'batch-delete' ? 'deleted; backup ' + result.backup : 'Category: ' + result.category)
+        : ((result.code || 'ERROR') + ': ' + (result.message || 'Operation failed.'));
+      row.textContent = (result.filename || result.id) + ' — ' + outcome;
+      output.appendChild(row);
+      var input = Array.prototype.find.call(root.querySelectorAll('[data-batch-item]'), function (candidate) {
+        return candidate.getAttribute('data-id') === result.id;
+      });
+      if (result.ok && action === 'batch-delete') {
+        var tableRow = input && input.closest('tr');
+        if (tableRow) {
+          tableRow.remove();
+        }
+      } else if (result.ok && input && result.revision) {
+        input.setAttribute('data-revision', result.revision);
+      }
+    });
+    if (action !== 'batch-delete') {
+      root.querySelectorAll('[data-batch-item]').forEach(function (input) {
+        input.checked = false;
+      });
+    }
+    root.querySelectorAll('[data-batch-select-all]').forEach(function (input) {
+      input.checked = false;
+      input.indeterminate = false;
+    });
+    syncBatchSelection();
+  }
+
+  function runBatchAction(action, operation) {
+    var items = selectedBatchItems();
+    if (items.length === 0) {
+      setFlash('Select at least one editable template first.', 'error');
+      return;
+    }
+    var values = [];
+    if (action === 'batch-category') {
+      var field = root.querySelector('[data-batch-categories]');
+      values = field && field.value.trim() !== '' ? field.value.trim().split(/\s+/) : [];
+      if (values.length === 0 && operation === 'add') {
+        setFlash('Enter one or more Category paths to add.', 'error');
+        return;
+      }
+    }
+
+    var names = items.map(function (item) { return item.name; }).join(', ');
+    var isDelete = action === 'batch-delete';
+    confirmDialog({
+      title: isDelete ? 'Delete selected templates?' : (operation === 'add' ? 'Add Category labels?' : 'Replace Category labels?'),
+      body: isDelete
+        ? 'Each selected template is backed up before deletion: ' + names
+        : (operation === 'replace' && values.length === 0
+          ? 'This clears the <Category> element. A backup is created for each selected template: ' + names
+          : 'This updates the <Category> element and creates a backup for each selected template: ' + names),
+      confirmText: isDelete ? 'Delete templates' : 'Update categories',
+      danger: isDelete
+    }).then(function (confirmed) {
+      if (!confirmed) {
+        return;
+      }
+      setFlash(isDelete ? 'Deleting selected templates…' : 'Updating Category labels…');
+      var params = { items: JSON.stringify(items.map(function (item) {
+        return { id: item.id, revision: item.revision };
+      })) };
+      if (action === 'batch-category') {
+        params.operation = operation;
+        params.values = JSON.stringify(values);
+      } else {
+        params.confirmed = '1';
+      }
+      request(action, params, function (data) {
+        showBatchResults(data, action);
+        var counts = data.counts || {};
+        setFlash((isDelete ? 'Deleted ' : 'Updated ') + (counts.succeeded || 0)
+          + ' template(s); ' + (counts.failed || 0) + ' failed or skipped.',
+        counts.failed ? 'warn' : 'ok');
+        var categoryField = root.querySelector('[data-batch-categories]');
+        if (!isDelete && categoryField && !counts.failed) {
+          categoryField.value = '';
+        }
+      });
+    });
+  }
+
   /* ---------- config entries: add, reorder, remove ---------- */
 
   function updateConfigCount() {
@@ -795,6 +912,18 @@
     }
   });
   root.addEventListener('change', function (event) {
+    if (event.target.matches && event.target.matches('[data-batch-select-all]')) {
+      root.querySelectorAll('[data-batch-item]').forEach(function (input) {
+        input.checked = event.target.checked;
+      });
+      syncBatchSelection();
+      return;
+    }
+    if (event.target.matches && event.target.matches('[data-batch-item]')) {
+      syncBatchSelection();
+    }
+  });
+  root.addEventListener('change', function (event) {
     var fieldCard = event.target.closest ? event.target.closest('[data-config-entry], [data-new-entry]') : null;
     if (fieldCard) {
       refreshTypeFields(fieldCard);
@@ -959,6 +1088,18 @@
     }
     if (action === 'diff') {
       showBackupDiff(button);
+      return;
+    }
+    if (action === 'batch-delete') {
+      runBatchAction('batch-delete', '');
+      return;
+    }
+    if (action === 'batch-category-add') {
+      runBatchAction('batch-category', 'add');
+      return;
+    }
+    if (action === 'batch-category-replace') {
+      runBatchAction('batch-category', 'replace');
       return;
     }
     if (action === 'deletebackup') {
