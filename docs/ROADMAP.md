@@ -87,6 +87,22 @@ Acceptance status (2026-12-05):
 
 ## Phase 3 --- Advanced workflows
 
+Status (2026-12-05): the first vertical slice is implemented: compare a live
+template with a selected backup from the editor. The bounded line diff keeps
+unknown XML visible and redacts Config defaults/text in both snapshots when
+either version contains a masked entry. Remaining Phase 3 work is listed
+below.
+
+| Feature | Status |
+| --- | --- |
+| Compare a template with one of its backups | done (read-only API + editor dialog) |
+| Compose import with unsupported-construct reporting | not built |
+| JSON import/export | not built |
+| Template-to-template diff | not built |
+| Batch operations with per-file outcomes | not built |
+| Advanced validation settings | not built |
+| Backup retention settings | not built |
+
 Features: - Compose import - JSON import/export - XML diff - Batch
 operations - Advanced validation profiles - Backup retention settings
 

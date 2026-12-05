@@ -536,6 +536,30 @@
     });
   }
 
+  function showBackupDiff(button) {
+    var dlg = document.getElementById('ts-diff-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the comparison dialog.', 'error');
+      return;
+    }
+    setFlash('Comparing with backup…');
+    request('diff', {
+      id: button.getAttribute('data-id') || '',
+      backup: button.getAttribute('data-backup') || ''
+    }, function (data) {
+      var status = dlg.querySelector('[data-diff-status]');
+      status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
+        + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
+        + (data.truncated ? ' The displayed diff is truncated.' : '');
+      var prefixes = { added: '+ ', removed: '- ', same: '  ' };
+      dlg.querySelector('[data-diff-lines]').textContent = (data.lines || []).map(function (line) {
+        return (prefixes[line.type] || '  ') + line.text;
+      }).join('\n');
+      dlg.showModal();
+      setFlash('Comparison ready.', 'ok');
+    });
+  }
+
   /* ---------- config entries: add, reorder, remove ---------- */
 
   function updateConfigCount() {
@@ -926,6 +950,10 @@
           }
         });
       });
+      return;
+    }
+    if (action === 'diff') {
+      showBackupDiff(button);
       return;
     }
     if (action === 'deletebackup') {

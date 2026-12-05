@@ -438,6 +438,11 @@ final class PageView
                         . '<button class="ts-btn" type="button" data-action="restore"'
                         . ' data-id="' . self::esc($id) . '"'
                         . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button>'
+                        . ($doc !== null
+                            ? '<button class="ts-btn" type="button" data-action="diff"'
+                                . ' data-id="' . self::esc($id) . '"'
+                                . ' data-backup="' . self::esc((string)$item['name']) . '"' . ($csrf === null ? ' disabled' : '') . '>Compare</button>'
+                            : '')
                         . '<button class="ts-btn ts-btn-danger" type="button" data-action="deletebackup"'
                         . ' data-id="' . self::esc($id) . '"'
                         . ' data-backup="' . self::esc((string)$item['name']) . '"'
@@ -780,6 +785,7 @@ final class PageView
         $html .= self::previewDialog();
         $html .= self::renameDialog();
         $html .= self::sourcePreviewDialog();
+        $html .= self::diffDialog();
         $html .= '</div>';
 
         // Unraid nginx serves plugin CSS/JS directly, compresses them, and
@@ -889,6 +895,17 @@ final class PageView
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
             . '</div>'
+            . '</form></dialog>';
+    }
+
+    private static function diffDialog(): string
+    {
+        return '<dialog id="ts-diff-dialog" class="ts-dialog ts-dialog-wide">'
+            . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
+            . '<h3 class="ts-dialog-title">Compare with backup</h3>'
+            . '<p class="ts-dialog-body" data-diff-status></p>'
+            . '<pre class="ts-preview-xml" data-diff-lines></pre>'
+            . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
             . '</form></dialog>';
     }
 

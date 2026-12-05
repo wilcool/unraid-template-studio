@@ -25,6 +25,7 @@ use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
+use TemplateStudio\Service\TemplateDiff;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
@@ -39,7 +40,7 @@ final class Router
     public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
+        'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted',
     ];
@@ -73,6 +74,7 @@ final class Router
             'export'    => $this->exportTemplate($input),
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
+            'diff'      => $this->diffBackup($input),
             'activity'  => $this->activity($input),
             'recoverable' => $this->recoverable($input),
             'create'    => $this->create($input),
@@ -254,6 +256,28 @@ final class Router
             'deleted'     => $template === null && $backups !== [],
             'recoverable' => $this->backup->filenameFor($backups[0]['name'] ?? '') !== null,
             'backups'     => $backups,
+        ];
+    }
+
+    /** Compare a live template with one allowlisted backup snapshot. */
+    private function diffBackup(array $input): array
+    {
+        $id = $this->requireId($input);
+        $backupName = $this->requireString($input, 'backup', 255);
+        $entry = $this->catalog->get($id);
+        $current = $this->catalog->document($id);
+        $snapshot = $this->backup->read($id, $backupName);
+        $before = $this->parser->parseString($snapshot['bytes'], $entry['filename']);
+        $diff = (new TemplateDiff())->compare($before, $current);
+
+        return [
+            'filename' => $entry['filename'],
+            'backup'   => $backupName,
+            'lines'    => $diff['lines'],
+            'added'    => $diff['added'],
+            'removed'  => $diff['removed'],
+            'truncated'=> $diff['truncated'],
+            'redacted' => $diff['redacted'],
         ];
     }
 

@@ -20,6 +20,7 @@ require_once __DIR__ . '/Catalog/TemplateCatalog.php';
 require_once __DIR__ . '/Service/AuditLog.php';
 require_once __DIR__ . '/Service/RecoveryIndex.php';
 require_once __DIR__ . '/Service/TemplateEditor.php';
+require_once __DIR__ . '/Service/TemplateDiff.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Api/Csrf.php';
 require_once __DIR__ . '/Api/JsonResponse.php';

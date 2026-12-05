@@ -41,6 +41,12 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   records the original filename.
 - `recoverable` lists templates whose file is gone but whose backups remain,
   so a deletion is undone without touching the flash by hand (rule 8).
+- `diff` compares a live template with one selected backup. It accepts only a
+  catalog ID and a safe backup name, reads both snapshots, and never writes.
+  It returns line operations (`same`, `added`, `removed`) plus counts. If
+  either snapshot contains a masked Config, Config `Default` attributes and
+  text values are redacted in both sides before diffing. Output is capped at
+  600 lines and the response marks truncation.
 - `restore` accepts a deleted template: the destination is rebuilt from the
   ID prefix (origin) and the backup name (filename), and the write is
   create-only — it never overwrites a file that has been re-created since.
@@ -90,12 +96,14 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   stay in step. When `name` is omitted, the copy keeps a `-copy` filename and
   re-derives its `<Name>` from that filename.
 
-Implemented: every endpoint above except ZIP export, diff and settings.
+Implemented: every endpoint above except ZIP export, settings and the
+template-to-template diff variant. Backup diff is implemented as the Phase 3
+first slice.
 XML import is a UI flow (file picker reads locally, then `create` validates
 and writes); no separate upload endpoint exists, so no file ever lands in a
 temporary server directory.
 Not implemented: `POST /export/zip`, `GET/PUT /settings`,
-`GET /templates/{id}/diff/{backupId}`.
+template-to-template diff and Compose/JSON import/export.
 
 ## 1. General
 

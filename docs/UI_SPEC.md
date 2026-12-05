@@ -7,7 +7,7 @@ Single menu entry, three server-rendered views:
 | View | URL | Contents |
 | --- | --- | --- |
 | Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Preview/Duplicate/Download, backup list with Restore and Delete-one-version; malformed files open as raw source for repair |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Preview/Duplicate/Download, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
@@ -40,6 +40,11 @@ refused there with the concrete error/warning list shown next to the buttons
 The **Deleted templates** panel has both Restore and a Delete action; the
 latter (`purgedeleted`) drops every backup of a deleted template so flash
 space can be reclaimed once a restore is no longer wanted.
+
+Each backup row can compare that snapshot with the current template. The
+read-only dialog shows added and removed XML lines, preserves unknown XML for
+inspection, and redacts Config defaults and text when either version contains
+a masked Config entry.
 
 Not built: drag-and-drop ordering, CodeMirror-class source
 editing, ZIP export, multi-select batch actions, and the read-only form

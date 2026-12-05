@@ -509,6 +509,18 @@ TsTest::ok('preview reports the result as valid', ($preview['valid'] ?? null) ==
 TsTest::eq('preview wrote nothing to flash', $beforePreview, (string)file_get_contents($user . '/api-fields.xml'));
 TsTest::eq('preview created no backup', $backupsBefore, count($backup->list($fieldsId)));
 
+$diffBackupName = $backup->list($fieldsId)[0]['name'] ?? '';
+$backupDiff = $router->handle('GET', 'diff', ['id' => $fieldsId, 'backup' => $diffBackupName]);
+TsTest::ok('diff compares a template with a selected backup', ($backupDiff['removed'] ?? 0) > 0 && ($backupDiff['added'] ?? 0) > 0);
+TsTest::eq('diff does not write to the current template', $beforePreview, (string)file_get_contents($user . '/api-fields.xml'));
+$unsafeDiffCode = null;
+try {
+    $router->handle('GET', 'diff', ['id' => $fieldsId, 'backup' => '../outside.xml']);
+} catch (\TemplateStudio\Error\TemplateStudioException $e) {
+    $unsafeDiffCode = $e->errorCode;
+}
+TsTest::eq('diff refuses path-like backup names', 'PATH_NOT_ALLOWED', $unsafeDiffCode);
+
 $existingConfig = $router->handle('GET', 'get', ['id' => $fieldsId])['model']['configs'][0] ?? null;
 TsTest::ok('preview fixture has an existing Config entry', is_array($existingConfig));
 if (is_array($existingConfig)) {
@@ -550,6 +562,8 @@ $missingPostOnly = array_values(array_diff(\TemplateStudio\Api\Router::MUTATIONS
 TsTest::eq('every mutation is POST-only', [], $missingPostOnly);
 $notActions = array_values(array_diff(\TemplateStudio\Api\Router::POST_ONLY, \TemplateStudio\Api\Router::ACTIONS));
 TsTest::eq('every POST-only action is routable', [], $notActions);
+TsTest::ok('diff is a read action, not a mutation', in_array('diff', \TemplateStudio\Api\Router::ACTIONS, true)
+    && !in_array('diff', \TemplateStudio\Api\Router::POST_ONLY, true));
 
 $editFieldsPage = PageView::render(['view' => 'edit', 'id' => $fieldsId], 'csrf-test', $catalog, $backup, $log);
 TsTest::ok('the edit page offers the field editor', str_contains($editFieldsPage, 'id="ts-fields"'));
@@ -585,6 +599,10 @@ TsTest::ok('the page exposes the API path to the script', str_contains($editFiel
 TsTest::ok('the download link points at the API, not the page', str_contains($editFieldsPage, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
 TsTest::ok('the page renders an in-page confirm dialog', str_contains($editFieldsPage, 'id="ts-dialog"'));
 TsTest::ok('every backup can be deleted from the page', str_contains($editFieldsPage, 'data-action="deletebackup"'));
+TsTest::ok('the backup list offers comparison', str_contains($editFieldsPage, 'data-action="diff"')
+    && str_contains($editFieldsPage, '>Compare</button>'));
+TsTest::ok('backup comparison has its own dialog', str_contains($editFieldsPage, 'id="ts-diff-dialog"')
+    && str_contains($editFieldsPage, 'data-diff-lines'));
 TsTest::ok('preview opens in a dialog, not an inline panel', str_contains($editFieldsPage, 'id="ts-preview-dialog"')
     && str_contains($editFieldsPage, 'data-preview-xml') && !str_contains($editFieldsPage, 'id="ts-preview"'));
 // A <form> cannot be nested in another, so the dialog lives in the shell.

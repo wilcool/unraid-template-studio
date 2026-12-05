@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.134540">
+<!ENTITY version    "2026.12.05.144056">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.134540
+### 2026.12.05.144056
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -1455,6 +1455,30 @@ require_once __DIR__ . '/src/bootstrap.php';
     });
   }
 
+  function showBackupDiff(button) {
+    var dlg = document.getElementById('ts-diff-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the comparison dialog.', 'error');
+      return;
+    }
+    setFlash('Comparing with backup…');
+    request('diff', {
+      id: button.getAttribute('data-id') || '',
+      backup: button.getAttribute('data-backup') || ''
+    }, function (data) {
+      var status = dlg.querySelector('[data-diff-status]');
+      status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
+        + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
+        + (data.truncated ? ' The displayed diff is truncated.' : '');
+      var prefixes = { added: '+ ', removed: '- ', same: '  ' };
+      dlg.querySelector('[data-diff-lines]').textContent = (data.lines || []).map(function (line) {
+        return (prefixes[line.type] || '  ') + line.text;
+      }).join('\n');
+      dlg.showModal();
+      setFlash('Comparison ready.', 'ok');
+    });
+  }
+
   /* ---------- config entries: add, reorder, remove ---------- */
 
   function updateConfigCount() {
@@ -1847,6 +1871,10 @@ require_once __DIR__ . '/src/bootstrap.php';
       });
       return;
     }
+    if (action === 'diff') {
+      showBackupDiff(button);
+      return;
+    }
     if (action === 'deletebackup') {
       var backupName = button.getAttribute('data-backup') || '';
       var templateName = button.getAttribute('data-name') || 'the template';
@@ -2167,6 +2195,7 @@ use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
+use TemplateStudio\Service\TemplateDiff;
 use TemplateStudio\Service\TemplateWriter;
 
 final class Router
@@ -2181,7 +2210,7 @@ final class Router
     public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted'];
 
     public const ACTIONS = [
-        'list', 'get', 'export', 'validate', 'backups', 'activity', 'recoverable',
+        'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted',
     ];
@@ -2215,6 +2244,7 @@ final class Router
             'export'    => $this->exportTemplate($input),
             'validate'  => $this->validateXml($input),
             'backups'   => $this->listBackups($input),
+            'diff'      => $this->diffBackup($input),
             'activity'  => $this->activity($input),
             'recoverable' => $this->recoverable($input),
             'create'    => $this->create($input),
@@ -2396,6 +2426,28 @@ final class Router
             'deleted'     => $template === null && $backups !== [],
             'recoverable' => $this->backup->filenameFor($backups[0]['name'] ?? '') !== null,
             'backups'     => $backups,
+        ];
+    }
+
+    /** Compare a live template with one allowlisted backup snapshot. */
+    private function diffBackup(array $input): array
+    {
+        $id = $this->requireId($input);
+        $backupName = $this->requireString($input, 'backup', 255);
+        $entry = $this->catalog->get($id);
+        $current = $this->catalog->document($id);
+        $snapshot = $this->backup->read($id, $backupName);
+        $before = $this->parser->parseString($snapshot['bytes'], $entry['filename']);
+        $diff = (new TemplateDiff())->compare($before, $current);
+
+        return [
+            'filename' => $entry['filename'],
+            'backup'   => $backupName,
+            'lines'    => $diff['lines'],
+            'added'    => $diff['added'],
+            'removed'  => $diff['removed'],
+            'truncated'=> $diff['truncated'],
+            'redacted' => $diff['redacted'],
         ];
     }
 
@@ -3284,10 +3336,10 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <tr><th>Check</th><th>Result</th></tr>
     <tr><td>Unraid version</td><td><?= h($unraid) ?></td></tr>
     <tr><td>PHP version</td><td><?= h($php) ?></td></tr>
-    <tr><td>DOM extension</td><td><?= $exts['dom'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>DOM extension</td><td><?= $exts['dom'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
     <tr><td>libxml version</td><td><?= h((string)$exts['libxml_version']) ?></td></tr>
-    <tr><td>Zip extension (Phase 3)</td><td><?= $exts['zip'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-warn">no</span>' ?></td></tr>
-    <tr><td>JSON extension</td><td><?= $exts['json'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>Zip extension (Phase 3)</td><td><?= $exts['zip'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-warn">NO</span>' ?></td></tr>
+    <tr><td>JSON extension</td><td><?= $exts['json'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
   </table>
 </div>
 
@@ -3296,10 +3348,10 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
   <table class="ts-table">
     <tr><th>Property</th><th>Value</th></tr>
     <tr><td>Path</td><td><?= h($userRoot['path']) ?></td></tr>
-    <tr><td>Exists</td><td><?= $userRoot['exists'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-warn">no (created on first use)</span>' ?></td></tr>
-    <tr><td>Readable</td><td><?= $userRoot['readable'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">no</span>' ?></td></tr>
-    <tr><td>Writable</td><td><?= $userRoot['writable_fs'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">no</span>' ?></td></tr>
-    <tr><td>Write allowed by policy</td><td><span class="ts-ok">yes</span></td></tr>
+    <tr><td>Exists</td><td><?= $userRoot['exists'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-warn">NO (created on first use)</span>' ?></td></tr>
+    <tr><td>Readable</td><td><?= $userRoot['readable'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>Writable</td><td><?= $userRoot['writable_fs'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
+    <tr><td>Write allowed by policy</td><td><span class="ts-ok">YES</span></td></tr>
     <tr><td>Templates found</td><td><?= count($userRows) ?></td></tr>
   </table>
   <?php if (count($userRows) > 0): ?>
@@ -3308,7 +3360,7 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <?php foreach ($userRows as $r): ?>
     <tr>
       <td><?= h($r['file']) ?></td>
-      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">ok</span>' : '<span class="ts-bad">' . h($r['parse']) . '</span>' ?></td>
+      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">OK</span>' : '<span class="ts-bad">' . h(strtoupper($r['parse'])) . '</span>' ?></td>
       <td><?= h($r['root'] ?? '') ?></td>
       <td><?= (int)$r['configs'] ?></td>
       <td><?= (int)$r['unknown_nodes'] ?></td>
@@ -3323,8 +3375,8 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
   <table class="ts-table">
     <tr><th>Property</th><th>Value</th></tr>
     <tr><td>Path</td><td><?= h($systemRoot['path']) ?></td></tr>
-    <tr><td>Exists</td><td><?= $systemRoot['exists'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-warn">no (dockerMan templates not downloaded)</span>' ?></td></tr>
-    <tr><td>Readable</td><td><?= $systemRoot['readable'] ? '<span class="ts-ok">yes</span>' : '<span class="ts-bad">no</span>' ?></td></tr>
+    <tr><td>Exists</td><td><?= $systemRoot['exists'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-warn">NO (dockerMan templates not downloaded)</span>' ?></td></tr>
+    <tr><td>Readable</td><td><?= $systemRoot['readable'] ? '<span class="ts-ok">YES</span>' : '<span class="ts-bad">NO</span>' ?></td></tr>
     <tr><td>Write allowed by policy</td><td><span class="ts-bad">no — never written</span></td></tr>
     <tr><td>Templates found</td><td><?= count($systemRows) ?></td></tr>
     <?php if ($dupes > 0): ?>
@@ -3337,7 +3389,7 @@ table.ts-table th, table.ts-table td { border:1px solid #ddd; padding:4px 10px; 
     <?php foreach ($systemRows as $r): ?>
     <tr>
       <td><?= h($r['file']) ?></td>
-      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">ok</span>' : '<span class="ts-bad">' . h($r['parse']) . '</span>' ?></td>
+      <td><?= $r['parse'] === 'ok' ? '<span class="ts-ok">OK</span>' : '<span class="ts-bad">' . h(strtoupper($r['parse'])) . '</span>' ?></td>
       <td><?= h($r['root'] ?? '') ?></td>
       <td><?= (int)$r['configs'] ?></td>
       <td><?= (int)$r['unknown_nodes'] ?></td>
@@ -5262,6 +5314,216 @@ final class RecoveryIndex
 ]]>
 </INLINE>
 </FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/TemplateDiff.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Domain\TemplateDocument;
+use TemplateStudio\Domain\TemplateSerializer;
+
+/** Read-only, bounded line diff for two parsed template snapshots. */
+final class TemplateDiff
+{
+    private const MAX_LCS_CELLS = 500000;
+    private const MAX_OUTPUT_LINES = 600;
+
+    /**
+     * @return array{lines:list<array{type:string,text:string}>,added:int,removed:int,truncated:bool,redacted:bool}
+     */
+    public function compare(TemplateDocument $before, TemplateDocument $after): array
+    {
+        // A mask may have changed between versions. If either snapshot has a
+        // masked entry, hide Config defaults and text values in both snapshots
+        // so toggling Mask or renaming/reordering a field cannot reveal one.
+        $redacted = $this->hasMaskedConfig($before) || $this->hasMaskedConfig($after);
+        $oldLines = $this->lines($before, $redacted);
+        $newLines = $this->lines($after, $redacted);
+        $n = count($oldLines);
+        $m = count($newLines);
+
+        $emit = [];
+        $counts = ['added' => 0, 'removed' => 0];
+        $truncated = false;
+        $append = static function (string $type, string $line) use (&$emit, &$counts, &$truncated): void {
+            if ($type === 'added') {
+                $counts['added']++;
+            } elseif ($type === 'removed') {
+                $counts['removed']++;
+            }
+            if (count($emit) < self::MAX_OUTPUT_LINES) {
+                $emit[] = ['type' => $type, 'text' => $line];
+            } else {
+                $truncated = true;
+            }
+        };
+
+        if ($n * $m <= self::MAX_LCS_CELLS) {
+            $matches = self::lcsMatches($oldLines, 0, $n, $newLines, 0, $m);
+            $oldAt = 0;
+            $newAt = 0;
+            foreach ($matches as [$oldMatch, $newMatch]) {
+                while ($oldAt < $oldMatch) {
+                    $append('removed', $oldLines[$oldAt++]);
+                }
+                while ($newAt < $newMatch) {
+                    $append('added', $newLines[$newAt++]);
+                }
+                $append('same', $oldLines[$oldMatch]);
+                $oldAt = $oldMatch + 1;
+                $newAt = $newMatch + 1;
+            }
+            while ($oldAt < $n) {
+                $append('removed', $oldLines[$oldAt++]);
+            }
+            while ($newAt < $m) {
+                $append('added', $newLines[$newAt++]);
+            }
+        } else {
+            // For very large documents, preserve equal outer context and show
+            // the changed middle as removals/additions instead of allocating a
+            // quadratic LCS table or spending unbounded CPU.
+            $prefix = 0;
+            while ($prefix < $n && $prefix < $m && $oldLines[$prefix] === $newLines[$prefix]) {
+                $prefix++;
+            }
+            $suffix = 0;
+            while ($suffix < $n - $prefix && $suffix < $m - $prefix
+                && $oldLines[$n - 1 - $suffix] === $newLines[$m - 1 - $suffix]) {
+                $suffix++;
+            }
+            for ($i = 0; $i < $prefix; $i++) {
+                $append('same', $oldLines[$i]);
+            }
+            for ($i = $prefix; $i < $n - $suffix; $i++) {
+                $append('removed', $oldLines[$i]);
+            }
+            for ($i = $prefix; $i < $m - $suffix; $i++) {
+                $append('added', $newLines[$i]);
+            }
+            for ($i = $suffix; $i > 0; $i--) {
+                $append('same', $oldLines[$n - $i]);
+            }
+        }
+
+        return [
+            'lines' => $emit,
+            'added' => $counts['added'],
+            'removed' => $counts['removed'],
+            'truncated' => $truncated,
+            'redacted' => $redacted,
+        ];
+    }
+
+    private function hasMaskedConfig(TemplateDocument $doc): bool
+    {
+        foreach ($doc->configs() as $config) {
+            if ($config->mask) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return list<string> */
+    private function lines(TemplateDocument $doc, bool $redact): array
+    {
+        if ($redact) {
+            $root = $doc->dom()->documentElement;
+            foreach ($root?->childNodes ?? [] as $node) {
+                if (!$node instanceof \DOMElement || $node->nodeName !== 'Config') {
+                    continue;
+                }
+                if ($node->hasAttribute('Default')) {
+                    $node->setAttribute('Default', '[REDACTED]');
+                }
+                $this->redactTextNodes($node);
+            }
+        }
+
+        $xml = trim(TemplateSerializer::toXmlFormatted($doc));
+        return $xml === '' ? [] : explode("\n", str_replace("\r\n", "\n", $xml));
+    }
+
+    private function redactTextNodes(\DOMNode $node): void
+    {
+        foreach ($node->childNodes as $child) {
+            if ($child instanceof \DOMText || $child instanceof \DOMCdataSection) {
+                if (trim($child->nodeValue ?? '') !== '') {
+                    $child->nodeValue = '[REDACTED]';
+                }
+            } else {
+                $this->redactTextNodes($child);
+            }
+        }
+    }
+
+    /**
+     * Hirschberg LCS: linear memory, and called only when the cell budget is
+     * bounded. Matches are pairs of source line indexes.
+     * @return list<array{int,int}>
+     */
+    private static function lcsMatches(array $a, int $a0, int $a1, array $b, int $b0, int $b1): array
+    {
+        $n = $a1 - $a0;
+        $m = $b1 - $b0;
+        if ($n === 0 || $m === 0) {
+            return [];
+        }
+        if ($n === 1) {
+            for ($j = $b0; $j < $b1; $j++) {
+                if ($a[$a0] === $b[$j]) {
+                    return [[$a0, $j]];
+                }
+            }
+            return [];
+        }
+
+        $amid = $a0 + intdiv($n, 2);
+        $left = self::lcsLengths($a, $a0, $amid, $b, $b0, $b1, false, false);
+        $right = self::lcsLengths($a, $amid, $a1, $b, $b0, $b1, true, true);
+        $split = 0;
+        $best = -1;
+        for ($j = 0; $j <= $m; $j++) {
+            $score = $left[$j] + $right[$m - $j];
+            if ($score > $best) {
+                $best = $score;
+                $split = $j;
+            }
+        }
+        $bmid = $b0 + $split;
+        return array_merge(
+            self::lcsMatches($a, $a0, $amid, $b, $b0, $bmid),
+            self::lcsMatches($a, $amid, $a1, $b, $bmid, $b1)
+        );
+    }
+
+    /** @return list<int> */
+    private static function lcsLengths(array $a, int $a0, int $a1, array $b, int $b0, int $b1, bool $reverseA, bool $reverseB): array
+    {
+        $m = $b1 - $b0;
+        $previous = array_fill(0, $m + 1, 0);
+        for ($i = 0, $n = $a1 - $a0; $i < $n; $i++) {
+            $current = array_fill(0, $m + 1, 0);
+            $av = $a[$reverseA ? $a1 - 1 - $i : $a0 + $i];
+            for ($j = 0; $j < $m; $j++) {
+                $bv = $b[$reverseB ? $b1 - 1 - $j : $b0 + $j];
+                $current[$j + 1] = $av === $bv
+                    ? $previous[$j] + 1
+                    : max($previous[$j + 1], $current[$j]);
+            }
+            $previous = $current;
+        }
+        return $previous;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
 <FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/TemplateEditor.php">
 <INLINE>
 <![CDATA[
@@ -6278,7 +6540,7 @@ final class PageView
         } else {
             [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
-                . '<th>Template</th><th>Origin</th><th>Repository</th><th>Configs</th>'
+                . '<th>Template</th><th>Origin</th><th>Repository</th>'
                 . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
@@ -6477,7 +6739,6 @@ final class PageView
             . ($badgeSystem . $badgeSource) . '</td>'
             . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc($row['origin']) . '</span></td>'
             . '<td class="ts-mono ts-wrap">' . self::esc((string)$row['repository']) . '</td>'
-            . '<td>' . (int)$row['configCount'] . '</td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
@@ -6571,7 +6832,7 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
         $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
         $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
         $html .= '</div>';
@@ -6593,6 +6854,11 @@ final class PageView
                         . '<button class="ts-btn" type="button" data-action="restore"'
                         . ' data-id="' . self::esc($id) . '"'
                         . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button>'
+                        . ($doc !== null
+                            ? '<button class="ts-btn" type="button" data-action="diff"'
+                                . ' data-id="' . self::esc($id) . '"'
+                                . ' data-backup="' . self::esc((string)$item['name']) . '"' . ($csrf === null ? ' disabled' : '') . '>Compare</button>'
+                            : '')
                         . '<button class="ts-btn ts-btn-danger" type="button" data-action="deletebackup"'
                         . ' data-id="' . self::esc($id) . '"'
                         . ' data-backup="' . self::esc((string)$item['name']) . '"'
@@ -6756,7 +7022,7 @@ final class PageView
 
         $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
             . '<div class="ts-actions">'
-            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview</button>'
+            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview fields</button>'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
             . '<span class="ts-muted">Preview opens the XML Apply would write, without saving. Apply goes through the same backup and revision checks as the XML editor.</span>'
             . '</div>'
@@ -6935,6 +7201,7 @@ final class PageView
         $html .= self::previewDialog();
         $html .= self::renameDialog();
         $html .= self::sourcePreviewDialog();
+        $html .= self::diffDialog();
         $html .= '</div>';
 
         // Unraid nginx serves plugin CSS/JS directly, compresses them, and
@@ -7044,6 +7311,17 @@ final class PageView
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
             . '</div>'
+            . '</form></dialog>';
+    }
+
+    private static function diffDialog(): string
+    {
+        return '<dialog id="ts-diff-dialog" class="ts-dialog ts-dialog-wide">'
+            . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
+            . '<h3 class="ts-dialog-title">Compare with backup</h3>'
+            . '<p class="ts-dialog-body" data-diff-status></p>'
+            . '<pre class="ts-preview-xml" data-diff-lines></pre>'
+            . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
             . '</form></dialog>';
     }
 
@@ -7172,6 +7450,7 @@ require_once __DIR__ . '/Catalog/TemplateCatalog.php';
 require_once __DIR__ . '/Service/AuditLog.php';
 require_once __DIR__ . '/Service/RecoveryIndex.php';
 require_once __DIR__ . '/Service/TemplateEditor.php';
+require_once __DIR__ . '/Service/TemplateDiff.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Api/Csrf.php';
 require_once __DIR__ . '/Api/JsonResponse.php';
