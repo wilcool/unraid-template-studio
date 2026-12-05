@@ -544,6 +544,10 @@ TsTest::ok('the field editor carries config ids for editing', str_contains($edit
 TsTest::ok('every container field records its original value', substr_count($editFieldsPage, 'data-original=') >= 12);
 TsTest::ok('the field editor offers ordering and preview', str_contains($editFieldsPage, 'data-move="up"')
     && str_contains($editFieldsPage, 'data-action="preview"'));
+TsTest::ok('the field editor provides disabled undo and redo controls', str_contains($editFieldsPage, 'data-action="undo-fields" disabled')
+    && str_contains($editFieldsPage, 'data-action="redo-fields" disabled'));
+TsTest::ok('type-specific controls retain their hidden values in the form', str_contains($editFieldsPage, 'data-visible-types="Path,Port,Device"')
+    && str_contains($editFieldsPage, 'data-visible-types="Variable" hidden'));
 // A new entry is not a separate "add" form any more: pressing the button
 // clones a full Config card (from <template>) into the list, so it looks and
 // measures exactly like the entries around it and appears after the last one.

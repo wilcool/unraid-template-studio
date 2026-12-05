@@ -20,6 +20,17 @@ showed the script body. PageView now emits same-origin URLs carrying each
 asset's SHA-256 prefix, allowing browser reuse across list/editor navigation
 and invalidating the URL when source contents change.
 
+### Phase 2 field editor check (2026-12-05)
+
+The current local package was installed with `plugin install` on the same
+7.4.1 device. The complete PHP suite ran from a staged source/test tree on the
+device (561 assertions, all passing), and the installed `PageView.php` passed
+`php -l`. In the authenticated Chrome session, Variable entries hid `Mode`
+while keeping `Mask` visible. Changing a Variable's Display value in the
+unsaved field draft enabled Undo; Undo and Redo toggled the draft state and
+Redo restored the changed value. No Apply action was used, so this browser
+check did not write a template.
+
 ## 1. What was run
 
 Five harnesses were uploaded to `/tmp` and executed on the server against the

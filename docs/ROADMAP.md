@@ -63,8 +63,8 @@ checks. Verified on Unraid 7.4.1 (`tests/dev-harness/ts-phase2.php`).
 | Display, Required, Mask, Mode, Type properties | done |
 | Preview (dry run of the change set, with validation) | done (file preview, not the Unraid form) |
 | Source editor alongside the form, sharing one document | done |
-| Undo/redo | not built — undo is backup-based (Restore); no redo stack |
-| Field-type-specific forms (only relevant properties shown) | not built |
+| Undo/redo | done for the unsaved field-editor draft (bounded in-memory history); source XML keeps native browser editing history |
+| Field-type-specific forms (only relevant properties shown) | done — Mode is shown for Path/Port/Device and Mask for Variable; hidden values remain in the form and untouched in XML |
 
 Features: - Basic metadata form - Path, Port, Variable and Device
 fields - Field ordering - Display, Required and Mask properties - Source

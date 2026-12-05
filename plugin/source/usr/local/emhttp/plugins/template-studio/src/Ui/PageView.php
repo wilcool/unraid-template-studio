@@ -552,6 +552,11 @@ final class PageView
             . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
 
         $configs = $doc->configs();
+        $html .= '<div class="ts-actions ts-history-actions" data-history-controls>'
+            . '<button class="ts-btn" type="button" data-action="undo-fields" disabled>Undo</button>'
+            . '<button class="ts-btn" type="button" data-action="redo-fields" disabled>Redo</button>'
+            . '<span class="ts-muted">Undo and redo field changes before applying.</span>'
+            . '</div>';
         $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted" data-config-count>(' . count($configs) . ')</span></h4>'
             . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
             . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
@@ -574,11 +579,11 @@ final class PageView
                 . '<div class="ts-config-body">'
                     . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
                     . self::configInput('Target', $cid, $config->target, 200, $disabled)
-                    . self::configInput('Mode', $cid, $config->mode, 20, $disabled)
+                    . self::configInput('Mode', $cid, $config->mode, 20, $disabled, false, ['Path', 'Port', 'Device'], $config->type)
                     . self::configInput('Default', $cid, $config->default, 500, $disabled)
                     . self::configSelect('Display', $cid, $config->display, TemplateEditor::DISPLAYS, $disabled)
                     . self::configSelect('Required', $cid, $config->required ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
-                    . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled)
+                    . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled, ['Variable'], $config->type)
                     . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
                 . '</div></details>';
         }
@@ -607,9 +612,10 @@ final class PageView
     }
 
     /** One Config attribute input, tagged for the field change set. */
-    private static function configInput(string $attribute, string $cid, string $value, int $max, string $disabled, bool $wide = false): string
+    private static function configInput(string $attribute, string $cid, string $value, int $max, string $disabled, bool $wide = false, ?array $visibleTypes = null, string $currentType = ''): string
     {
-        return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"><span>' . self::esc($attribute) . '</span>'
+        $typeAttrs = self::typeVisibilityAttributes($visibleTypes, $currentType);
+        return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"' . $typeAttrs . '><span>' . self::esc($attribute) . '</span>'
             . '<input class="ts-input" type="text" data-config="' . $cid . '" data-attribute="' . self::esc($attribute) . '"'
             . ' data-original="' . self::esc($value) . '"'
             . ' maxlength="' . $max . '" value="' . self::esc($value) . '"' . $disabled . '></label>';
@@ -624,8 +630,9 @@ final class PageView
      * because otherwise the browser would show the first allowed value and
      * look as though it were stored.
      */
-    private static function configSelect(string $attribute, string $cid, string $current, array $allowed, string $disabled): string
+    private static function configSelect(string $attribute, string $cid, string $current, array $allowed, string $disabled, ?array $visibleTypes = null, string $currentType = ''): string
     {
+        $typeAttrs = self::typeVisibilityAttributes($visibleTypes, $currentType);
         $options = '';
         if ($current === '') {
             $options .= '<option value="" selected>(not set)</option>';
@@ -636,10 +643,21 @@ final class PageView
             $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
                 . self::esc($value) . '</option>';
         }
-        return '<label class="ts-field"><span>' . self::esc($attribute) . '</span>'
+        return '<label class="ts-field"' . $typeAttrs . '><span>' . self::esc($attribute) . '</span>'
             . '<select class="ts-input" data-config="' . $cid . '" data-attribute="' . self::esc($attribute) . '"'
             . ' data-original="' . self::esc($current) . '"' . $disabled . '>'
             . $options . '</select></label>';
+    }
+
+    /** Preserve hidden fields in the DOM while tailoring the visible controls to a Config type. */
+    private static function typeVisibilityAttributes(?array $visibleTypes, string $currentType): string
+    {
+        if ($visibleTypes === null) {
+            return '';
+        }
+        $types = implode(',', $visibleTypes);
+        $hidden = $currentType !== '' && $currentType !== 'Label' && !in_array($currentType, $visibleTypes, true);
+        return ' data-visible-types="' . self::esc($types) . '"' . ($hidden ? ' hidden' : '');
     }
 
     /**
@@ -657,18 +675,20 @@ final class PageView
      */
     private static function newEntryTemplate(string $disabled): string
     {
-        $input = static function (string $attribute, int $max, bool $wide = false) use ($disabled): string {
-            return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"><span>' . self::esc($attribute) . '</span>'
+        $input = static function (string $attribute, int $max, bool $wide = false, ?array $visibleTypes = null, string $currentType = 'Path') use ($disabled): string {
+            $typeAttrs = self::typeVisibilityAttributes($visibleTypes, $currentType);
+            return '<label class="ts-field' . ($wide ? ' ts-field-wide' : '') . '"' . $typeAttrs . '><span>' . self::esc($attribute) . '</span>'
                 . '<input class="ts-input" type="text" data-new="' . self::esc($attribute) . '"'
                 . ' maxlength="' . $max . '" value=""' . $disabled . '></label>';
         };
-        $select = static function (string $attribute, array $allowed, string $current) use ($disabled): string {
+        $select = static function (string $attribute, array $allowed, string $current, ?array $visibleTypes = null, string $currentType = 'Path') use ($disabled): string {
+            $typeAttrs = self::typeVisibilityAttributes($visibleTypes, $currentType);
             $options = '';
             foreach ($allowed as $value) {
                 $options .= '<option value="' . self::esc($value) . '"' . ($value === $current ? ' selected' : '') . '>'
                     . self::esc($value) . '</option>';
             }
-            return '<label class="ts-field"><span>' . self::esc($attribute) . '</span>'
+            return '<label class="ts-field"' . $typeAttrs . '><span>' . self::esc($attribute) . '</span>'
                 . '<select class="ts-input" data-new="' . self::esc($attribute) . '"' . $disabled . '>'
                 . $options . '</select></label>';
         };
@@ -687,11 +707,11 @@ final class PageView
                 . $input('Name', 120)
                 . $select('Type', TemplateEditor::TYPES, 'Path')
                 . $input('Target', 200)
-                . $input('Mode', 20)
+                . $input('Mode', 20, false, ['Path', 'Port', 'Device'])
                 . $input('Default', 500)
                 . $select('Display', TemplateEditor::DISPLAYS, 'always')
                 . $select('Required', TemplateEditor::BOOLEANS, 'false')
-                . $select('Mask', TemplateEditor::BOOLEANS, 'false')
+                . $select('Mask', TemplateEditor::BOOLEANS, 'false', ['Variable'])
                 . $input('Description', 200, true)
             . '</div></details></template>';
     }

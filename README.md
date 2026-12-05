@@ -77,7 +77,7 @@ bash plugin/build.sh       # .txz tarball for distribution
 | --- | --- | --- |
 | 0 | Discovery and compatibility spike | ✅ done |
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
-| 2 | Field editor (metadata + Config entries, preview/apply, per-version backup deletion) | ✅ done |
+| 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
 | 3 | Advanced workflows (Compose import, diff, batch operations, retention settings) | ⬜ planned |
 | 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | ⬜ planned |
 
@@ -88,7 +88,7 @@ Backed by 547 automated assertions plus 173 run on the server itself. See
 matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the
 on-device verification record.
 
-Still **not** implemented: drag-and-drop ordering, undo/redo, ZIP import/export,
+Still **not** implemented: drag-and-drop ordering, ZIP import/export,
 diff, batch operations, and settings.
 
 ## Documentation

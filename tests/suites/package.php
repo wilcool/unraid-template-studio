@@ -112,6 +112,11 @@ TsTest::ok('apply reuses the verified temporary document for its response model'
     str_contains($writer, '$this->verifier($profile, $entry[\'origin\'], $entry[\'filename\'], $current[\'revision\'], false, $modelCallback)')
     && str_contains($writer, '$validatedDocument->toModel(true)')
     && !str_contains($writer, '$this->parser->parseString($formattedXml'));
+TsTest::ok('field drafts have bounded undo/redo history', str_contains($js, 'fieldHistoryLimit = 50')
+    && str_contains($js, 'function undoFields()') && str_contains($js, 'function redoFields()')
+    && str_contains($js, 'form.innerHTML = state'));
+TsTest::ok('field type changes update only the property presentation', str_contains($js, 'function refreshTypeFields(card)')
+    && str_contains($js, 'field.hidden = !!type'));
 
 /*
  * The API cannot be served by the page URL.

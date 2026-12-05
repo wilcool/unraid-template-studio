@@ -298,6 +298,156 @@
       && payload.add.length === 0;
   }
 
+  // The editor only varies the presentation of documented properties. Their
+  // inputs stay in the form while hidden, so changing Type never erases a
+  // value and the existing change-set still sends only deliberate edits.
+  function refreshTypeFields(card) {
+    if (!card) {
+      return;
+    }
+    var typeInput = card.querySelector('[data-attribute="Type"]') || card.querySelector('[data-new="Type"]');
+    var type = typeInput ? typeInput.value : '';
+    Array.prototype.forEach.call(card.querySelectorAll('[data-visible-types]'), function (field) {
+      var allowed = (field.getAttribute('data-visible-types') || '').split(',');
+      // Unknown and legacy types retain the complete documented form.
+      field.hidden = !!type && type !== 'Label' && allowed.indexOf(type) === -1;
+    });
+  }
+
+  function refreshAllTypeFields(form) {
+    if (!form) {
+      return;
+    }
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry], [data-new-entry]'), refreshTypeFields);
+  }
+
+  // Undo/redo is a bounded local history for the field-editor draft. It stores
+  // the form markup and live control values only; it never writes to disk.
+  var fieldUndo = [];
+  var fieldRedo = [];
+  var fieldHistoryTimer = null;
+  var fieldHistoryCurrent = null;
+  var fieldHistoryLimit = 50;
+
+  function captureFieldsState() {
+    var form = document.getElementById('ts-fields');
+    if (!form) {
+      return null;
+    }
+    var clone = form.cloneNode(true);
+    var liveControls = form.querySelectorAll('input, select, textarea');
+    var clonedControls = clone.querySelectorAll('input, select, textarea');
+    Array.prototype.forEach.call(clonedControls, function (copy, index) {
+      var live = liveControls[index];
+      if (!live) {
+        return;
+      }
+      if (copy.tagName === 'SELECT') {
+        Array.prototype.forEach.call(copy.options, function (option, optionIndex) {
+          if (optionIndex === live.selectedIndex) {
+            option.setAttribute('selected', 'selected');
+          } else {
+            option.removeAttribute('selected');
+          }
+        });
+      } else if (copy.tagName === 'TEXTAREA') {
+        copy.textContent = live.value;
+      } else {
+        copy.setAttribute('value', live.value);
+        if (live.type === 'checkbox' || live.type === 'radio') {
+          if (live.checked) {
+            copy.setAttribute('checked', 'checked');
+          } else {
+            copy.removeAttribute('checked');
+          }
+        }
+      }
+    });
+    Array.prototype.forEach.call(clone.querySelectorAll('[data-history-controls] button'), function (button) {
+      button.removeAttribute('disabled');
+    });
+    Array.prototype.forEach.call(clone.querySelectorAll('.ts-flash-local'), function (flash) {
+      flash.textContent = '';
+      flash.className = 'ts-flash ts-flash-local';
+    });
+    return clone.innerHTML;
+  }
+
+  function updateHistoryButtons() {
+    var undo = root.querySelector('[data-action="undo-fields"]');
+    var redo = root.querySelector('[data-action="redo-fields"]');
+    if (undo) {
+      undo.disabled = fieldUndo.length === 0;
+    }
+    if (redo) {
+      redo.disabled = fieldRedo.length === 0;
+    }
+  }
+
+  function commitFieldsHistory() {
+    if (fieldHistoryTimer !== null) {
+      window.clearTimeout(fieldHistoryTimer);
+      fieldHistoryTimer = null;
+    }
+    var next = captureFieldsState();
+    if (next === null || next === fieldHistoryCurrent) {
+      return;
+    }
+    if (fieldHistoryCurrent !== null) {
+      fieldUndo.push(fieldHistoryCurrent);
+      if (fieldUndo.length > fieldHistoryLimit) {
+        fieldUndo.shift();
+      }
+      fieldRedo = [];
+    }
+    fieldHistoryCurrent = next;
+    updateHistoryButtons();
+  }
+
+  function scheduleFieldsHistory() {
+    if (fieldHistoryTimer !== null) {
+      window.clearTimeout(fieldHistoryTimer);
+    }
+    fieldHistoryTimer = window.setTimeout(commitFieldsHistory, 350);
+  }
+
+  function restoreFieldsState(state) {
+    var form = document.getElementById('ts-fields');
+    if (!form || state === null) {
+      return;
+    }
+    form.innerHTML = state;
+    refreshAllTypeFields(form);
+    Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), syncNewCard);
+    fieldHistoryCurrent = captureFieldsState();
+    updateConfigCount();
+    updateHistoryButtons();
+  }
+
+  function undoFields() {
+    commitFieldsHistory();
+    if (!fieldUndo.length) {
+      return;
+    }
+    fieldRedo.push(fieldHistoryCurrent);
+    restoreFieldsState(fieldUndo.pop());
+    setFlash('Last field change undone.');
+  }
+
+  function redoFields() {
+    commitFieldsHistory();
+    if (!fieldRedo.length) {
+      return;
+    }
+    fieldUndo.push(fieldHistoryCurrent);
+    restoreFieldsState(fieldRedo.pop());
+    setFlash('Field change restored.');
+  }
+
+  refreshAllTypeFields(document.getElementById('ts-fields'));
+  fieldHistoryCurrent = captureFieldsState();
+  updateHistoryButtons();
+
   function fieldsRequest(action) {
     var form = document.getElementById('ts-fields');
     if (!form) {
@@ -607,14 +757,24 @@
 
   // Live summary for a new card, and the Mode default that follows its Type.
   root.addEventListener('input', function (event) {
+    if (event.target.closest && event.target.closest('#ts-fields')) {
+      scheduleFieldsHistory();
+    }
     var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
     if (card) {
       syncNewCard(card);
     }
   });
   root.addEventListener('change', function (event) {
+    var fieldCard = event.target.closest ? event.target.closest('[data-config-entry], [data-new-entry]') : null;
+    if (fieldCard) {
+      refreshTypeFields(fieldCard);
+    }
     var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
     if (!card) {
+      if (event.target.closest && event.target.closest('#ts-fields')) {
+        commitFieldsHistory();
+      }
       return;
     }
     if (event.target.getAttribute('data-new') === 'Type') {
@@ -625,6 +785,7 @@
       }
     }
     syncNewCard(card);
+    commitFieldsHistory();
   });
 
   root.addEventListener('click', function (event) {
@@ -634,18 +795,21 @@
     if (moveButton) {
       event.preventDefault();
       moveEntry(moveButton);
+      commitFieldsHistory();
       return;
     }
     var removeButton = event.target.closest('[data-remove-entry]');
     if (removeButton) {
       event.preventDefault();
       removeEntry(removeButton);
+      commitFieldsHistory();
       return;
     }
     var dropButton = event.target.closest('[data-drop-new]');
     if (dropButton) {
       event.preventDefault();
       dropNewEntry(dropButton);
+      commitFieldsHistory();
       return;
     }
 
@@ -664,6 +828,7 @@
       return;
     }
     if (action === 'apply') {
+      commitFieldsHistory();
       applyFields();
       return;
     }
@@ -673,6 +838,15 @@
     }
     if (action === 'add-entry') {
       addEntry();
+      commitFieldsHistory();
+      return;
+    }
+    if (action === 'undo-fields') {
+      undoFields();
+      return;
+    }
+    if (action === 'redo-fields') {
+      redoFields();
       return;
     }
     if (action === 'create') {

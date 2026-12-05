@@ -41,7 +41,7 @@ The **Deleted templates** panel has both Restore and a Delete action; the
 latter (`purgedeleted`) drops every backup of a deleted template so flash
 space can be reclaimed once a restore is no longer wanted.
 
-Not built: drag-and-drop ordering, undo/redo, CodeMirror-class source
+Not built: drag-and-drop ordering, CodeMirror-class source
 editing, ZIP export, multi-select batch actions, and the read-only form
 approximation in §7. Sections 4+ describe the target design; where the
 implementation is narrower it is noted at the section.
@@ -120,6 +120,19 @@ as "(unchanged)" rather than rewritten, so merely opening the page cannot
 change a file. Only show properties relevant to the selected field type, but
 preserve hidden/unknown attributes — unknown attributes are preserved because
 the DOM is edited in place, not rebuilt from the model.
+
+The implemented type-specific presentation shows `Mode` for Path, Port and
+Device entries, and `Mask` for Variable entries. Other documented controls
+remain visible where they apply across types. Hidden controls stay in the DOM;
+switching types does not clear their values, and the server only changes an
+attribute explicitly included in the change set. Unknown types show all
+documented controls so a legacy entry remains inspectable.
+
+The field editor has Undo and Redo for its unsaved draft, including value
+edits, add/remove, ordering and type changes. History is local to the current
+page and bounded to 50 states. Apply remains the only field-editor action that
+writes the template; the source XML textarea uses the browser's native edit
+history.
 
 ### Adding an entry
 

@@ -548,9 +548,23 @@
   margin-top: 8px;
 }
 
+.ts-history-actions {
+  flex-basis: 100%;
+  margin: 4px 0 0;
+}
+
+.ts-history-actions button:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
 .ts-config-body .ts-field {
   flex: initial;
   min-width: 0;
+}
+
+.ts-config-body .ts-field[hidden] {
+  display: none;
 }
 
 .ts-config-body .ts-field-wide {
