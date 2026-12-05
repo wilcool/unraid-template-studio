@@ -87,12 +87,10 @@ Acceptance status (2026-12-05):
 
 ## Phase 3 --- Advanced workflows
 
-Status (2026-12-05): the first vertical slice is implemented: compare a live
-template with a selected backup from the editor. The bounded line diff keeps
-unknown XML visible and redacts Config defaults/text in both snapshots when
-either version contains a masked entry. JSON template import/export is
-cancelled so Unraid XML remains the sole template format. Remaining Phase 3
-work is specified below.
+Status (2026-12-05): Compose import, backup comparison, batch Category/delete
+operations, and backup retention are implemented. JSON template import/export
+is cancelled so Unraid XML remains the sole template format. Template-to-
+template diff and Advanced Validation remain.
 
 | Feature | Status |
 | --- | --- |
@@ -102,7 +100,7 @@ work is specified below.
 | Template-to-template diff | not built |
 | Batch delete and Category label add/replace | done (per-file outcomes, revision checks and backups) |
 | Advanced validation settings | not built |
-| Backup retention settings | not built |
+| Backup retention settings | done (count/age/mixed/forever, manual snapshots, lock and integrity checks) |
 
 Features: - Compose import - XML diff - Batch
 operations - Advanced validation profiles - Backup retention settings
@@ -167,19 +165,25 @@ and warning policy. User-authored rules are deferred to a later phase.
 
 ### Backup Retention
 
-Support count, age, mixed and keep-forever policies, plus a manual protection
-lock for important versions. Proposed defaults are 20 versions and 30 days.
-Persist lock metadata separately from immutable backup XML and keep settings
-local; no database or background service is introduced.
-Mixed retention keeps a backup if it is among the newest N **or** is within D
-days; prune only when it is outside both windows. Keep-forever disables
-automatic pruning. Locked backups are never automatically deleted.
+Implemented: count, age, mixed and keep-forever policies, with a manual
+protection lock for important versions. Defaults keep the newest 20 versions
+or versions within 30 days. Policy settings and per-version checksums/locks
+are persisted separately from immutable backup XML; no database or background
+service is introduced. Mixed retention keeps a backup if it is among the
+newest N **or** is within D days; prune only when it is outside both windows.
+Keep-forever disables automatic pruning. Locked backups are never
+automatically deleted. Finite policies also observe the existing 16 MiB flash
+cap when possible, while protecting every newest backup. If locked or newest
+versions exceed the cap, they are retained and the Settings page reports the
+overage.
 
-Retain automatic backup before every overwrite, delete and restore. Add manual
-backup creation, history viewing, restore of a chosen version, automatic
-pruning and integrity verification. Verify hashes before restore and surface
-corruption instead of silently using it. Never delete the only recoverable
-backup for a deleted template; explain when this invariant prevents cleanup.
+Automatic backup before every overwrite, delete and restore remains in place.
+The editor supports manual backup creation, history viewing, restore of a
+chosen version, automatic pruning and integrity verification. New backups
+store a full SHA-256 beside the XML; legacy backups are checked against the
+short digest in their filenames. A mismatch blocks restore and is shown in the
+history. Automatic pruning never deletes the newest backup in any template
+directory, which preserves the only recovery version of a deleted template.
 Removing a locked backup or purging its template requires a separate explicit
 user action.
 
@@ -190,8 +194,6 @@ user action.
   stale revisions leave that template untouched.
 - Validation displays the four layers separately and distinguishes blocking
   errors from advisory warnings.
-- Automatic pruning respects locks and the unique-recovery invariant; restore
-  verifies backup integrity before writing.
 
 ## Phase 4 --- Ecosystem
 

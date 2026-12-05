@@ -42,6 +42,7 @@ final class JsonResponse
             'FORBIDDEN'         => 403,
             'NOT_FOUND'         => 404,
             'REVISION_CONFLICT' => 409,
+            'BACKUP_INTEGRITY_FAILED' => 409,
             'VALIDATION_FAILED' => 422,
             'PATH_NOT_ALLOWED'  => 400,
             'INVALID_REQUEST'   => 400,

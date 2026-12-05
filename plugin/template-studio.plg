@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.174345">
+<!ENTITY version    "2026.12.05.184308">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.174345
+### 2026.12.05.184308
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -2012,6 +2012,63 @@ require_once __DIR__ . '/src/bootstrap.php';
 
     if (action === 'compose-preview') { previewComposeImport(); return; }
     if (action === 'compose-create') { createComposeTemplates(button); return; }
+    if (action === 'backup-create') {
+      request('backup-create', { id: button.getAttribute('data-id') }, function (data) {
+        var detail = data.pruned && data.pruned.removedCount ? ' Automatic retention removed ' + data.pruned.removedCount + ' unlocked version(s).' : '';
+        setFlash('Manual backup created.' + detail, 'success');
+        go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=backupcreated');
+      });
+      return;
+    }
+    if (action === 'backup-lock') {
+      var wasLocked = button.getAttribute('data-locked') === '1';
+      confirmDialog({
+        title: wasLocked ? 'Unlock this backup?' : 'Keep this backup forever?',
+        body: wasLocked
+          ? 'This version may be removed by a later automatic cleanup if it falls outside the retention policy.'
+          : 'This version will be excluded from all automatic backup cleanup until you unlock it.',
+        confirmText: wasLocked ? 'Unlock backup' : 'Keep backup'
+      }).then(function (confirmed) {
+        if (!confirmed) { return; }
+        request('backup-lock', {
+          id: button.getAttribute('data-id'),
+          backup: button.getAttribute('data-backup'),
+          locked: wasLocked ? '0' : '1'
+        }, function () {
+          go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=' + (wasLocked ? 'backupunlocked' : 'backuplocked'));
+        });
+      });
+      return;
+    }
+    if (action === 'backup-settings-save') {
+      var settingsForm = document.getElementById('ts-backup-settings');
+      if (!settingsForm || (typeof settingsForm.reportValidity === 'function' && !settingsForm.reportValidity())) { return; }
+      var settingsDialog = document.getElementById('ts-dialog');
+      if (!settingsDialog || typeof settingsDialog.showModal !== 'function') {
+        setFlash('A confirmation dialog is not available; the retention policy was not changed.', 'warn');
+        return;
+      }
+      var mode = settingsForm.elements.mode.value;
+      confirmDialog({
+        title: 'Save backup retention policy?',
+        body: mode === 'forever'
+          ? 'Automatic cleanup will stop. Backup files can continue to use available flash space.'
+          : 'Old unlocked versions outside the selected policy may be deleted now, subject to protected recovery snapshots and the flash space cap.',
+        confirmText: 'Save policy'
+      }).then(function (confirmed) {
+        if (!confirmed) { return; }
+        request('backup-settings-save', {
+          mode: mode,
+          count: settingsForm.elements.count.value,
+          days: settingsForm.elements.days.value,
+          confirmed: '1'
+        }, function (data) {
+          var removed = data.pruned ? data.pruned.removedCount : 0;
+          setFlash('Backup retention policy saved. ' + removed + ' unlocked version(s) removed.', 'success');
+        });
+      });
+      return;
+    }
 
     if (action === 'save') {
       saveEditor();
@@ -2145,7 +2202,8 @@ require_once __DIR__ . '/src/bootstrap.php';
       confirmDialog({
         title: 'Delete this backup?',
         body: backupName + ' will be removed from flash. ' + templateName
-          + ' itself is not touched, and the other versions stay.',
+          + ' itself is not touched, and the other versions stay.'
+          + (button.getAttribute('data-locked') === '1' ? ' This backup is locked; confirming here explicitly removes that protection and deletes it.' : ''),
         confirmText: 'Delete backup',
         danger: true
       }).then(function (confirmed) {
@@ -2168,7 +2226,7 @@ require_once __DIR__ . '/src/bootstrap.php';
       button.disabled = true;
       confirmDialog({
         title: 'Forget this deleted template?',
-        body: 'All backups of ' + forgetName + ' will be removed from flash. It will no longer be restorable.',
+        body: 'All backups of ' + forgetName + ', including manually kept versions, will be removed from flash. It will no longer be restorable.',
         confirmText: 'Delete backups',
         danger: true
       }).then(function (confirmed) {
@@ -2395,6 +2453,7 @@ final class JsonResponse
             'FORBIDDEN'         => 403,
             'NOT_FOUND'         => 404,
             'REVISION_CONFLICT' => 409,
+            'BACKUP_INTEGRITY_FAILED' => 409,
             'VALIDATION_FAILED' => 422,
             'PATH_NOT_ALLOWED'  => 400,
             'INVALID_REQUEST'   => 400,
@@ -2464,19 +2523,20 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
+        'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -2524,6 +2584,10 @@ final class Router
             'batch-category' => $this->batchCategory($input),
             'compose-preview' => $this->composePreview($input),
             'compose-import' => $this->composeImport($input),
+            'backup-settings' => ['settings' => $this->backup->retentionSettings(), 'stats' => $this->backup->retentionStats()],
+            'backup-settings-save' => $this->saveBackupSettings($input),
+            'backup-create' => $this->createManualBackup($input),
+            'backup-lock' => $this->setBackupLock($input),
         };
     }
 
@@ -3037,6 +3101,47 @@ final class Router
         ];
     }
 
+    private function createManualBackup(array $input): array
+    {
+        $id = $this->requireId($input);
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates cannot be backed up manually.');
+        }
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        $created = $this->backup->create($id, $entry['filename'], $current['bytes']);
+        $this->log->record('manual-backup', ['origin' => $entry['origin'], 'filename' => $entry['filename'], 'backup' => $created['name']]);
+        return ['id' => $id, 'backup' => $created['name'], 'pruned' => $created['pruned'], 'backups' => $this->backup->list($id)];
+    }
+
+    private function setBackupLock(array $input): array
+    {
+        $id = $this->requireId($input);
+        $this->catalog->get($id);
+        $backupName = $this->requireString($input, 'backup', 255);
+        $rawLocked = $this->requireString($input, 'locked', 5);
+        if (!in_array($rawLocked, ['1', '0', 'true', 'false'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The backup lock value must be true or false.', ['reason' => 'locked']);
+        }
+        $result = $this->backup->setLocked($id, $backupName, in_array($rawLocked, ['1', 'true'], true));
+        $this->log->record($result['locked'] ? 'backup-lock' : 'backup-unlock', ['backup' => $backupName]);
+        return $result + ['backups' => $this->backup->list($id)];
+    }
+
+    private function saveBackupSettings(array $input): array
+    {
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Changing retention requires confirmation.', ['reason' => 'confirmation']);
+        }
+        $mode = $this->requireString($input, 'mode', 16);
+        $count = $this->positiveInteger($input, 'count', 500);
+        $days = $this->positiveInteger($input, 'days', 3650);
+        $result = $this->backup->saveRetentionSettings($mode, $count, $days);
+        $this->log->record('backup-retention', ['mode' => $mode, 'count' => $count, 'days' => $days, 'pruned' => $result['pruned']['removedCount']]);
+        return $result;
+    }
+
     /**
      * Forget a deleted template: remove all of its backups from flash.
      *
@@ -3191,6 +3296,19 @@ final class Router
         }
         if (strlen($value) > $max) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Field is too long: ' . $key . '.', ['reason' => $key]);
+        }
+        return $value;
+    }
+
+    private function positiveInteger(array $input, string $key, int $max): int
+    {
+        $raw = $this->requireString($input, $key, 6);
+        if (preg_match('/^[0-9]{1,6}$/', $raw) !== 1) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The ' . $key . ' value must be a positive whole number.', ['reason' => $key]);
+        }
+        $value = (int)$raw;
+        if ($value < 1 || $value > $max) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The ' . $key . ' value is outside the supported range.', ['reason' => $key]);
         }
         return $value;
     }
@@ -3535,7 +3653,8 @@ final class Config
     public const MAX_CATALOG_FILES = 5000;
 
     /** Backup retention defaults (flash is FAT32: bytes matter). */
-    public const BACKUP_VERSIONS_PER_TEMPLATE = 10;
+    public const BACKUP_VERSIONS_PER_TEMPLATE = 20;
+    public const BACKUP_DAYS = 30;
     public const BACKUP_BYTES_TOTAL = 16777216; // 16 MiB
 
     /** Operation log is size-capped and rotated, never unbounded. */
@@ -4882,7 +5001,8 @@ declare(strict_types=1);
  * versions per template and the total bytes under the backup root, and every
  * backup is written with the same temp-file + atomic rename used for templates.
  *
- * Layout: <root>/<template-id>/<UTC timestamp>-<hash8>.xml
+ * Layout: <root>/<template-id>/<UTC timestamp>-<hash8>-<template>.xml plus a
+ * small adjacent .meta.json sidecar (full checksum and manual keep lock).
  */
 
 namespace TemplateStudio\Fs;
@@ -4892,11 +5012,56 @@ use TemplateStudio\Error\TemplateStudioException;
 
 final class BackupManager
 {
+    private readonly int $maxVersions;
+    private readonly int $maxTotalBytes;
+    private bool $settingsReadable = true;
+
     public function __construct(
         private readonly string $root = Config::PLUGIN_DIR . '/backups',
-        private readonly int $maxVersions = Config::BACKUP_VERSIONS_PER_TEMPLATE,
-        private readonly int $maxTotalBytes = Config::BACKUP_BYTES_TOTAL,
-    ) {}
+        ?int $maxVersions = null,
+        ?int $maxTotalBytes = null,
+    ) {
+        $this->maxVersions = max(1, $maxVersions ?? Config::BACKUP_VERSIONS_PER_TEMPLATE);
+        $this->maxTotalBytes = max(1, $maxTotalBytes ?? Config::BACKUP_BYTES_TOTAL);
+    }
+
+    /** @return array{mode:string,count:int,days:int,bytesLimit:int,warning?:string} */
+    public function retentionSettings(): array
+    {
+        $settings = $this->loadSettings();
+        return $settings;
+    }
+
+    /** @return array{versions:int,bytes:int,locked:int,bytesLimit:int,overLimit:bool} */
+    public function retentionStats(): array
+    {
+        $versions = 0;
+        $bytes = 0;
+        $locked = 0;
+        foreach ($this->templateIds() as $id) {
+            foreach ($this->list($id, false) as $entry) {
+                $versions++;
+                $bytes += $entry['size'];
+                $locked += $entry['locked'] ? 1 : 0;
+            }
+        }
+        return ['versions' => $versions, 'bytes' => $bytes, 'locked' => $locked, 'bytesLimit' => $this->maxTotalBytes, 'overLimit' => $bytes > $this->maxTotalBytes];
+    }
+
+    /** Persist validated retention settings and apply them to existing history. */
+    public function saveRetentionSettings(string $mode, int $count, int $days): array
+    {
+        if (!in_array($mode, ['count', 'age', 'mixed', 'forever'], true)
+            || $count < 1 || $count > 500 || $days < 1 || $days > 3650) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Backup retention settings are outside the supported range.', ['reason' => 'retention']);
+        }
+        $this->ensureRoot();
+        $settings = ['version' => 1, 'mode' => $mode, 'count' => $count, 'days' => $days];
+        FilesystemAdapter::writeFileAtomic($this->settingsPath(), json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        $this->settingsReadable = true;
+        $pruned = $this->pruneAll();
+        return ['settings' => $this->retentionSettings(), 'pruned' => $pruned];
+    }
 
     public function root(): string
     {
@@ -4937,10 +5102,15 @@ final class BackupManager
         }
 
         FilesystemAdapter::writeFileAtomic($path, $bytes);
-        $this->pruneTemplate($templateId);
-        $this->pruneTotalBytes();
+        try {
+            $this->writeMetadata($templateId, $name, hash('sha256', $bytes), false);
+        } catch (\Throwable $e) {
+            @unlink($path);
+            throw $e;
+        }
+        $pruned = $this->pruneAll();
 
-        return ['name' => $name, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes)];
+        return ['name' => $name, 'size' => strlen($bytes), 'sha256' => hash('sha256', $bytes), 'pruned' => $pruned];
     }
 
     /**
@@ -4976,6 +5146,9 @@ final class BackupManager
     /** IDs that still have backup directories on flash. */
     public function templateIds(): array
     {
+        if (is_link($this->root) || !is_dir($this->root)) {
+            return [];
+        }
         $ids = [];
         foreach (@scandir($this->root) ?: [] as $name) {
             if ($name === '.' || $name === '..' || !PathPolicy::isSafeId($name)) {
@@ -4989,12 +5162,17 @@ final class BackupManager
     }
 
     /**
-     * @return list<array{name:string,size:int,mtime:int,sha256?:string}>
+     * @return list<array{name:string,size:int,mtime:int,sha256?:string,locked:bool,integrity:string}>
      */
     public function list(string $templateId, bool $includeHashes = true): array
     {
         $dir = $this->dirFor($templateId);
-        if (!is_dir($dir)) {
+        if (is_link($this->root) || is_link($dir) || !is_dir($dir)) {
+            return [];
+        }
+        $realDir = realpath($dir);
+        $realRoot = realpath($this->root);
+        if ($realDir === false || $realRoot === false || !PathPolicy::isContainedIn($realDir, $realRoot)) {
             return [];
         }
         $out = [];
@@ -5013,9 +5191,13 @@ final class BackupManager
                 'size'   => $size === false ? 0 : $size,
                 'mtime'  => $mtime === false ? 0 : $mtime,
             ];
+            $metadata = $this->readMetadata($templateId, $name);
+            $row['locked'] = (bool)($metadata['locked'] ?? false);
+            $row['integrity'] = 'unknown';
             if ($includeHashes) {
                 $hash = @hash_file('sha256', $path);
                 $row['sha256'] = $hash === false ? '' : $hash;
+                $row['integrity'] = $hash === false ? 'unknown' : $this->integrityStatus($name, $hash, $metadata);
             }
             $out[] = $row;
         }
@@ -5032,20 +5214,19 @@ final class BackupManager
         return $out;
     }
 
-    /** @return array{bytes:string,sha256:string,mtime:int} */
+    /** @return array{bytes:string,sha256:string,mtime:int,integrity:string} */
     public function read(string $templateId, string $backupName): array
     {
         if (!PathPolicy::isSafeBackupName($backupName)) {
             throw TemplateStudioException::pathNotAllowed('backup-name');
         }
-        $dir  = $this->dirFor($templateId);
+        $dir  = $this->checkedTemplateDir($templateId);
         $path = $dir . DIRECTORY_SEPARATOR . $backupName;
         if (is_link($path) || !is_file($path)) {
             throw TemplateStudioException::notFound('The backup file');
         }
         $real     = realpath($path);
-        $realRoot = realpath($this->root);
-        if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+        if ($real === false || !PathPolicy::isContainedIn($real, $dir)) {
             throw TemplateStudioException::pathNotAllowed('containment');
         }
         $size = @filesize($real);
@@ -5056,8 +5237,21 @@ final class BackupManager
         if ($bytes === false) {
             throw new TemplateStudioException('INTERNAL_ERROR', 'The backup file could not be read.');
         }
+        $sha256 = hash('sha256', $bytes);
+        $integrity = $this->integrityStatus($backupName, $sha256, $this->readMetadata($templateId, $backupName));
+        if ($integrity !== 'ok') {
+            throw new TemplateStudioException('BACKUP_INTEGRITY_FAILED', 'This backup failed its integrity check and cannot be restored.', ['reason' => $integrity]);
+        }
         $mtime = @filemtime($real);
-        return ['bytes' => $bytes, 'sha256' => hash('sha256', $bytes), 'mtime' => $mtime === false ? 0 : $mtime];
+        return ['bytes' => $bytes, 'sha256' => $sha256, 'mtime' => $mtime === false ? 0 : $mtime, 'integrity' => $integrity];
+    }
+
+    /** Protect or unprotect a verified snapshot from automatic cleanup. */
+    public function setLocked(string $templateId, string $backupName, bool $locked): array
+    {
+        $snapshot = $this->read($templateId, $backupName);
+        $this->writeMetadata($templateId, $backupName, $snapshot['sha256'], $locked);
+        return ['name' => $backupName, 'locked' => $locked, 'integrity' => 'ok'];
     }
 
     /**
@@ -5080,20 +5274,20 @@ final class BackupManager
         if (!PathPolicy::isSafeBackupName($backupName)) {
             throw TemplateStudioException::pathNotAllowed('backup-name');
         }
-        $dir  = $this->dirFor($templateId);
+        $dir  = $this->checkedTemplateDir($templateId);
         $path = $dir . DIRECTORY_SEPARATOR . $backupName;
         if (is_link($path) || !is_file($path)) {
             throw TemplateStudioException::notFound('The backup file');
         }
         $real     = realpath($path);
-        $realRoot = realpath($this->root);
-        if ($real === false || $realRoot === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+        if ($real === false || !PathPolicy::isContainedIn($real, $dir)) {
             throw TemplateStudioException::pathNotAllowed('containment');
         }
         $size = @filesize($real);
         if (!@unlink($real)) {
             throw new TemplateStudioException('INTERNAL_ERROR', 'The backup file could not be removed.');
         }
+        $this->removeMetadata($templateId, $backupName);
         return ['name' => $backupName, 'size' => $size === false ? 0 : $size];
     }
 
@@ -5111,6 +5305,9 @@ final class BackupManager
     public function purge(string $templateId): array
     {
         $dir = $this->dirFor($templateId);
+        if (is_link($this->root) || is_link($dir)) {
+            throw TemplateStudioException::pathNotAllowed('backup-symlink');
+        }
         if (!is_dir($dir)) {
             return ['id' => $templateId, 'versions' => 0, 'bytes' => 0];
         }
@@ -5129,6 +5326,7 @@ final class BackupManager
             }
             if (@unlink($real)) {
                 $bytes += (int)$entry['size'];
+                $this->removeMetadata($templateId, $entry['name']);
             }
         }
         // Drop the directory when it is empty; ignore failures — a leftover
@@ -5147,7 +5345,11 @@ final class BackupManager
 
     private function ensureDir(string $templateId): string
     {
+        $this->ensureRoot();
         $dir = $this->dirFor($templateId);
+        if (is_link($dir)) {
+            throw TemplateStudioException::pathNotAllowed('backup-template-symlink');
+        }
         if (!is_dir($dir)) {
             if (!@mkdir($dir, 0755, true) && !is_dir($dir)) {
                 throw new TemplateStudioException('BACKUP_FAILED', 'The backup directory could not be created.');
@@ -5156,57 +5358,225 @@ final class BackupManager
         return $dir;
     }
 
-    /** Keep at most N versions of one template, oldest first. */
-    private function pruneTemplate(string $templateId): void
+    /** Apply the count/age/mixed policy and then the flash byte safety cap. */
+    public function pruneAll(): array
     {
-        $entries = $this->list($templateId);
-        $dir     = $this->dirFor($templateId);
-        for ($i = $this->maxVersions; $i < count($entries); $i++) {
-            @unlink($dir . DIRECTORY_SEPARATOR . $entries[$i]['name']);
+        $settings = $this->loadSettings();
+        if (!$this->settingsReadable || $settings['mode'] === 'forever') {
+            $total = $this->totalBytes();
+            return ['removedCount' => 0, 'removedBytes' => 0, 'retainedCount' => $this->totalCount(), 'retainedBytes' => $total, 'overLimit' => $total > $this->maxTotalBytes];
         }
-    }
-
-    /**
-     * Enforce the global byte cap. The newest backup of each template is
-     * always kept so a template never becomes unrestorable.
-     */
-    private function pruneTotalBytes(): void
-    {
-        $all = [];
-        $newestPerTemplate = [];
-
-        foreach (@scandir($this->root) ?: [] as $templateId) {
-            if (!PathPolicy::isSafeId($templateId)) {
-                continue;
-            }
+        $removed = ['count' => 0, 'bytes' => 0];
+        foreach ($this->templateIds() as $templateId) {
             $entries = $this->list($templateId, false);
-            if ($entries === []) {
-                continue;
-            }
-            $newestPerTemplate[$templateId] = $entries[0]['name'];
-            foreach ($entries as $entry) {
-                $all[] = ['template' => $templateId, 'name' => $entry['name'], 'size' => $entry['size']];
+            foreach ($entries as $index => $entry) {
+                $newest = $index === 0; // also protects the only recovery version of a deleted template
+                if ($newest || $entry['locked'] || $this->withinPolicy($entry, $index, $settings)) {
+                    continue;
+                }
+                if ($this->removeAutomatically($templateId, $entry['name'])) {
+                    $removed['count']++;
+                    $removed['bytes'] += $entry['size'];
+                }
             }
         }
 
+        // The independent 16 MiB flash safety cap still applies to finite
+        // policies. It follows the same lock and newest-version protections.
+        $all = [];
+        foreach ($this->templateIds() as $templateId) {
+            foreach ($this->list($templateId, false) as $entry) {
+                $all[] = ['template' => $templateId] + $entry;
+            }
+        }
         $total = array_sum(array_column($all, 'size'));
-        if ($total <= $this->maxTotalBytes) {
-            return;
-        }
-
-        usort($all, static fn(array $a, array $b): int => strcmp($a['name'], $b['name']));
+        usort($all, static fn(array $a, array $b): int => [$a['mtime'], $a['name']] <=> [$b['mtime'], $b['name']]);
         foreach ($all as $entry) {
             if ($total <= $this->maxTotalBytes) {
                 break;
             }
-            if ($newestPerTemplate[$entry['template']] === $entry['name']) {
+            $entries = $this->list($entry['template'], false);
+            if (($entries[0]['name'] ?? '') === $entry['name'] || $entry['locked']) {
                 continue;
             }
-            $path = $this->root . DIRECTORY_SEPARATOR . $entry['template'] . DIRECTORY_SEPARATOR . $entry['name'];
-            if (@unlink($path)) {
+            if ($this->removeAutomatically($entry['template'], $entry['name'])) {
                 $total -= $entry['size'];
+                $removed['count']++;
+                $removed['bytes'] += $entry['size'];
             }
         }
+        $remainingCount = $this->totalCount();
+        $remainingBytes = $this->totalBytes();
+        return ['removedCount' => $removed['count'], 'removedBytes' => $removed['bytes'], 'retainedCount' => $remainingCount, 'retainedBytes' => $remainingBytes, 'overLimit' => $remainingBytes > $this->maxTotalBytes];
+    }
+
+    private function withinPolicy(array $entry, int $index, array $settings): bool
+    {
+        $withinCount = $index < $settings['count'];
+        $cutoff = time() - ($settings['days'] * 86400);
+        $withinAge = (int)$entry['mtime'] >= $cutoff;
+        return match ($settings['mode']) {
+            'count' => $withinCount,
+            'age' => $withinAge,
+            'mixed' => $withinCount || $withinAge,
+            default => true,
+        };
+    }
+
+    private function removeAutomatically(string $templateId, string $backupName): bool
+    {
+        $metadata = $this->readMetadata($templateId, $backupName);
+        if (($metadata['locked'] ?? false) === true) {
+            return false;
+        }
+        try {
+            $dir = $this->checkedTemplateDir($templateId);
+        } catch (TemplateStudioException) {
+            return false;
+        }
+        $path = $dir . DIRECTORY_SEPARATOR . $backupName;
+        if (is_link($path) || !is_file($path)) {
+            return false;
+        }
+        $real = realpath($path);
+        if ($real === false || !PathPolicy::isContainedIn($real, $dir) || !@unlink($real)) {
+            return false;
+        }
+        $this->removeMetadata($templateId, $backupName);
+        return true;
+    }
+
+    private function totalCount(): int
+    {
+        return array_sum(array_map(fn(string $id): int => count($this->list($id, false)), $this->templateIds()));
+    }
+
+    private function totalBytes(): int
+    {
+        $total = 0;
+        foreach ($this->templateIds() as $id) {
+            foreach ($this->list($id, false) as $entry) {
+                $total += $entry['size'];
+            }
+        }
+        return $total;
+    }
+
+    private function loadSettings(): array
+    {
+        $defaults = [
+            'mode' => $this->maxVersions === Config::BACKUP_VERSIONS_PER_TEMPLATE ? 'mixed' : 'count',
+            'count' => $this->maxVersions,
+            'days' => Config::BACKUP_DAYS,
+            'bytesLimit' => $this->maxTotalBytes,
+        ];
+        if (is_link($this->root)) {
+            $this->settingsReadable = false;
+            return $defaults + ['warning' => 'Backup settings could not be read; automatic cleanup is paused.'];
+        }
+        $path = $this->settingsPath();
+        if (!file_exists($path) && !is_link($path)) {
+            $this->settingsReadable = true;
+            return $defaults;
+        }
+        if (is_link($path) || (@filesize($path) ?: 0) > 4096) {
+            $this->settingsReadable = false;
+            return $defaults + ['warning' => 'Backup settings could not be read; automatic cleanup is paused.'];
+        }
+        $raw = @file_get_contents($path);
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($data) || ($data['version'] ?? null) !== 1
+            || !in_array($data['mode'] ?? null, ['count', 'age', 'mixed', 'forever'], true)
+            || !is_int($data['count'] ?? null) || $data['count'] < 1 || $data['count'] > 500
+            || !is_int($data['days'] ?? null) || $data['days'] < 1 || $data['days'] > 3650) {
+            $this->settingsReadable = false;
+            return $defaults + ['warning' => 'Backup settings are invalid; automatic cleanup is paused.'];
+        }
+        $this->settingsReadable = true;
+        return ['mode' => $data['mode'], 'count' => $data['count'], 'days' => $data['days'], 'bytesLimit' => $this->maxTotalBytes];
+    }
+
+    private function settingsPath(): string
+    {
+        return $this->root . DIRECTORY_SEPARATOR . 'retention.json';
+    }
+
+    private function checkedTemplateDir(string $templateId): string
+    {
+        $dir = $this->dirFor($templateId);
+        if (is_link($this->root) || is_link($dir)) {
+            throw TemplateStudioException::pathNotAllowed('backup-symlink');
+        }
+        $root = realpath($this->root);
+        $real = realpath($dir);
+        if ($root === false || $real === false || !PathPolicy::isContainedIn($real, $root)) {
+            throw TemplateStudioException::notFound('The backup directory');
+        }
+        return $real;
+    }
+
+    private function ensureRoot(): void
+    {
+        if (is_link($this->root)) {
+            throw TemplateStudioException::pathNotAllowed('backup-root-symlink');
+        }
+        if (!is_dir($this->root) && !@mkdir($this->root, 0755, true) && !is_dir($this->root)) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The backup directory could not be created.');
+        }
+        if (realpath($this->root) === false) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The backup directory could not be resolved.');
+        }
+    }
+
+    private function metadataPath(string $templateId, string $backupName): string
+    {
+        return $this->dirFor($templateId) . DIRECTORY_SEPARATOR . $backupName . '.meta.json';
+    }
+
+    private function readMetadata(string $templateId, string $backupName): ?array
+    {
+        $path = $this->metadataPath($templateId, $backupName);
+        if (!file_exists($path) && !is_link($path)) {
+            return null;
+        }
+        if (is_link($path) || !is_file($path) || (@filesize($path) ?: 0) > 2048) {
+            return ['invalid' => true, 'locked' => true];
+        }
+        $data = json_decode((string)@file_get_contents($path), true);
+        if (!is_array($data) || ($data['version'] ?? null) !== 1 || !is_string($data['sha256'] ?? null)
+            || preg_match('/^[a-f0-9]{64}$/', $data['sha256']) !== 1 || !is_bool($data['locked'] ?? null)) {
+            return ['invalid' => true, 'locked' => true];
+        }
+        return $data;
+    }
+
+    private function writeMetadata(string $templateId, string $backupName, string $sha256, bool $locked): void
+    {
+        $data = ['version' => 1, 'sha256' => $sha256, 'locked' => $locked];
+        FilesystemAdapter::writeFileAtomic($this->metadataPath($templateId, $backupName), json_encode($data, JSON_UNESCAPED_SLASHES) . "\n");
+    }
+
+    private function removeMetadata(string $templateId, string $backupName): void
+    {
+        $path = $this->metadataPath($templateId, $backupName);
+        if (is_link($path)) {
+            return;
+        }
+        if (is_file($path)) {
+            @unlink($path);
+        }
+    }
+
+    private function integrityStatus(string $backupName, string $sha256, ?array $metadata): string
+    {
+        if (($metadata['invalid'] ?? false) === true) {
+            return 'unknown';
+        }
+        if (is_string($metadata['sha256'] ?? null)) {
+            return hash_equals($metadata['sha256'], $sha256) ? 'ok' : 'corrupt';
+        }
+        $parsed = PathPolicy::parseBackupName($backupName);
+        return $parsed !== null && hash_equals($parsed['hash'], substr($sha256, 0, 8)) ? 'ok' : 'corrupt';
     }
 }
 
@@ -7583,6 +7953,7 @@ final class PageView
             $body = match ($view) {
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
+                'settings'    => self::settingsView($get, $backup, $csrf),
                 'diagnostics' => self::diagnosticsView(),
                 default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
@@ -7983,22 +8354,28 @@ final class PageView
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
 
-        $html .= '<h3 class="ts-subtitle">Backups</h3>';
+        $html .= '<h3 class="ts-subtitle">Backups</h3>'
+            . '<div class="ts-actions"><button class="ts-btn" type="button" data-action="backup-create" data-id="' . self::esc($id) . '"' . $disabled . '>Create backup now</button>'
+            . '<a class="ts-btn" href="' . self::url(['view' => 'settings']) . '">Retention settings</a></div>';
         if ($backups === []) {
             $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
         } else {
-            $html .= '<p class="ts-muted">Newest first. Retention keeps the last '
-                . (int)Config::BACKUP_VERSIONS_PER_TEMPLATE . ' versions; delete one to free flash space sooner.</p>';
+            $retention = $backup->retentionSettings();
+            $html .= '<p class="ts-muted">Newest first. Current policy: ' . self::esc($retention['mode'])
+                . ($retention['mode'] === 'forever' ? '' : ' &middot; ' . (int)$retention['count'] . ' versions / ' . (int)$retention['days'] . ' days')
+                . '. Locked backups and the newest recovery version are not automatically removed.</p>';
             $html .= '<div class="ts-table-scroll"><table class="ts-table"><thead><tr>'
-                . '<th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+                . '<th>Backup</th><th>Size</th><th>Created</th><th>Integrity</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
             foreach ($backups as $item) {
                 $html .= '<tr><td class="ts-mono ts-wrap">' . self::esc((string)$item['name']) . '</td>'
                     . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$item['size'])) . '</td>'
                     . '<td class="ts-nowrap">' . self::esc(date('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
+                    . '<td><span class="ts-badge ' . ($item['integrity'] === 'ok' ? 'ts-badge-user' : 'ts-badge-warn') . '">' . self::esc(strtoupper((string)$item['integrity'])) . '</span>'
+                    . (!empty($item['locked']) ? ' <span class="ts-badge">KEPT</span>' : '') . '</td>'
                     . '<td class="ts-actions-col"><div class="ts-row-actions">'
                         . '<button class="ts-btn" type="button" data-action="restore"'
                         . ' data-id="' . self::esc($id) . '"'
-                        . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button>'
+                        . ' data-backup="' . self::esc((string)$item['name']) . '"' . ($item['integrity'] === 'ok' ? $disabled : ' disabled title="Integrity check failed"') . '>Restore</button>'
                         . ($doc !== null
                             ? '<button class="ts-btn" type="button" data-action="diff"'
                                 . ' data-id="' . self::esc($id) . '"'
@@ -8007,13 +8384,54 @@ final class PageView
                         . '<button class="ts-btn ts-btn-danger" type="button" data-action="deletebackup"'
                         . ' data-id="' . self::esc($id) . '"'
                         . ' data-backup="' . self::esc((string)$item['name']) . '"'
+                        . ' data-locked="' . (!empty($item['locked']) ? '1' : '0') . '"'
                         . ' data-name="' . self::esc((string)$entry['name']) . '"' . $disabled . '>Delete</button>'
+                        . '<button class="ts-btn" type="button" data-action="backup-lock"'
+                        . ' data-id="' . self::esc($id) . '" data-backup="' . self::esc((string)$item['name']) . '"'
+                        . ' data-locked="' . (!empty($item['locked']) ? '1' : '0') . '"'
+                        . ($item['integrity'] === 'ok' ? $disabled : ' disabled title="Only verified backups can be locked"') . '>'
+                        . (!empty($item['locked']) ? 'Unlock' : 'Keep forever') . '</button>'
                     . '</div></td></tr>';
             }
             $html .= '</tbody></table></div>';
         }
 
         $html .= '</section>';
+        return $html;
+    }
+
+    private static function settingsView(array $get, BackupManager $backup, ?string $csrf): string
+    {
+        $settings = $backup->retentionSettings();
+        $stats = $backup->retentionStats();
+        $disabled = $csrf === null ? ' disabled' : '';
+        $html = '<section class="ts-section"><p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; Templates</a></p>'
+            . self::noticeBanner($get) . '<h2 class="ts-title">Backup retention</h2>'
+            . '<p class="ts-muted">Automatic cleanup always keeps each template’s newest backup, including the only recovery version of a deleted template. Locked versions are never removed automatically.</p>';
+        if (isset($settings['warning'])) {
+            $html .= '<p class="ts-note ts-note-warn">' . self::esc($settings['warning']) . '</p>';
+        }
+        $html .= '<p class="ts-muted">Current history: ' . (int)$stats['versions'] . ' versions, '
+            . self::esc(self::bytes((int)$stats['bytes'])) . ' of ' . self::esc(self::bytes((int)$stats['bytesLimit']))
+            . ' used, ' . (int)$stats['locked'] . ' protected.</p>';
+        if ($stats['overLimit']) {
+            $html .= '<p class="ts-note ts-note-warn">' . ($settings['mode'] === 'forever'
+                ? 'The history is above the flash safety cap because Keep forever disables automatic cleanup.'
+                : 'Protected and newest recovery versions exceed the flash safety cap. They were kept; review locked backups or choose an explicit cleanup.') . '</p>';
+        }
+        $html .= '<form id="ts-backup-settings" class="ts-editor">'
+            . '<label class="ts-label" for="ts-retention-mode">Retention policy</label>'
+            . '<select class="ts-input" id="ts-retention-mode" name="mode"' . $disabled . '>';
+        foreach (['count' => 'By backup count', 'age' => 'By age', 'mixed' => 'Count + age', 'forever' => 'Keep forever'] as $value => $label) {
+            $html .= '<option value="' . $value . '"' . ($settings['mode'] === $value ? ' selected' : '') . '>' . $label . '</option>';
+        }
+        $html .= '</select><label class="ts-label" for="ts-retention-count">Keep newest N backups per template</label>'
+            . '<input class="ts-input" id="ts-retention-count" name="count" type="number" min="1" max="500" value="' . (int)$settings['count'] . '"' . $disabled . '>'
+            . '<label class="ts-label" for="ts-retention-days">Keep backups newer than this many days</label>'
+            . '<input class="ts-input" id="ts-retention-days" name="days" type="number" min="1" max="3650" value="' . (int)$settings['days'] . '"' . $disabled . '>'
+            . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
+            . '</form></section>';
         return $html;
     }
 
@@ -8346,6 +8764,7 @@ final class PageView
         $html .= '<nav class="ts-nav">'
             . '<a href="' . self::url(['view' => 'list']) . '" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
             . '<a href="' . self::url(['view' => 'diagnostics']) . '" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
+            . '<a href="' . self::url(['view' => 'settings']) . '" class="' . ($view === 'settings' ? 'is-active' : '') . '">Settings</a>'
             . '</nav>';
         $html .= '</header>';
         $html .= '<div id="ts-flash" class="ts-flash" role="status" aria-live="polite"></div>';
@@ -8491,6 +8910,9 @@ final class PageView
             'applied'       => 'Fields saved. The previous version is kept under Backups.',
             'restored'      => 'Backup restored. The version it replaced was backed up first.',
             'backupdeleted' => 'Backup deleted. The template itself was not touched.',
+            'backupcreated' => 'Manual backup created.',
+            'backuplocked' => 'Backup protected from automatic cleanup.',
+            'backupunlocked' => 'Backup protection removed.',
             'purged'        => 'Deleted template forgotten. Its backups were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');

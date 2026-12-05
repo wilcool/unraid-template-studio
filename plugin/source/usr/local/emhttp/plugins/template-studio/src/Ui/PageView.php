@@ -46,6 +46,7 @@ final class PageView
             $body = match ($view) {
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
+                'settings'    => self::settingsView($get, $backup, $csrf),
                 'diagnostics' => self::diagnosticsView(),
                 default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
@@ -446,22 +447,28 @@ final class PageView
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
 
-        $html .= '<h3 class="ts-subtitle">Backups</h3>';
+        $html .= '<h3 class="ts-subtitle">Backups</h3>'
+            . '<div class="ts-actions"><button class="ts-btn" type="button" data-action="backup-create" data-id="' . self::esc($id) . '"' . $disabled . '>Create backup now</button>'
+            . '<a class="ts-btn" href="' . self::url(['view' => 'settings']) . '">Retention settings</a></div>';
         if ($backups === []) {
             $html .= '<p class="ts-muted">No backups yet. A backup is created automatically before every save, delete and restore.</p>';
         } else {
-            $html .= '<p class="ts-muted">Newest first. Retention keeps the last '
-                . (int)Config::BACKUP_VERSIONS_PER_TEMPLATE . ' versions; delete one to free flash space sooner.</p>';
+            $retention = $backup->retentionSettings();
+            $html .= '<p class="ts-muted">Newest first. Current policy: ' . self::esc($retention['mode'])
+                . ($retention['mode'] === 'forever' ? '' : ' &middot; ' . (int)$retention['count'] . ' versions / ' . (int)$retention['days'] . ' days')
+                . '. Locked backups and the newest recovery version are not automatically removed.</p>';
             $html .= '<div class="ts-table-scroll"><table class="ts-table"><thead><tr>'
-                . '<th>Backup</th><th>Size</th><th>Created</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
+                . '<th>Backup</th><th>Size</th><th>Created</th><th>Integrity</th><th class="ts-actions-col">Actions</th></tr></thead><tbody>';
             foreach ($backups as $item) {
                 $html .= '<tr><td class="ts-mono ts-wrap">' . self::esc((string)$item['name']) . '</td>'
                     . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$item['size'])) . '</td>'
                     . '<td class="ts-nowrap">' . self::esc(date('Y-m-d H:i', (int)$item['mtime'])) . '</td>'
+                    . '<td><span class="ts-badge ' . ($item['integrity'] === 'ok' ? 'ts-badge-user' : 'ts-badge-warn') . '">' . self::esc(strtoupper((string)$item['integrity'])) . '</span>'
+                    . (!empty($item['locked']) ? ' <span class="ts-badge">KEPT</span>' : '') . '</td>'
                     . '<td class="ts-actions-col"><div class="ts-row-actions">'
                         . '<button class="ts-btn" type="button" data-action="restore"'
                         . ' data-id="' . self::esc($id) . '"'
-                        . ' data-backup="' . self::esc((string)$item['name']) . '"' . $disabled . '>Restore</button>'
+                        . ' data-backup="' . self::esc((string)$item['name']) . '"' . ($item['integrity'] === 'ok' ? $disabled : ' disabled title="Integrity check failed"') . '>Restore</button>'
                         . ($doc !== null
                             ? '<button class="ts-btn" type="button" data-action="diff"'
                                 . ' data-id="' . self::esc($id) . '"'
@@ -470,13 +477,54 @@ final class PageView
                         . '<button class="ts-btn ts-btn-danger" type="button" data-action="deletebackup"'
                         . ' data-id="' . self::esc($id) . '"'
                         . ' data-backup="' . self::esc((string)$item['name']) . '"'
+                        . ' data-locked="' . (!empty($item['locked']) ? '1' : '0') . '"'
                         . ' data-name="' . self::esc((string)$entry['name']) . '"' . $disabled . '>Delete</button>'
+                        . '<button class="ts-btn" type="button" data-action="backup-lock"'
+                        . ' data-id="' . self::esc($id) . '" data-backup="' . self::esc((string)$item['name']) . '"'
+                        . ' data-locked="' . (!empty($item['locked']) ? '1' : '0') . '"'
+                        . ($item['integrity'] === 'ok' ? $disabled : ' disabled title="Only verified backups can be locked"') . '>'
+                        . (!empty($item['locked']) ? 'Unlock' : 'Keep forever') . '</button>'
                     . '</div></td></tr>';
             }
             $html .= '</tbody></table></div>';
         }
 
         $html .= '</section>';
+        return $html;
+    }
+
+    private static function settingsView(array $get, BackupManager $backup, ?string $csrf): string
+    {
+        $settings = $backup->retentionSettings();
+        $stats = $backup->retentionStats();
+        $disabled = $csrf === null ? ' disabled' : '';
+        $html = '<section class="ts-section"><p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; Templates</a></p>'
+            . self::noticeBanner($get) . '<h2 class="ts-title">Backup retention</h2>'
+            . '<p class="ts-muted">Automatic cleanup always keeps each template’s newest backup, including the only recovery version of a deleted template. Locked versions are never removed automatically.</p>';
+        if (isset($settings['warning'])) {
+            $html .= '<p class="ts-note ts-note-warn">' . self::esc($settings['warning']) . '</p>';
+        }
+        $html .= '<p class="ts-muted">Current history: ' . (int)$stats['versions'] . ' versions, '
+            . self::esc(self::bytes((int)$stats['bytes'])) . ' of ' . self::esc(self::bytes((int)$stats['bytesLimit']))
+            . ' used, ' . (int)$stats['locked'] . ' protected.</p>';
+        if ($stats['overLimit']) {
+            $html .= '<p class="ts-note ts-note-warn">' . ($settings['mode'] === 'forever'
+                ? 'The history is above the flash safety cap because Keep forever disables automatic cleanup.'
+                : 'Protected and newest recovery versions exceed the flash safety cap. They were kept; review locked backups or choose an explicit cleanup.') . '</p>';
+        }
+        $html .= '<form id="ts-backup-settings" class="ts-editor">'
+            . '<label class="ts-label" for="ts-retention-mode">Retention policy</label>'
+            . '<select class="ts-input" id="ts-retention-mode" name="mode"' . $disabled . '>';
+        foreach (['count' => 'By backup count', 'age' => 'By age', 'mixed' => 'Count + age', 'forever' => 'Keep forever'] as $value => $label) {
+            $html .= '<option value="' . $value . '"' . ($settings['mode'] === $value ? ' selected' : '') . '>' . $label . '</option>';
+        }
+        $html .= '</select><label class="ts-label" for="ts-retention-count">Keep newest N backups per template</label>'
+            . '<input class="ts-input" id="ts-retention-count" name="count" type="number" min="1" max="500" value="' . (int)$settings['count'] . '"' . $disabled . '>'
+            . '<label class="ts-label" for="ts-retention-days">Keep backups newer than this many days</label>'
+            . '<input class="ts-input" id="ts-retention-days" name="days" type="number" min="1" max="3650" value="' . (int)$settings['days'] . '"' . $disabled . '>'
+            . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
+            . '</form></section>';
         return $html;
     }
 
@@ -809,6 +857,7 @@ final class PageView
         $html .= '<nav class="ts-nav">'
             . '<a href="' . self::url(['view' => 'list']) . '" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
             . '<a href="' . self::url(['view' => 'diagnostics']) . '" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
+            . '<a href="' . self::url(['view' => 'settings']) . '" class="' . ($view === 'settings' ? 'is-active' : '') . '">Settings</a>'
             . '</nav>';
         $html .= '</header>';
         $html .= '<div id="ts-flash" class="ts-flash" role="status" aria-live="polite"></div>';
@@ -954,6 +1003,9 @@ final class PageView
             'applied'       => 'Fields saved. The previous version is kept under Backups.',
             'restored'      => 'Backup restored. The version it replaced was backed up first.',
             'backupdeleted' => 'Backup deleted. The template itself was not touched.',
+            'backupcreated' => 'Manual backup created.',
+            'backuplocked' => 'Backup protected from automatic cleanup.',
+            'backupunlocked' => 'Backup protection removed.',
             'purged'        => 'Deleted template forgotten. Its backups were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');

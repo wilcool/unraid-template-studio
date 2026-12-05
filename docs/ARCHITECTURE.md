@@ -76,14 +76,16 @@ as that parameter, so edits create a new URL while list and editor navigation
 reuse the browser cache. The assets remain bundled locally and core workflows
 stay offline-capable.
 
-The catalog intentionally keeps **no** `metadata/catalog.json` cache: a few
-dozen small files are cheap to scan, and a stale cache on flash is a
-correctness risk. `settings.json` is introduced when settings ship.
+The catalog intentionally keeps **no** catalog cache: a few dozen small files
+are cheap to scan, and a stale cache on flash is a correctness risk. Backup
+retention settings live in `backups/retention.json`; each backup's adjacent
+metadata file stores a full SHA-256 checksum and its optional keep lock. XML
+snapshots remain immutable. Legacy snapshots without metadata are checked
+against the short digest in their filename when read or restored.
 
 Backup retention scans use backup names and file sizes only. SHA-256 values
-are computed for backup-list responses, but are skipped during global byte
-retention scans because neither ordering nor size accounting needs file
-contents.
+are verified when listing a template's history and before reading a snapshot
+for restore or comparison; global cleanup does not hash backup contents.
 
 Structured field apply carries its retained `TemplateDocument` through the
 writer instead of serializing it and parsing the same XML again. The final
@@ -100,12 +102,11 @@ verification remain separate checks.
     user-template-2.xml
 
 /boot/config/plugins/template-studio/
-    settings.json
-    metadata/
-        catalog.json
     backups/
+        retention.json
         <template-id>/
-            <timestamp>-<hash>.xml
+            <timestamp>-<hash>-<template>.xml
+            <timestamp>-<hash>-<template>.xml.meta.json
     logs/
         operations.jsonl
 ```

@@ -20,10 +20,11 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   every mutation) while CLI harnesses passed. `Csrf::provided()` reads the
   plugin's own header first, then the field (for direct/CLI calls).
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
-  (`GET` or `POST`).
+  and `backup-settings` (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
   `deletebackup`, `purgedeleted`, `batch-delete`, `batch-category`,
-  `compose-preview`, and `compose-import` (`POST` only).
+  `compose-preview`, `compose-import`, `backup-create`, `backup-lock`, and
+  `backup-settings-save` (`POST` only).
 - `batch-delete` and `batch-category` take an `items` JSON list of catalog
   IDs and expected revisions (maximum 50). Delete also requires
   `confirmed:"1"`; each file is backed up before deletion. Category edits take
@@ -55,6 +56,22 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - `backups` still answers for a deleted template: `template` is `null`,
   `deleted` is `true`, and `recoverable` says whether the newest backup
   records the original filename.
+- Backup rows include `locked` and `integrity` (`ok`, `corrupt`, or `unknown`).
+  Restore refuses a snapshot whose stored full SHA-256 (or legacy filename
+  digest) does not match. New snapshots record a full checksum in an adjacent
+  metadata file; XML bytes remain unchanged.
+- `backup-create` snapshots one editable user template on demand. `backup-lock`
+  sets or removes the per-snapshot keep-forever flag. Manual deletion of a
+  locked backup and purge of a deleted template require their existing explicit
+  confirmations.
+- `backup-settings` returns the current local policy and history usage.
+  `backup-settings-save` takes `mode` (`count`, `age`, `mixed`, `forever`),
+  `count` (1–500), `days` (1–3650), and `confirmed=1`. Saving applies the
+  finite policy immediately and reports removed/retained counts and bytes.
+  Mixed mode retains the newest N versions **or** versions within D days.
+  Every automatic prune retains each template's newest backup and all locked
+  versions. A finite policy also observes the 16 MiB flash cap when possible;
+  `forever` disables all automatic cleanup.
 - `recoverable` lists templates whose file is gone but whose backups remain,
   so a deletion is undone without touching the flash by hand (rule 8).
 - `diff` compares a live template with one selected backup. It accepts only a
@@ -112,24 +129,21 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   stay in step. When `name` is omitted, the copy keeps a `-copy` filename and
   re-derives its `<Name>` from that filename.
 
-Implemented: every endpoint above except ZIP export, settings and the
-template-to-template diff variant. Backup diff is implemented as the Phase 3
-first slice.
+Implemented: every endpoint above except ZIP export and the
+template-to-template diff variant. Advanced Validation settings remain
+planned.
 XML import is a UI flow (file picker reads locally, then `create` validates
 and writes); no separate upload endpoint exists, so no file ever lands in a
 temporary server directory.
-Not implemented: `POST /export/zip`, settings, template-to-template diff and
-Compose import. JSON template import/export is intentionally out of scope;
-Unraid XML remains the only template format.
+Not implemented: `POST /export/zip` and template-to-template diff. JSON
+template import/export is intentionally out of scope; Unraid XML remains the
+only template format.
 
-### Proposed Phase 3 API contracts (not implemented)
+### Phase 3 API actions
 
-- `GET/PUT settings`: validation layer toggles and warning policy, plus backup
-  retention mode and count/day limits. Settings stay local and offline-capable.
-- `POST backup-create` and `POST backup-lock`: create a named snapshot and
-  protect/unprotect a selected version. `backups` includes lock and integrity
-  status. Restore verifies integrity first and never prunes the only
-  recoverable version of a deleted template.
+- `backup-settings` and `backup-settings-save`: local backup retention policy.
+- `backup-create` and `backup-lock`: manual snapshot and version protection.
+- Validation layer settings are still planned.
 
 ## 1. General
 

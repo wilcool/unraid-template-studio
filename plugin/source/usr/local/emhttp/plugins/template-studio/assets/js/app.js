@@ -1033,6 +1033,63 @@
 
     if (action === 'compose-preview') { previewComposeImport(); return; }
     if (action === 'compose-create') { createComposeTemplates(button); return; }
+    if (action === 'backup-create') {
+      request('backup-create', { id: button.getAttribute('data-id') }, function (data) {
+        var detail = data.pruned && data.pruned.removedCount ? ' Automatic retention removed ' + data.pruned.removedCount + ' unlocked version(s).' : '';
+        setFlash('Manual backup created.' + detail, 'success');
+        go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=backupcreated');
+      });
+      return;
+    }
+    if (action === 'backup-lock') {
+      var wasLocked = button.getAttribute('data-locked') === '1';
+      confirmDialog({
+        title: wasLocked ? 'Unlock this backup?' : 'Keep this backup forever?',
+        body: wasLocked
+          ? 'This version may be removed by a later automatic cleanup if it falls outside the retention policy.'
+          : 'This version will be excluded from all automatic backup cleanup until you unlock it.',
+        confirmText: wasLocked ? 'Unlock backup' : 'Keep backup'
+      }).then(function (confirmed) {
+        if (!confirmed) { return; }
+        request('backup-lock', {
+          id: button.getAttribute('data-id'),
+          backup: button.getAttribute('data-backup'),
+          locked: wasLocked ? '0' : '1'
+        }, function () {
+          go('?view=edit&id=' + encodeURIComponent(button.getAttribute('data-id')) + '&notice=' + (wasLocked ? 'backupunlocked' : 'backuplocked'));
+        });
+      });
+      return;
+    }
+    if (action === 'backup-settings-save') {
+      var settingsForm = document.getElementById('ts-backup-settings');
+      if (!settingsForm || (typeof settingsForm.reportValidity === 'function' && !settingsForm.reportValidity())) { return; }
+      var settingsDialog = document.getElementById('ts-dialog');
+      if (!settingsDialog || typeof settingsDialog.showModal !== 'function') {
+        setFlash('A confirmation dialog is not available; the retention policy was not changed.', 'warn');
+        return;
+      }
+      var mode = settingsForm.elements.mode.value;
+      confirmDialog({
+        title: 'Save backup retention policy?',
+        body: mode === 'forever'
+          ? 'Automatic cleanup will stop. Backup files can continue to use available flash space.'
+          : 'Old unlocked versions outside the selected policy may be deleted now, subject to protected recovery snapshots and the flash space cap.',
+        confirmText: 'Save policy'
+      }).then(function (confirmed) {
+        if (!confirmed) { return; }
+        request('backup-settings-save', {
+          mode: mode,
+          count: settingsForm.elements.count.value,
+          days: settingsForm.elements.days.value,
+          confirmed: '1'
+        }, function (data) {
+          var removed = data.pruned ? data.pruned.removedCount : 0;
+          setFlash('Backup retention policy saved. ' + removed + ' unlocked version(s) removed.', 'success');
+        });
+      });
+      return;
+    }
 
     if (action === 'save') {
       saveEditor();
@@ -1166,7 +1223,8 @@
       confirmDialog({
         title: 'Delete this backup?',
         body: backupName + ' will be removed from flash. ' + templateName
-          + ' itself is not touched, and the other versions stay.',
+          + ' itself is not touched, and the other versions stay.'
+          + (button.getAttribute('data-locked') === '1' ? ' This backup is locked; confirming here explicitly removes that protection and deletes it.' : ''),
         confirmText: 'Delete backup',
         danger: true
       }).then(function (confirmed) {
@@ -1189,7 +1247,7 @@
       button.disabled = true;
       confirmDialog({
         title: 'Forget this deleted template?',
-        body: 'All backups of ' + forgetName + ' will be removed from flash. It will no longer be restorable.',
+        body: 'All backups of ' + forgetName + ', including manually kept versions, will be removed from flash. It will no longer be restorable.',
         confirmText: 'Delete backups',
         danger: true
       }).then(function (confirmed) {

@@ -10,6 +10,7 @@ Single menu entry, three server-rendered views:
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Preview/Duplicate/Download, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
+| Settings | `?view=settings` | backup retention policy and history usage |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
 Progressive enhancement: list, summary, activity, XML and the fields form
@@ -33,8 +34,7 @@ The plugin installs a 128×128 PNG icon that both `.page` headers and the
 - Backup settings choose count, age, mixed or keep-forever retention. Mixed
   keeps the newest N versions or versions within D days. Backup history offers
   manual snapshot, restore, lock/unlock and integrity status. Locked versions
-  and the unique recovery version are excluded from automatic pruning. (Not
-  implemented.)
+  and the unique recovery version are excluded from automatic pruning.
 
 The list shows a **display name** derived from the filename: the `my-` prefix
 and `.xml` suffix are dropped, so `my-mi-gpt-copy.xml` reads "mi-gpt-copy".

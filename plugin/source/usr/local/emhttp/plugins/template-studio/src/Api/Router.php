@@ -31,19 +31,20 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
+        'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -91,6 +92,10 @@ final class Router
             'batch-category' => $this->batchCategory($input),
             'compose-preview' => $this->composePreview($input),
             'compose-import' => $this->composeImport($input),
+            'backup-settings' => ['settings' => $this->backup->retentionSettings(), 'stats' => $this->backup->retentionStats()],
+            'backup-settings-save' => $this->saveBackupSettings($input),
+            'backup-create' => $this->createManualBackup($input),
+            'backup-lock' => $this->setBackupLock($input),
         };
     }
 
@@ -604,6 +609,47 @@ final class Router
         ];
     }
 
+    private function createManualBackup(array $input): array
+    {
+        $id = $this->requireId($input);
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates cannot be backed up manually.');
+        }
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        $created = $this->backup->create($id, $entry['filename'], $current['bytes']);
+        $this->log->record('manual-backup', ['origin' => $entry['origin'], 'filename' => $entry['filename'], 'backup' => $created['name']]);
+        return ['id' => $id, 'backup' => $created['name'], 'pruned' => $created['pruned'], 'backups' => $this->backup->list($id)];
+    }
+
+    private function setBackupLock(array $input): array
+    {
+        $id = $this->requireId($input);
+        $this->catalog->get($id);
+        $backupName = $this->requireString($input, 'backup', 255);
+        $rawLocked = $this->requireString($input, 'locked', 5);
+        if (!in_array($rawLocked, ['1', '0', 'true', 'false'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The backup lock value must be true or false.', ['reason' => 'locked']);
+        }
+        $result = $this->backup->setLocked($id, $backupName, in_array($rawLocked, ['1', 'true'], true));
+        $this->log->record($result['locked'] ? 'backup-lock' : 'backup-unlock', ['backup' => $backupName]);
+        return $result + ['backups' => $this->backup->list($id)];
+    }
+
+    private function saveBackupSettings(array $input): array
+    {
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Changing retention requires confirmation.', ['reason' => 'confirmation']);
+        }
+        $mode = $this->requireString($input, 'mode', 16);
+        $count = $this->positiveInteger($input, 'count', 500);
+        $days = $this->positiveInteger($input, 'days', 3650);
+        $result = $this->backup->saveRetentionSettings($mode, $count, $days);
+        $this->log->record('backup-retention', ['mode' => $mode, 'count' => $count, 'days' => $days, 'pruned' => $result['pruned']['removedCount']]);
+        return $result;
+    }
+
     /**
      * Forget a deleted template: remove all of its backups from flash.
      *
@@ -758,6 +804,19 @@ final class Router
         }
         if (strlen($value) > $max) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Field is too long: ' . $key . '.', ['reason' => $key]);
+        }
+        return $value;
+    }
+
+    private function positiveInteger(array $input, string $key, int $max): int
+    {
+        $raw = $this->requireString($input, $key, 6);
+        if (preg_match('/^[0-9]{1,6}$/', $raw) !== 1) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The ' . $key . ' value must be a positive whole number.', ['reason' => $key]);
+        }
+        $value = (int)$raw;
+        if ($value < 1 || $value > $max) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The ' . $key . ' value is outside the supported range.', ['reason' => $key]);
         }
         return $value;
     }

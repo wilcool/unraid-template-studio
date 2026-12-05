@@ -60,7 +60,8 @@ final class Config
     public const MAX_CATALOG_FILES = 5000;
 
     /** Backup retention defaults (flash is FAT32: bytes matter). */
-    public const BACKUP_VERSIONS_PER_TEMPLATE = 10;
+    public const BACKUP_VERSIONS_PER_TEMPLATE = 20;
+    public const BACKUP_DAYS = 30;
     public const BACKUP_BYTES_TOTAL = 16777216; // 16 MiB
 
     /** Operation log is size-capped and rotated, never unbounded. */
