@@ -233,3 +233,61 @@ TsTest::ok('the catalog derives a de-prefixed display name', str_contains((strin
 TsTest::ok('the list row reads the display name field', str_contains($ui, 'displayName'));
 TsTest::ok('a duplicate without an explicit name re-derives the container name', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php'), "preg_replace('/\\.xml\$/i'")
     && str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/TemplateWriter.php'), "preg_replace('/^my-/i'"));
+
+/*
+ * List usability round (long-text truncation, New button, origin casing,
+ * batch-delete confirmation list, editor button consolidation, compare-as-
+ * select, XML formatting, recovery paging).
+ */
+TsTest::section('packaging: list usability round');
+
+// Long repository/filename values must truncate with an ellipsis and expose
+// the full string on hover, instead of stretching the column and squeezing
+// the row actions out of shape.
+TsTest::ok('long values truncate via an ellipsis class', str_contains($css, '.ts-ellipsis') && str_contains($css, 'text-overflow: ellipsis'));
+TsTest::ok('the list uses fixed table layout so widths are binding', str_contains($css, '.ts-table-list') && str_contains($css, 'table-layout: fixed'));
+TsTest::ok('the repository cell exposes the full value on hover', str_contains($ui, 'title='));
+// Origin is rendered uppercase (USER/SYSTEM) in the list column.
+TsTest::ok('the origin column value is uppercased', str_contains($ui, 'strtoupper'));
+// The toolbar button is a single word "New" with a native-style class.
+TsTest::ok('the toolbar button is labelled New', str_contains($ui, '">New</a>'));
+TsTest::ok('the New button uses a native-styled class', str_contains($ui, 'ts-btn-new') && str_contains($css, '.ts-btn-new'));
+// The editor keeps a focused action row: Save / Format XML / Preview /
+// Advanced validation / Compare, with Duplicate and Download left to the list.
+// (Duplicate/Download still exist in listRow; the edit-view HTML is asserted
+// separately in the dev harness ts-phase2.php, which renders the editor.)
+TsTest::ok('the editor offers a Format XML action', str_contains($ui, 'data-action="format-xml"'));
+TsTest::ok('Compare is a native select, not a datalist', str_contains($ui, '<select class="ts-input ts-compare-select"') && !str_contains($ui, '<datalist id='));
+// The new page nests Import Compose / Import .xml / Source XML in collapsible panels.
+TsTest::ok('the new page groups imports and Source XML into panels', str_contains($ui, 'class="ts-panel"') && str_contains($css, '.ts-panel'));
+// Recovery (deleted templates) is paginated like the list and activity.
+TsTest::ok('the recovery panel paginates', str_contains($ui, "'recovery'"));
+// Batch delete confirmation lists names instead of joining them into one string.
+TsTest::ok('the confirm dialog renders a name list', str_contains($js, 'options.list') && str_contains($js, "createElement('li')"));
+
+/*
+ * Follow-up polish round: theme-correct buttons, centred repository, 10-row
+ * panels, and a quieter advanced-validation summary.
+ */
+TsTest::section('packaging: follow-up polish');
+
+// The accent button must reuse the SAME theme variables the native WebGUI
+// button uses (--button-border / --button-text-color / --button-background /
+// --button-background-size), not --brand-red/orange: the native button is a
+// red→orange gradient outline in white/black but a plain grey outline in
+// gray/azure, and only the --button-* variables capture that per-theme switch.
+TsTest::ok('the accent button reuses the native button theme variables',
+    str_contains($css, 'var(--button-border)')
+    && str_contains($css, 'var(--button-text-color)')
+    && str_contains($css, 'var(--button-background)')
+    && str_contains($css, 'var(--button-background-size)'));
+TsTest::ok('the accent button applies the native uppercase treatment', str_contains($css, '.ts-btn-new') && str_contains($css, 'text-transform: uppercase'));
+TsTest::ok('the accent button does not hard-code a brand colour', !str_contains($css, 'var(--brand-red') && !str_contains($css, 'var(--brand-orange'));
+TsTest::ok('the repository cell is centred', str_contains($ui, 'ts-center') && str_contains($css, '.ts-center { text-align: center'));
+// Activity and recovery panels use a smaller page size than the main list.
+TsTest::ok('a distinct panel page size exists', str_contains($config, 'PANEL_PAGE_SIZE'));
+TsTest::ok('the activity panel uses the panel page size', str_contains($ui, "Config::PANEL_PAGE_SIZE, 'activity'"));
+TsTest::ok('the recovery panel uses the panel page size', str_contains($ui, "Config::PANEL_PAGE_SIZE, 'recovery'"));
+// Advanced validation hides layers that merely passed ("checked") and only
+// shows layers with findings or a disabled layer.
+TsTest::ok('advanced validation hides passing layers', str_contains($js, "layer.state !== 'disabled'") && str_contains($js, "findings.length === 0"));

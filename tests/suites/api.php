@@ -662,7 +662,10 @@ TsTest::ok('the source buttons have their own flash target', str_contains($editF
 // webGui/template.php, which writes the page layout before the body is
 // evaluated, so a JSON envelope arrives inside an HTML document.
 TsTest::ok('the page exposes the API path to the script', str_contains($editFieldsPage, 'data-api="/plugins/template-studio/api.php"'));
-TsTest::ok('the download link points at the API, not the page', str_contains($editFieldsPage, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
+// Duplicate/Download now live on the list page only (user request #7), so the
+// editor must NOT emit an export link; the list page still offers Download via
+// the same API path, keeping the download off the page URL.
+TsTest::ok('the editor drops the download link (it lives on the list page)', !str_contains($editFieldsPage, 'action=export'));
 TsTest::ok('the page renders an in-page confirm dialog', str_contains($editFieldsPage, 'id="ts-dialog"'));
 TsTest::ok('every backup can be deleted from the page', str_contains($editFieldsPage, 'data-action="deletebackup"'));
 TsTest::ok('the backup list offers comparison', str_contains($editFieldsPage, 'data-action="diff"')

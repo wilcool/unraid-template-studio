@@ -81,6 +81,20 @@
 .ts-toolbar-spacer { margin-left: auto; }
 .ts-toolbar-clear { font-size: 12px; }
 
+/* Inline Compare control on the edit page: a compact label + input + button
+   pushed to the right of the save row, matching the toolbar treatment. */
+.ts-compare-label {
+  font-size: 12px;
+  opacity: .75;
+  white-space: nowrap;
+}
+
+.ts-compare-select {
+  width: 240px;
+  max-width: 240px;
+  min-height: 28px;
+}
+
 .ts-batch-toolbar {
   display: flex;
   align-items: center;
@@ -147,6 +161,26 @@
 }
 
 .ts-input::placeholder { color: inherit; opacity: .45; }
+
+/* Native <select> elements: Unraid's global select rule paints its own
+   dropdown caret as two background gradients, but our .ts-input background
+   shorthand wipes that caret while leaving the native browser arrow, so a
+   select ends up with a garbled/duplicated arrow. Restore a single clean caret
+   with appearance:none + an explicit gradient arrow, matching the input's
+   border/radius so the control reads as one coherent field. */
+.ts select.ts-input {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-color: rgba(128, 128, 128, .05);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 26px;
+}
 
 /* File picker: keep the native control but constrain it like other inputs. */
 .ts-file {
@@ -228,6 +262,46 @@
   color: #fff;
 }
 
+/* The primary "New" action mirrors Unraid's native action button (the WebGUI
+   styles input[type=button] / button / a.button as a ghost button) exactly, by
+   consuming the SAME theme variables the native button uses rather than
+   hard-coding any colour. The native button is driven by four variables:
+   --button-border (white/black = none, gray/azure = a solid outline colour),
+   --button-text-color, --button-background (white/black = a four-layer
+   red→orange gradient outline; gray/azure = a solid fill) and
+   --button-background-size. So the New button tracks every theme: white/black
+   render the red→orange gradient outline, gray/azure render the grey outline,
+   matching the STOP/CHECK buttons beside it. */
+.ts .ts-btn-new {
+  border: var(--button-border);
+  /* The .ts-btn base rule sets `background-image: none !important` (to keep the
+     ordinary buttons clear of Unraid's global button gradient), so the native
+     gradient outline must be applied via the `background` shorthand with a
+     matching !important. `background` resets background-size to auto, so the
+     size (2px strips for the gradient outline themes, cover for the solid
+     themes) must carry its own !important and sit AFTER the shorthand. */
+  background: var(--button-background) !important;
+  background-size: var(--button-background-size) !important;
+  color: var(--button-text-color);
+  font-weight: bold;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  padding: 3px 12px;
+  border-radius: 4px;
+}
+
+.ts .ts-btn-new:hover:not([disabled]) {
+  color: var(--hover-button-text-color);
+  background: var(--hover-button-background) !important;
+  background-size: cover !important;
+}
+
+.ts .ts-btn-new:active:not([disabled]) {
+  color: var(--hover-button-text-color);
+  background: var(--hover-button-background) !important;
+  background-size: cover !important;
+}
+
 .ts .ts-btn-primary:hover:not([disabled]) {
   background: #2a72bd;
   border-color: #2a72bd;
@@ -281,7 +355,7 @@
   margin: 0;
 }
 
-.ts-table-list { min-width: 760px; }
+.ts-table-list { min-width: 820px; table-layout: fixed; }
 
 .ts-table th,
 .ts-table td {
@@ -307,11 +381,37 @@
 
 .ts-actions-col { text-align: right; white-space: nowrap; }
 
+/* The list's action cell holds a 2x2 grid of buttons; reserve enough room so
+   it never collapses under `table-layout: fixed`. */
+.ts-table-list .ts-actions-col { width: 170px; }
+
 .ts-name { font-weight: 600; }
 .ts-muted { opacity: .65; font-size: 12px; }
 .ts-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .ts-wrap { word-break: break-word; }
 .ts-nowrap { white-space: nowrap; }
+.ts-center { text-align: center !important; }
+
+/* Long values (filename, repository, container name) are clamped to one line
+   with an ellipsis and reveal their full text on hover, so a very long image
+   reference like `docker.io/...@sha256:...` can no longer stretch the row and
+   push the Actions buttons off screen. */
+.ts-ellipsis {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Fixed widths keep the list columns stable regardless of content length.
+   `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
+   very long repository string truncates instead of stretching its column. */
+.ts-col-template { width: 220px; }
+.ts-col-repository { width: 240px; }
+.ts-col-origin { width: 90px; }
+.ts-col-status { width: 90px; }
+.ts-col-modified { width: 110px; }
 
 .ts-badge {
   display: inline-block;
@@ -360,6 +460,45 @@
 .ts-flash-warn { color: #b7791f; font-weight: 600; }
 
 .ts-title { margin: 2px 0 4px; font-size: 19px; letter-spacing: -.01em; }
+
+/* Collapsible panel used on the New template page to separate the two import
+   shortcuts from the Source XML editor. A bordered box with a clear heading
+   keeps the three sections visually distinct instead of one long form. */
+.ts-panel {
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  margin: 14px 0;
+  padding: 0 14px 14px;
+  background: rgba(128, 128, 128, .025);
+}
+
+.ts-panel > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 11px 0;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.ts-panel > summary::-webkit-details-marker {
+  display: none;
+}
+
+.ts-panel > summary::before {
+  content: "\25B8";
+  opacity: .6;
+  font-size: 12px;
+  margin-right: 8px;
+}
+
+.ts-panel[open] > summary::before {
+  content: "\25BE";
+}
+
+.ts-panel[open] > summary {
+  border-bottom: 1px solid rgba(128, 128, 128, .18);
+  margin-bottom: 10px;
+}
 .ts-subtitle {
   margin: 20px 0 6px;
   font-size: 14px;
@@ -775,6 +914,22 @@
   margin: 0 0 14px;
   font-size: 13px;
   line-height: 1.55;
+}
+
+/* Names in a destructive confirmation are shown as a scrollable list, not a
+   comma-joined blob that wraps and hides which files are affected. */
+.ts-dialog-list {
+  margin: 8px 0 0 18px;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.ts-dialog-list li {
+  margin: 2px 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
 }
 
 .ts-dialog .ts-actions {

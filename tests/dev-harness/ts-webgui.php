@@ -93,8 +93,8 @@ ok('the raw PHP source did not leak into the page', !str_contains($html, 'requir
 ok('the real csrf token is embedded for the JS layer', str_contains($html, $token));
 ok('the list rendered with real template counts', str_contains($html, 'User (editable)'));
 ok('the table rendered', str_contains($html, 'ts-table'));
-ok('css is inlined, no external stylesheet needed', str_contains($html, '<style>') && !str_contains($html, 'rel="stylesheet"'));
-ok('js is inlined, no external script needed', str_contains($html, '<script>'));
+ok('css ships as a same-origin, content-hashed stylesheet', str_contains($html, 'rel="stylesheet"') && (bool)preg_match('#href="/plugins/template-studio/assets/css/app\.css\?v=[a-f0-9]{16}"#', $html));
+ok('js ships as a same-origin, content-hashed script', (bool)preg_match('#<script defer src="/plugins/template-studio/assets/js/app\.js\?v=[a-f0-9]{16}"></script>#', $html));
 
 // Unraid's global link guard treats a query-only href as an external link and
 // calls window.open after a dialog. Every internal link must start with "/".

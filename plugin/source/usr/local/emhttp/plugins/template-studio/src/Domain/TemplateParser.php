@@ -135,6 +135,17 @@ final class TemplateParser
 
         foreach ($root->childNodes as $node) {
             if (!$node instanceof \DOMElement) {
+                // A non-whitespace text node directly under <Container> is
+                // almost always a mistake — a stray string dropped next to a
+                // tag (e.g. "<Name>x</Name>garbage") instead of wrapped in its
+                // own element. It parses as legal XML, so surface it rather
+                // than silently carrying it through a save.
+                if ($node instanceof \DOMText && trim($node->nodeValue ?? '') !== '') {
+                    $warnings[] = [
+                        'code'    => 'stray-text-node',
+                        'message' => 'Stray text "' . substr(trim($node->nodeValue ?? ''), 0, 40) . '" was found directly inside <Container> and is not wrapped in an element.',
+                    ];
+                }
                 continue;
             }
             $tag = $node->nodeName;

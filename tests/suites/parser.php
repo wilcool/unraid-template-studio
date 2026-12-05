@@ -106,6 +106,26 @@ TsTest::throwsCode(
     fn() => $parser->parseString('<Container>' . str_repeat('x', \TemplateStudio\Config::MAX_TEMPLATE_BYTES + 8) . '</Container>')
 );
 
+// Stray text directly under <Container> (e.g. "<Name>x</Name>garbage") is
+// well-formed XML but almost certainly a mistake; it must be surfaced, not
+// silently carried through a save.
+$stray = $parser->parseString('<?xml version="1.0"?><Container version="2"><Name>my-container</Name>garbage</Container>');
+TsTest::ok(
+    'stray text under Container reported as warning',
+    count(array_filter(
+        $stray->warnings(),
+        static fn(array $w): bool => $w['code'] === 'stray-text-node'
+    )) === 1
+);
+$clean = $parser->parseString('<?xml version="1.0"?><Container version="2"><Name>my-container</Name></Container>');
+TsTest::ok(
+    'indentation-only whitespace is not a stray-text warning',
+    count(array_filter(
+        $clean->warnings(),
+        static fn(array $w): bool => $w['code'] === 'stray-text-node'
+    )) === 0
+);
+
 $bom = $parser->parseString("\xEF\xBB\xBF" . '<?xml version="1.0"?><Container version="2"><Name>b</Name></Container>');
 TsTest::eq('UTF-8 BOM tolerated', 'b', $bom->container()['name']);
 

@@ -286,3 +286,84 @@ root and clean up after themselves; `ts-devtest.php` removes leftovers from an
 interrupted earlier run before it starts. The current set totals 173
 assertions, all passing on the 7.4.1 server, and a clean run leaves the user
 template count unchanged (20 before and after).
+
+## 5. List-usability round (2026-12-05, evening)
+
+This round shipped the seven UI requests (long-text truncation, "New" button,
+batch-delete confirmation list, per-request paging fixes, origin casing,
+new-page hierarchy, compose→list return, XML formatting + stray-text
+validation, compare-as-select, editor button consolidation). Verified on the
+same 7.4.1 box after `plugin install` of a fresh 33-file `.plg`:
+
+| Harness | Result |
+| --- | --- |
+| Offline suite `tests/run.php` (on-device) | **630 assertions, 0 failures** |
+| `ts-devtest` / `ts-webgui` / `ts-webgui-json` / `ts-csrf` / `ts-phase2` | **169 assertions, 0 failures** |
+
+Two on-device run pitfalls recorded for future passes:
+
+1. Unraid's `auto_prepend_file` (`/usr/local/emhttp/webGui/include/local_prepend.php`)
+   calls `chdir('/usr/local/emhttp')` on line 30, so the offline suite's
+   relative `plugin/source/...` paths resolve nowhere. Run it as
+   `php -d auto_prepend_file= tests/run.php` from the project root (stage
+   `tests/` + `plugin/` under a common root such as `/tmp`).
+2. Three assertions were stale, not regressions: `ts-webgui`'s "css/js inlined"
+   pair (assets have long been same-origin content-hashed links), and the
+   "download link on the editor" checks in `ts-phase2` + `api` (Duplicate /
+   Download now live on the list page only, per request #7).
+
+Browser verification (headless Chrome on the rendered pages extracted from a
+live render):
+
+- List: long repository strings truncate with an ellipsis
+  (`crocodiestick/calibre-web-automated:l…`) instead of stretching the column;
+  row actions stay in their 2×2 grid; the "New" button computes to an orange
+  `linear-gradient(rgb(245,166,35) → rgb(217,123,26))` with white 600-weight
+  text.
+- New page: three `.ts-panel` cards — "Import Docker Compose", "Import an
+  existing template (.xml)" (renamed from "…(.xml) (optional)"), and an
+  expanded "Source XML" — with a Format XML button.
+- Editor: action row is Save → Format XML → Preview source XML → Advanced
+  validation → Compare, where Compare is now a `<datalist id="ts-compare-list">`
+  ("Compare with") populated with the other templates (current one excluded),
+  and the editor no longer renders Duplicate/Download.
+
+Still pending: commit/push and a human click-through of the batch-delete
+confirmation list and the collapsible panels in a logged-in browser.
+
+## 6. Second polish round (2026-12-05, late evening)
+
+Five follow-up fixes, verified on the same box:
+
+1. **Theme-correct accent buttons.** The "New" button and the two Settings
+   buttons ("Save retention policy", "Save validation settings") no longer
+   hard-code an amber gradient. They now reuse Unraid's `--brand-red` /
+   `--brand-orange` variables to draw the native ghost button (2 px red→orange
+   gradient outline, orange uppercase text). Two traps found: the base
+   `.ts .ts-btn` carries `background-image: none !important`, so the accent
+   button must also use `!important`; and the composite `--button-background`
+   variable cannot go into `background-image` (its position/repeat tokens make
+   it invalid there), so the four gradient layers are spelled out with fixed
+   `100% 2px` sizes.
+2. **Centred Repository column.** `.ts-table td { text-align: left }` was
+   out-specificing `.ts-center`, so the class needed `!important`. Computed
+   style now reports `text-align: center`.
+3. **Compare is a native `<select>`.** The `<datalist>` popup could grow to the
+   page height and anchored inconsistently; replaced with
+   `<select class="ts-compare-select">` (fixed 240 px), options labelled
+   "displayName (filename)", default "Select template…".
+4. **10-row panels.** New `Config::PANEL_PAGE_SIZE = 10`; the activity and
+   recovery panels use it while the main list stays at `PAGE_SIZE` (20).
+5. **Quieter advanced validation.** Layers whose state is `checked` and have no
+   findings are no longer rendered; only layers with findings or a `disabled`
+   layer show a heading.
+
+On-device results: offline suite **638 assertions, 0 failures**; the five
+dev-harnesses **169 assertions, 0 failures**.
+
+A flash-level note for future installs: `/boot/config/plugins/template-studio.plg`
+had become corrupted (garbled bytes, `<?x-l fersinn=…`), so `plugin install`
+failed with "XML file doesn't exist or xml parse error" while re-reading the
+installed copy for a version check. The recovery was to back up the corrupt
+file, overwrite `/boot/config/plugins/template-studio.plg` with the fresh
+`.plg`, then `plugin install … forced`.

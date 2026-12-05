@@ -107,7 +107,9 @@ ok('the skeleton carries the addable attributes', str_contains($page, 'data-new=
     && str_contains($page, 'data-new="Target"'));
 ok('the separate add-form grid is gone', !str_contains($page, 'ts-add-form'));
 ok('the script is told where the API lives', str_contains($page, 'data-api="/plugins/template-studio/api.php"'));
-ok('the download link is not the page URL', str_contains($page, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
+// Duplicate/Download live on the list page only; the editor keeps a focused
+// action row (Save, Format XML, Preview, Advanced validation, Compare).
+ok('the editor drops the duplicate/download buttons (they are on the list page)', !str_contains($page, 'data-action="duplicate"') && !str_contains($page, 'action=export'));
 ok('preview renders into a dialog', str_contains($page, 'id="ts-preview-dialog"'));
 ok('the dialog is not inside the fields form', (bool)preg_match('/<form id="ts-fields"[\s\S]*?<\/form>/', $page, $m) && !str_contains($m[0], 'ts-preview-dialog'));
 ok('every backup has a delete action', str_contains($page, 'data-action="deletebackup"'));

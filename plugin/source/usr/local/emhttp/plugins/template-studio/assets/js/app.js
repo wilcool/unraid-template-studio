@@ -58,7 +58,25 @@
         return;
       }
       dlg.querySelector('[data-dialog-title]').textContent = options.title || 'Confirm';
-      dlg.querySelector('[data-dialog-body]').textContent = options.body || '';
+      var body = dlg.querySelector('[data-dialog-body]');
+      body.textContent = '';
+      if (options.list && options.list.length) {
+        // Names are untrusted text, so build the list with textContent, never
+        // innerHTML (SECURITY.md §5).
+        var heading = document.createElement('span');
+        heading.textContent = options.body || '';
+        body.appendChild(heading);
+        var list = document.createElement('ul');
+        list.className = 'ts-dialog-list';
+        options.list.forEach(function (item) {
+          var li = document.createElement('li');
+          li.textContent = item;
+          list.appendChild(li);
+        });
+        body.appendChild(list);
+      } else {
+        body.textContent = options.body || '';
+      }
       var ok = dlg.querySelector('[data-dialog-ok]');
       ok.textContent = options.confirmText || 'Confirm';
       ok.className = 'ts-btn ' + (options.danger ? 'ts-btn-danger-solid' : 'ts-btn-primary');
@@ -601,9 +619,15 @@
       panel.replaceChildren();
       Object.keys(data.layers || {}).forEach(function (key) {
         var layer = data.layers[key];
-        var heading = document.createElement('h4'); heading.textContent = layer.name + ' — ' + layer.state;
+        var findings = layer.findings || [];
+        // A layer that passed ("checked") has nothing to report; only surface
+        // layers with findings, or a layer that was disabled (so the user can
+        // tell that check did not actually run).
+        if (findings.length === 0 && layer.state !== 'disabled') return;
+        var heading = document.createElement('h4');
+        heading.textContent = layer.name + (layer.state === 'disabled' ? ' — disabled' : '');
         panel.appendChild(heading);
-        (layer.findings || []).forEach(function (finding) {
+        findings.forEach(function (finding) {
           var item = document.createElement('p'); item.className = 'ts-note ts-note-' + (finding.severity === 'error' ? 'error' : 'warn');
           item.textContent = finding.severity.toUpperCase() + ': ' + finding.message + ' (' + finding.field + ')'; panel.appendChild(item);
         });
@@ -690,15 +714,15 @@
       }
     }
 
-    var names = items.map(function (item) { return item.name; }).join(', ');
     var isDelete = action === 'batch-delete';
     confirmDialog({
       title: isDelete ? 'Delete selected templates?' : (operation === 'add' ? 'Add Category labels?' : 'Replace Category labels?'),
       body: isDelete
-        ? 'Each selected template is backed up before deletion: ' + names
+        ? 'Each selected template is backed up before deletion:'
         : (operation === 'replace' && values.length === 0
-          ? 'This clears the <Category> element. A backup is created for each selected template: ' + names
-          : 'This updates the <Category> element and creates a backup for each selected template: ' + names),
+          ? 'This clears the <Category> element. A backup is created for each selected template:'
+          : 'This updates the <Category> element and creates a backup for each selected template:'),
+      list: items.map(function (item) { return item.name; }),
       confirmText: isDelete ? 'Delete templates' : 'Update categories',
       danger: isDelete
     }).then(function (confirmed) {
@@ -716,8 +740,14 @@
         params.confirmed = '1';
       }
       request(action, params, function (data) {
-        showBatchResults(data, action);
         var counts = data.counts || {};
+        if (isDelete && !counts.failed) {
+          // Reload the list so the header counts and rows stay accurate; a
+          // successful delete needs no inline confirmation.
+          go('?view=list');
+          return;
+        }
+        showBatchResults(data, action);
         setFlash((isDelete ? 'Deleted ' : 'Updated ') + (counts.succeeded || 0)
           + ' template(s); ' + (counts.failed || 0) + ' failed or skipped.',
         counts.failed ? 'warn' : 'ok');
@@ -896,6 +926,35 @@
     });
   }
 
+  // Re-indent the current XML textarea in place. Reuses `validate`, whose
+  // response carries the indented form the serializer would write; the raw
+  // text is only replaced when it parses, so a malformed file is never
+  // mangled by a format attempt.
+  function formatXml(button) {
+    var form = button.getAttribute('data-form')
+      ? document.getElementById(button.getAttribute('data-form'))
+      : document.getElementById('ts-editor');
+    if (!form || !form.elements.xml) {
+      setFlash('No XML editor found to format.', 'warn');
+      return;
+    }
+    var xml = form.elements.xml.value;
+    if (xml.trim() === '') {
+      setFlash('There is no XML to format.', 'warn');
+      return;
+    }
+    setFlash('Formatting…');
+    request('validate', { xml: xml }, function (data) {
+      if (!data.validation || !data.validation.valid) {
+        var first = ((data.validation && data.validation.errors) || [])[0];
+        setFlash('Cannot format: ' + (first ? first.message : 'the XML is not valid.'), 'error');
+        return;
+      }
+      form.elements.xml.value = data.xml || xml;
+      setFlash('XML formatted.', 'ok');
+    });
+  }
+
   // Enter inside the new-template form must not reload the page and lose input.
   var newForm = document.getElementById('ts-new');
   if (newForm) {
@@ -1039,10 +1098,19 @@
       if (!confirmed) { return; }
       button.disabled = true;
       request('compose-import', { source: composePreviewData.source, prefix: composePreviewData.prefix, services: JSON.stringify(selected) }, function (data) {
+        var created = data.created || 0;
+        var failed = (data.results || []).filter(function (r) { return !r.ok; }).length;
+        if (failed === 0) {
+          // All requested services were written; return to the list so the new
+          // templates are visible without a manual refresh.
+          go('?view=list&notice=saved');
+          return;
+        }
         var output = root.querySelector('[data-compose-results]');
         var report = document.createElement('div');
         (data.results || []).forEach(function (result) { var item = document.createElement('p'); item.textContent = (result.ok ? 'Created: ' : 'Not created: ') + (result.filename || result.service) + (result.errors ? ' — ' + result.errors.join('; ') : ''); report.appendChild(item); });
         output.appendChild(report); button.disabled = false;
+        setFlash('Created ' + created + ' template(s); ' + failed + ' failed.', 'warn');
       });
     });
   }
@@ -1158,6 +1226,10 @@
     }
     if (action === 'source-preview') {
       sourcePreview();
+      return;
+    }
+    if (action === 'format-xml') {
+      formatXml(button);
       return;
     }
     if (action === 'apply') {

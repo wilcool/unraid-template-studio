@@ -110,7 +110,7 @@ final class PageView
             . '<button class="ts-btn" type="submit">Search</button>'
             . ($search !== '' ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
             . '<span class="ts-toolbar-spacer"></span>'
-            . ($csrf !== null ? '<a class="ts-btn ts-btn-primary" href="' . self::url(['view' => 'new']) . '">New template</a>' : '')
+            . ($csrf !== null ? '<a class="ts-btn ts-btn-new" href="' . self::url(['view' => 'new']) . '">New</a>' : '')
             . '</form>';
 
         if ($counts['shadowed'] > 0) {
@@ -143,8 +143,8 @@ final class PageView
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th class="ts-select-col"><input type="checkbox" data-batch-select-all aria-label="Select all editable templates on this page"'
                 . ($hasWritableRows ? '' : ' disabled') . '></th>'
-                . '<th>Template</th><th>Origin</th><th>Repository</th>'
-                . '<th>Status</th><th>Modified</th><th class="ts-actions-col">Actions</th>'
+                . '<th class="ts-col-template">Template</th><th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
+                . '<th class="ts-col-status">Status</th><th class="ts-col-modified">Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
             foreach ($pageRows as $row) {
@@ -154,7 +154,7 @@ final class PageView
             $html .= self::pagerHtml($pager);
         }
 
-        $html .= self::recoveryPanel($backup, $catalog, $csrf);
+        $html .= self::recoveryPanel($backup, $catalog, $csrf, $get);
         $html .= self::activityPanel($log, $get);
 
         $html .= '</section>';
@@ -170,19 +170,21 @@ final class PageView
      * Deleted templates whose backups are still on flash (AGENTS.md rule 8).
      * Rendered only when there is something to recover.
      */
-    private static function recoveryPanel(BackupManager $backup, TemplateCatalog $catalog, ?string $csrf): string
+    private static function recoveryPanel(BackupManager $backup, TemplateCatalog $catalog, ?string $csrf, array $get = []): string
     {
         $rows = (new RecoveryIndex($catalog, $backup))->rows();
         if ($rows === []) {
             return '';
         }
 
+        [$pageRows, $pager] = self::paginate($rows, $get, Config::PANEL_PAGE_SIZE, 'recovery');
+
         $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
         $html = '<h3 class="ts-subtitle">Deleted templates · restorable from backup</h3>'
             . '<div class="ts-table-scroll"><table class="ts-table ts-recovery"><thead><tr>'
             . '<th>Template</th><th>Versions</th><th>Newest backup</th><th>Size</th><th class="ts-actions-col">Actions</th>'
             . '</tr></thead><tbody>';
-        foreach ($rows as $row) {
+        foreach ($pageRows as $row) {
             $filename = $row['filename'];
             $label    = $filename ?? $row['id'];
             $actions  = $row['recoverable']
@@ -199,7 +201,7 @@ final class PageView
                 : '<span class="ts-muted">filename not recorded</span>';
             $html .= '<tr>'
                 . '<td><div class="ts-name ts-mono">' . self::esc($label) . '</div>'
-                . '<div class="ts-muted">' . self::esc($row['origin']) . '</div></td>'
+                . '<div class="ts-muted">' . self::esc(strtoupper((string)$row['origin'])) . '</div></td>'
                 . '<td>' . (int)$row['versions'] . '</td>'
                 . '<td class="ts-mono ts-wrap">' . self::esc($row['backup']) . '</td>'
                 . '<td class="ts-nowrap">' . self::esc(self::bytes((int)$row['size'])) . '</td>'
@@ -207,6 +209,7 @@ final class PageView
                 . '</tr>';
         }
         return $html . '</tbody></table></div>'
+            . self::pagerHtml($pager, 'recovery')
             . '<p class="ts-note">A delete only removes the file from templates-user; its backups stay on flash, so these can be put back.</p>';
     }
 
@@ -217,7 +220,7 @@ final class PageView
             return '';
         }
 
-        [$pageEntries, $pager] = self::paginate($entries, $get, Config::PAGE_SIZE, 'activity');
+        [$pageEntries, $pager] = self::paginate($entries, $get, Config::PANEL_PAGE_SIZE, 'activity');
 
         $html = '<h3 class="ts-subtitle">Recent activity</h3>'
             . '<div class="ts-table-scroll"><table class="ts-table ts-activity"><thead><tr>'
@@ -341,13 +344,14 @@ final class PageView
                 . ' data-name="' . self::esc($name) . '"' . $disabled . '>Delete</button>';
         }
 
+        $repository = (string)$row['repository'];
         return '<tr>'
             . '<td class="ts-select-col">' . $selection . '</td>'
-            . '<td><div class="ts-name">' . $title . '</div>'
-            . '<div class="ts-muted ts-mono">' . self::esc($filename) . '</div>'
+            . '<td><div class="ts-name ts-ellipsis" title="' . self::esc($name) . '">' . $title . '</div>'
+            . '<div class="ts-muted ts-mono ts-ellipsis" title="' . self::esc($filename) . '">' . self::esc($filename) . '</div>'
             . ($badgeSystem . $badgeSource) . '</td>'
-            . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc($row['origin']) . '</span></td>'
-            . '<td class="ts-mono ts-wrap">' . self::esc((string)$row['repository']) . '</td>'
+            . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc(strtoupper($row['origin'])) . '</span></td>'
+            . '<td class="ts-mono ts-ellipsis ts-center" title="' . self::esc($repository) . '">' . self::esc($repository) . '</td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
@@ -390,11 +394,18 @@ final class PageView
         $disabled = $csrf === null || !$writable ? ' disabled' : '';
         $readonly = $writable ? '' : ' readonly';
 
+        // Other templates for the Compare control: every catalog entry except
+        // the one being edited, keyed by filename.
+        $others = array_values(array_filter(
+            $catalog->list(),
+            static fn(array $row): bool => $row['id'] !== $id
+        ));
+
         $html  = '<section class="ts-section">';
         $html .= '<p class="ts-breadcrumb"><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
         $html .= self::noticeBanner($get);
         $html .= '<h2 class="ts-title">' . self::esc((string)$entry['name']) . ' '
-            . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc((string)$entry['origin']) . '</span>'
+            . '<span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc(strtoupper((string)$entry['origin'])) . '</span>'
             . ($doc !== null && $doc->isSourceOnly() ? ' <span class="ts-badge ts-badge-warn">source-only</span>' : '')
             . ($doc === null ? ' <span class="ts-badge ts-badge-warn">invalid XML</span>' : '')
             . '</h2>';
@@ -441,17 +452,31 @@ final class PageView
         if ($writable) {
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
+        $html .= '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-editor"' . ($csrf === null ? ' disabled' : '') . '>Format XML</button>';
         $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
         $html .= '<button class="ts-btn" type="button" data-action="advanced-validation" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Advanced validation</button>';
-        $html .= '<button class="ts-btn" type="button" data-action="duplicate" data-id="' . self::esc($id) . '" data-name="' . self::esc((string)($entry['displayName'] ?? $entry['name'] ?? '')) . '"' . ($csrf === null ? ' disabled' : '') . '>Duplicate</button>';
-        $html .= '<a class="ts-btn" href="' . self::esc(self::exportUrl($id)) . '">Download</a>';
+
+        // Compare sits inline with the save row, as a compact select + button.
+        // A native <select> keeps a bounded dropdown (unlike a <datalist>, whose
+        // popup can grow to the page height and anchors inconsistently) and a
+        // predictable width.
+        if ($others !== []) {
+            $html .= '<span class="ts-toolbar-spacer"></span>'
+                . '<label class="ts-compare-label" for="ts-compare-filename">Compare with</label>'
+                . '<select class="ts-input ts-compare-select" id="ts-compare-filename"' . ($csrf === null ? ' disabled' : '') . '>'
+                . '<option value="">Select template&hellip;</option>';
+            foreach ($others as $other) {
+                $label = (string)($other['displayName'] ?? $other['filename'] ?? '');
+                $filename = (string)$other['filename'];
+                $html .= '<option value="' . self::esc($filename) . '">' . self::esc($label)
+                    . ' (' . self::esc($filename) . ')</option>';
+            }
+            $html .= '</select>'
+                . '<button class="ts-btn" type="button" data-action="template-diff" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Compare</button>';
+        }
         $html .= '</div>';
         $html .= '<div id="ts-validation" class="ts-validation" aria-live="polite"></div>';
         $html .= '<div class="ts-validation" data-advanced-validation aria-live="polite"></div>';
-        $html .= '<h3 class="ts-subtitle">Compare templates</h3><div class="ts-actions">'
-            . '<label class="ts-label" for="ts-compare-filename">Other template filename</label>'
-            . '<input class="ts-input" id="ts-compare-filename" maxlength="72" placeholder="my-other-template.xml">'
-            . '<button class="ts-btn" type="button" data-action="template-diff" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Compare</button></div>';
 
         $html .= '<h3 class="ts-subtitle">Backups</h3>'
             . '<div class="ts-actions"><button class="ts-btn" type="button" data-action="backup-create" data-id="' . self::esc($id) . '"' . $disabled . '>Create backup now</button>'
@@ -529,7 +554,7 @@ final class PageView
             . '<label class="ts-label" for="ts-retention-days">Keep backups newer than this many days</label>'
             . '<input class="ts-input" id="ts-retention-days" name="days" type="number" min="1" max="3650" value="' . (int)$settings['days'] . '"' . $disabled . '>'
             . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
-            . '<button class="ts-btn ts-btn-primary" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
+            . '<button class="ts-btn ts-btn-new" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
             . '</form></section>';
         $validation = (new \TemplateStudio\Service\ValidationSettingsStore(Factory::filesystem()))->get();
         $html .= '<section class="ts-section"><h2 class="ts-title">Advanced validation</h2>'
@@ -542,7 +567,7 @@ final class PageView
         $html .= '<label class="ts-label" for="ts-validation-policy">Best Practices policy</label><select class="ts-input" id="ts-validation-policy" name="bestPracticePolicy"' . $disabled . '>'
             . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
             . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
-            . '<button class="ts-btn ts-btn-primary" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
+            . '<button class="ts-btn ts-btn-new" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
         return $html;
     }
 
@@ -822,7 +847,11 @@ final class PageView
             $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so creating is disabled on this page.</p>';
         }
 
-        $html .= '<details class="ts-section" data-compose-import><summary><strong>Import Docker Compose</strong></summary>'
+        // Three distinct, collapsible sections. Import is an optional shortcut;
+        // Source XML is the actual content and is open by default so the form
+        // is immediately usable.
+        $html .= '<details class="ts-panel" data-compose-import>'
+            . '<summary>Import Docker Compose</summary>'
             . '<p class="ts-muted">Each service becomes a separate XML template. Dependencies and unsupported options are listed in the preview and are not transferred.</p>'
             . '<label class="ts-label" for="ts-compose-file">Compose YAML</label>'
             . '<input id="ts-compose-file" class="ts-file" type="file" accept=".yml,.yaml,text/yaml,application/yaml"' . $disabled . '>'
@@ -831,11 +860,16 @@ final class PageView
             . '<button class="ts-btn" type="button" data-action="compose-preview"' . $disabled . '>Preview services</button>'
             . '<div data-compose-results aria-live="polite"></div>'
             . '</details>';
-        $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
-            . '<label class="ts-label" for="ts-import">Import an existing .xml (optional)</label>'
+
+        $html .= '<details class="ts-panel">'
+            . '<summary>Import an existing template (.xml)</summary>'
+            . '<p class="ts-muted">Choose a <code>.xml</code> file. It is read in your browser and placed into Source XML below; nothing is written until you press Create, and it is validated on the server first.</p>'
             . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'
-            . '<p class="ts-muted">The file is read in your browser and placed below; nothing is written until you press Create. '
-            . 'It is validated on the server first.</p>'
+            . '</details>';
+
+        $html .= '<details class="ts-panel" open>'
+            . '<summary>Source XML</summary>'
+            . '<form id="ts-new" class="ts-editor" method="post" action="">'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
             . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" maxlength="68" '
             . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'
@@ -844,7 +878,11 @@ final class PageView
             . '<label class="ts-label" for="ts-new-xml">Source XML</label>'
             . '<textarea id="ts-new-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor(self::STARTER_XML) . '">'
             . self::esc(self::STARTER_XML) . '</textarea>'
-            . '</form>';
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-new"' . $disabled . '>Format XML</button>'
+            . '</div>'
+            . '</form>'
+            . '</details>';
         $html .= '<div class="ts-actions">'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="create"' . $disabled . '>Create</button>'
             . '<a class="ts-btn" href="' . self::url(['view' => 'list']) . '">Cancel</a>'

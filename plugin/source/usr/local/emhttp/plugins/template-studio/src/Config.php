@@ -56,6 +56,9 @@ final class Config
     /** Rows per page for the template list and the activity panel. */
     public const PAGE_SIZE = 20;
 
+    /** Rows per page for the activity and recovery panels (smaller, scannable). */
+    public const PANEL_PAGE_SIZE = 10;
+
     /** Guard against a pathological directory of templates. */
     public const MAX_CATALOG_FILES = 5000;
 
