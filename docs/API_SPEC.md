@@ -22,7 +22,8 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
-  `deletebackup`, `purgedeleted`, `batch-delete`, `batch-category` (`POST` only).
+  `deletebackup`, `purgedeleted`, `batch-delete`, `batch-category`,
+  `compose-preview`, and `compose-import` (`POST` only).
 - `batch-delete` and `batch-category` take an `items` JSON list of catalog
   IDs and expected revisions (maximum 50). Delete also requires
   `confirmed:"1"`; each file is backed up before deletion. Category edits take
@@ -34,6 +35,13 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - Extra: `validate` (`POST`, returns validation plus the indented `xml`,
   instead of saving) and `preview` (`POST`, returns the XML `apply` would
   write, plus its validation, without writing or backing up).
+- Compose: `compose-preview` takes YAML `source` (up to 1 MiB) and a filename
+  `prefix`; it returns independent XML previews, warnings and errors for each
+  service. `compose-import` takes the same values plus a JSON `services` list
+  of selected service names. Each selected service is created independently
+  through the normal validated atomic writer; per-service failures do not
+  roll back successful creations. The importer accepts only its documented
+  block-YAML subset and never reads `.env` files or host environment values.
 - Every mutation requires a valid `csrf_token`; failures return
   `401 UNAUTHORIZED` and change nothing. `preview` writes nothing but is
   `POST`-only too, because it carries the same `fields` payload.
@@ -212,6 +220,17 @@ written plus its validation. Nothing is written and no backup is created.
 
 Validate uploaded/pasted XML and return a preview. A separate
 confirmation step performs the import.
+
+### Compose actions
+
+`compose-preview` and `compose-import` are `POST` actions on the actual API
+endpoint. One Compose service becomes one user XML template. The importer
+supports image, container name, basic published ports, simple volume strings,
+environment mapping/list, privileged and bridge/host/none network mode.
+Dependencies and inter-service networking are not recreated. Unsupported
+service options and syntax are shown as warnings; a service without an image
+cannot be created. The UI displays each proposed filename and generated XML
+before the user confirms selected services.
 
 ### GET /templates/{id}/export
 

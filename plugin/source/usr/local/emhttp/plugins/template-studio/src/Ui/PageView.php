@@ -756,6 +756,15 @@ final class PageView
             $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so creating is disabled on this page.</p>';
         }
 
+        $html .= '<details class="ts-section" data-compose-import><summary><strong>Import Docker Compose</strong></summary>'
+            . '<p class="ts-muted">Each service becomes a separate XML template. Dependencies and unsupported options are listed in the preview and are not transferred.</p>'
+            . '<label class="ts-label" for="ts-compose-file">Compose YAML</label>'
+            . '<input id="ts-compose-file" class="ts-file" type="file" accept=".yml,.yaml,text/yaml,application/yaml"' . $disabled . '>'
+            . '<label class="ts-label" for="ts-compose-prefix">Filename prefix</label>'
+            . '<input id="ts-compose-prefix" class="ts-input" type="text" maxlength="28" value="compose"' . $disabled . '>'
+            . '<button class="ts-btn" type="button" data-action="compose-preview"' . $disabled . '>Preview services</button>'
+            . '<div data-compose-results aria-live="polite"></div>'
+            . '</details>';
         $html .= '<form id="ts-new" class="ts-editor" method="post" action="">'
             . '<label class="ts-label" for="ts-import">Import an existing .xml (optional)</label>'
             . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'

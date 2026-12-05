@@ -94,6 +94,16 @@ Import XML, Validate All, Backup All
 Do not show misleading health metrics; only report facts derived from
 local files.
 
+### New template: Compose import
+
+The new-template page accepts a local `.yml` or `.yaml` file and an optional
+filename prefix. Preview lists one generated XML template per service, with
+warnings/errors, proposed filename and XML. Users select which convertible
+services to create and confirm once. The UI never uploads a filesystem path;
+the YAML text is sent to the POST API and is limited to 1 MiB. Dependencies,
+service networking and unsupported Compose options are called out in the
+preview because they are not represented in independent Unraid templates.
+
 ## 4. Template list
 
 Columns: - Name - Repository - Category - Config count - Validation

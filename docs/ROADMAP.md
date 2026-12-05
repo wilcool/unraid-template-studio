@@ -97,7 +97,7 @@ work is specified below.
 | Feature | Status |
 | --- | --- |
 | Compare a template with one of its backups | done (read-only API + editor dialog) |
-| Compose import with unsupported-construct reporting | not built |
+| Compose import with unsupported-construct reporting | done (bounded YAML subset, preview, per-service create) |
 | JSON template import/export | cancelled (XML remains the sole template format) |
 | Template-to-template diff | not built |
 | Batch delete and Category label add/replace | done (per-file outcomes, revision checks and backups) |
@@ -112,6 +112,14 @@ dropped. - ZIP import rejects traversal attempts. - Batch operations
 provide per-file outcomes. - Diff identifies meaningful changes while
 redacting masked values. JSON remains out of scope; XML is the sole template
 format.
+
+Compose import emits a separate XML template for each service. It does not
+model service dependencies or shared networks. The currently supported YAML
+subset is intentionally bounded to block mappings/lists with simple scalars;
+flow collections, anchors, aliases and multiline values are rejected or
+reported. Preview displays warnings for unsupported service options, variable
+interpolation, host path caveats and network/dependency behavior. No YAML
+library, `.env` file access, database, or background service is required.
 
 ### Batch operations
 

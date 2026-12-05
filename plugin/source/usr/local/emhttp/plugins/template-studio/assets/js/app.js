@@ -946,6 +946,60 @@
     commitFieldsHistory();
   });
 
+  var composePreviewData = null;
+  function previewComposeImport() {
+    var file = document.getElementById('ts-compose-file').files[0];
+    var output = root.querySelector('[data-compose-results]');
+    if (!file) { setFlash('Choose a Compose .yml or .yaml file first.', 'warn'); return; }
+    if (file.size > 1048576) { setFlash('Compose file exceeds the 1 MiB limit.', 'warn'); return; }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var source = String(reader.result || '');
+      var prefix = document.getElementById('ts-compose-prefix').value || file.name;
+      request('compose-preview', { source: source, prefix: prefix }, function (data) {
+        composePreviewData = { source: source, prefix: prefix, data: data };
+        output.replaceChildren();
+        (data.errors || []).forEach(function (message) {
+          var error = document.createElement('p'); error.className = 'ts-note ts-note-warn'; error.textContent = message; output.appendChild(error);
+        });
+        (data.warnings || []).forEach(function (warning) {
+          var note = document.createElement('p'); note.className = 'ts-note ts-note-warn'; note.textContent = warning.message; output.appendChild(note);
+        });
+        (data.services || []).forEach(function (service) {
+          var card = document.createElement('details'); card.className = 'ts-compose-service';
+          var summary = document.createElement('summary');
+          var check = document.createElement('input'); check.type = 'checkbox'; check.setAttribute('data-compose-service', service.service); check.checked = !!service.canCreate; check.disabled = !service.canCreate;
+          summary.appendChild(check); summary.appendChild(document.createTextNode(' ' + service.service + ' → ' + service.filename)); card.appendChild(summary);
+          var body = document.createElement('div');
+          var image = document.createElement('p'); image.textContent = 'Image: ' + (service.image || '(missing)'); body.appendChild(image);
+          (service.errors || []).concat((service.warnings || []).map(function (item) { return item.message; })).forEach(function (message) { var issue = document.createElement('p'); issue.className = 'ts-muted'; issue.textContent = message; body.appendChild(issue); });
+          var xml = document.createElement('pre'); xml.className = 'ts-preview-xml'; xml.textContent = service.xml || ''; body.appendChild(xml); card.appendChild(body); output.appendChild(card);
+        });
+        if ((data.services || []).some(function (service) { return service.canCreate; })) {
+          var create = document.createElement('button'); create.type = 'button'; create.className = 'ts-btn ts-btn-primary'; create.setAttribute('data-action', 'compose-create'); create.textContent = 'Create selected templates'; output.appendChild(create);
+        }
+      });
+    };
+    reader.onerror = function () { setFlash('Could not read the selected Compose file.', 'error'); };
+    reader.readAsText(file);
+  }
+
+  function createComposeTemplates(button) {
+    if (!composePreviewData) { return; }
+    var selected = Array.prototype.map.call(root.querySelectorAll('[data-compose-service]:checked'), function (input) { return input.getAttribute('data-compose-service'); });
+    if (!selected.length) { setFlash('Select at least one service to create.', 'warn'); return; }
+    confirmDialog({ title: 'Create Compose templates?', body: selected.length + ' separate XML templates will be written to the user template directory.', confirmText: 'Create templates' }).then(function (confirmed) {
+      if (!confirmed) { return; }
+      button.disabled = true;
+      request('compose-import', { source: composePreviewData.source, prefix: composePreviewData.prefix, services: JSON.stringify(selected) }, function (data) {
+        var output = root.querySelector('[data-compose-results]');
+        var report = document.createElement('div');
+        (data.results || []).forEach(function (result) { var item = document.createElement('p'); item.textContent = (result.ok ? 'Created: ' : 'Not created: ') + (result.filename || result.service) + (result.errors ? ' — ' + result.errors.join('; ') : ''); report.appendChild(item); });
+        output.appendChild(report); button.disabled = false;
+      });
+    });
+  }
+
   root.addEventListener('click', function (event) {
     // Reorder and remove live inside <summary>; without this a click would
     // also toggle the entry open.
@@ -976,6 +1030,9 @@
       return;
     }
     var action = button.getAttribute('data-action');
+
+    if (action === 'compose-preview') { previewComposeImport(); return; }
+    if (action === 'compose-create') { createComposeTemplates(button); return; }
 
     if (action === 'save') {
       saveEditor();

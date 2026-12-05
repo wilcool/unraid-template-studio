@@ -27,22 +27,23 @@ use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateDiff;
 use TemplateStudio\Service\TemplateWriter;
+use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
-        'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category',
+        'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -88,6 +89,8 @@ final class Router
             'purgedeleted' => $this->purgeDeleted($input),
             'batch-delete' => $this->batchDelete($input),
             'batch-category' => $this->batchCategory($input),
+            'compose-preview' => $this->composePreview($input),
+            'compose-import' => $this->composeImport($input),
         };
     }
 
@@ -298,6 +301,72 @@ final class Router
     {
         $filename = $this->requireString($input, 'filename', 72);
         return $this->writer->create($filename, $this->requireXml($input), $this->profile($input));
+    }
+
+    private function composePreview(array $input): array
+    {
+        return $this->previewCompose($input);
+    }
+
+    private function composeImport(array $input): array
+    {
+        $preview = $this->previewCompose($input);
+        $selectedRaw = $this->requireString($input, 'services', 12000);
+        $selected = json_decode($selectedRaw, true);
+        if (!is_array($selected) || $selected === [] || count($selected) > 50) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Select between 1 and 50 services.', ['reason' => 'services']);
+        }
+        foreach ($selected as $name) {
+            if (!is_string($name) || strlen($name) > 200) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'A selected service name is invalid.', ['reason' => 'services']);
+            }
+        }
+        $selected = array_values(array_unique($selected));
+        if ($selected === []) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Select at least one valid service.', ['reason' => 'services']);
+        }
+        $byName = [];
+        foreach ($preview['services'] as $service) {
+            $byName[$service['service']] = $service;
+        }
+        $results = [];
+        foreach ($selected as $name) {
+            if (!isset($byName[$name])) {
+                $results[] = ['service' => $name, 'ok' => false, 'errors' => ['Service was not present in the uploaded Compose file.']];
+                continue;
+            }
+            $service = $byName[$name];
+            if (!$service['canCreate']) {
+                $results[] = ['service' => $name, 'filename' => $service['filename'], 'ok' => false, 'errors' => $service['errors']];
+                continue;
+            }
+            try {
+                $created = $this->writer->create($service['filename'], $service['xml']);
+                $results[] = ['service' => $name, 'ok' => true, 'filename' => $created['filename'], 'id' => $created['id'], 'warnings' => $service['warnings']];
+            } catch (TemplateStudioException $e) {
+                $results[] = ['service' => $name, 'filename' => $service['filename'], 'ok' => false, 'errors' => [$e->getMessage()]];
+            }
+        }
+        return ['results' => $results, 'created' => count(array_filter($results, static fn($row): bool => $row['ok']))];
+    }
+
+    private function previewCompose(array $input): array
+    {
+        $source = $this->requireString($input, 'source', 1048576);
+        $prefix = $this->optionalString($input, 'prefix') ?? 'compose';
+        if (strlen($prefix) > 120) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The filename prefix is too long.', ['reason' => 'prefix']);
+        }
+        $preview = (new ComposeImporter($this->parser, $this->validator))->preview($source, $prefix);
+        foreach ($preview['services'] as &$service) {
+            $existing = $this->catalog->findByFilename($service['filename']);
+            if ($existing !== null && $existing['origin'] === Config::ORIGIN_USER) {
+                $service['errors'][] = 'A template with this filename already exists.';
+                $service['canCreate'] = false;
+            }
+        }
+        unset($service);
+        return $preview;
     }
 
     private function save(array $input): array

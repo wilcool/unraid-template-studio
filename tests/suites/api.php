@@ -612,6 +612,16 @@ try {
 }
 TsTest::eq('preview must be POST', 'INVALID_REQUEST', $previewGet);
 
+$composeSource = "services:\n  app:\n    image: example/app\n    depends_on:\n      - db\n  db:\n    image: postgres:16\n";
+$composePreview = $router->handle('POST', 'compose-preview', ['source' => $composeSource, 'prefix' => 'api-compose']);
+TsTest::eq('Compose API previews separate services', 2, count($composePreview['services']));
+TsTest::eq('Compose preview is read-only', false, file_exists($user . '/my-api-compose-app.xml'));
+$composeCreate = $router->handle('POST', 'compose-import', [
+    'source' => $composeSource, 'prefix' => 'api-compose', 'services' => '["app","db"]',
+]);
+TsTest::eq('Compose import creates each selected service independently', 2, $composeCreate['created']);
+TsTest::ok('Compose import uses generated filenames', file_exists($user . '/my-api-compose-app.xml') && file_exists($user . '/my-api-compose-db.xml'));
+
 // Guard against the two action lists drifting apart: anything that mutates
 // must be POST-only, and preview rides along for the payload it carries.
 $missingPostOnly = array_values(array_diff(\TemplateStudio\Api\Router::MUTATIONS, \TemplateStudio\Api\Router::POST_ONLY));
@@ -682,3 +692,10 @@ TsTest::ok('an unknown notice renders nothing', !str_contains($unknownNotice, '<
 // Every link must be absolute, or Unraid's link guard opens a new window.
 TsTest::ok('the edit page emits only absolute internal links', !preg_match('/href="\?/', $editFieldsPage));
 TsTest::ok('internal links carry the page path', str_contains($editFieldsPage, 'href="/Tools/TemplateStudio?view=list"'));
+$newPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('new template page offers Compose preview and selected creation', str_contains($newPage, 'id="ts-compose-file"')
+    && str_contains($newPage, 'data-action="compose-preview"') && str_contains($newPage, 'data-compose-results'));
+$composeScript = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
+TsTest::ok('Compose preview renders service data as text', str_contains($composeScript, 'previewComposeImport')
+    && str_contains($composeScript, 'summary.appendChild(document.createTextNode')
+    && str_contains($composeScript, 'xml.textContent = service.xml'));
