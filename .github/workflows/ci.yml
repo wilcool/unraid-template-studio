@@ -31,6 +31,10 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
+          # The plugin parses and serialises real Unraid XML through DOM/libxml;
+          # without these extensions the suite dies on "Class DOMDocument not
+          # found" instead of reporting a result.
+          extensions: dom, xml, libxml
           coverage: none
 
       - name: PHP syntax
@@ -56,6 +60,24 @@ jobs:
       - name: ShellCheck (errors only)
         run: shellcheck -S error plugin/*.sh
 
+  community-apps:
+    name: community applications metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: dom, xml, libxml
+          coverage: none
+
+      # Mirrors the CA Validate/Scan rules so a metadata drift (PluginURL,
+      # MinVer, icon URL, stray placeholder) fails here, not in the portal.
+      - name: CA metadata contract
+        run: php tests/run.php community_apps
+
   package:
     name: build artifacts
     needs: verify
@@ -67,6 +89,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
+          extensions: dom, xml, libxml
           coverage: none
 
       - name: Build PLG and tarball
@@ -101,6 +124,18 @@ jobs:
           fi
           if grep -rn ']]>' "$PLUGIN_SRC"; then
             echo "::error::']]>' in source breaks CDATA embedding in the PLG"
+            exit 1
+          fi
+
+      # A committed .plg that no longer matches its own source is the failure
+      # mode that ships an old build to CA users: Users install whatever the
+      # published raw URL serves, not what is in plugin/source.
+      - name: The committed PLG matches a fresh build
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- plugin/template-studio.plg; then
+            echo "::error::plugin/template-studio.plg is stale; run 'bash plugin/make-plg.sh' and commit the result"
+            git diff --stat -- plugin/template-studio.plg
             exit 1
           fi
 

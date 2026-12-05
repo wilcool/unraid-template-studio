@@ -4,6 +4,37 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 
 ## [Unreleased]
 
+### Added — Community Applications submission metadata
+- **`plugins/template-studio.xml`** — the CA plugin wrapper (name, author,
+  overview, `PluginURL`, support, project, read-me, category, `MinVer`, icon,
+  license). Every value points at this repository; no placeholder link is left.
+- **`ca_profile.xml`** — the repository profile CA requires before a submission
+  can be finalized, with a non-empty `<Profile>`, the same icon and the
+  canonical web page.
+- **`tests/suites/community_apps.php`** — 37 assertions that mirror the CA
+  Validate/Scan rules: both files parse, the profile and overview are
+  reviewable, the icon URL resolves to a committed PNG, `PluginURL`, `MinVer`,
+  `Support` and `Project` are byte-identical to the `.plg`, the version in
+  `plugin/VERSION` matches the manifest and appears in this file, and none of
+  the CA starter placeholders survive. `php tests/run.php community_apps` runs
+  that suite alone.
+- **CI runs the suite** in the PHP 8.2/8.3/8.4 matrix, so a metadata drift fails
+  the build instead of the submission.
+
+## [2026.12.07]
+
+### Changed — the manifest is generated from one source of truth
+- **`plugin/VERSION` holds the release version** and `make-plg.sh` reads it, so a
+  rebuild no longer invents a new timestamped version. `VERSION=` still
+  overrides it for a one-off build.
+- **`min="7.4.1"`** in the `.plg` (it said `7.0.0`) and **`<MinVer>7.4.1</MinVer>`**
+  in the CA wrapper now agree, and both match the only release with an on-device
+  test record. `MIN_VERSION=` overrides it if older firmware is tested later.
+- **The `.plg` `<CHANGES>` block describes what the release actually ships**
+  (template CRUD, source and field editors, backups and retention, Compose
+  import, diff, three validation layers, CSRF-guarded JSON API, CA metadata)
+  instead of the Phase 1/2 list it carried since the first build.
+
 ### Fixed — actions buttons share one style, and the plugin reads "Template Studio"
 - **The four list actions are now truly identical.** Unraid 7's theme styles
   bare `<button>` elements with an orange gradient, uppercase, bold text and

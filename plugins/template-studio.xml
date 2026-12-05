@@ -1,0 +1,36 @@
+<Plugin>
+  <!--
+    Community Applications plugin wrapper.
+
+    Required by the CA submission pipeline: every plugin entry needs a
+    <PluginURL> that points at the published .plg manifest. The value below
+    must stay byte-identical to the pluginURL attribute in
+    plugin/template-studio.plg - tests/suites/community_apps.php enforces it.
+  -->
+  <Name>Template Studio</Name>
+
+  <PluginAuthor>Fengyu.Wang</PluginAuthor>
+
+  <Overview>A visual designer and manager for Unraid Docker templates: create, edit, validate, import, export, back up and compare the .xml files Docker Manager installs from. It never touches the Docker socket or Unraid core files.</Overview>
+
+  <PluginURL>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg</PluginURL>
+
+  <Support>https://github.com/wilcool/unraid-template-studio/issues</Support>
+
+  <Project>https://github.com/wilcool/unraid-template-studio</Project>
+
+  <ReadMe>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/README.md</ReadMe>
+
+  <Category>Tools:Utilities</Category>
+
+  <!--
+    Conservative minimum. Only Unraid 7.4.1 has an on-device test record
+    (docs/DEVICE_TEST_7.4.1.md), so that is what the manifest declares.
+    Keep this equal to the min attribute in the .plg.
+  -->
+  <MinVer>7.4.1</MinVer>
+
+  <Icon>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png</Icon>
+
+  <License>MIT</License>
+</Plugin>

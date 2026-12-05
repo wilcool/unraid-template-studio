@@ -9,6 +9,21 @@ This document replaces the earlier "pending on-device checks" placeholders. It
 records only what was actually executed on the server, and separates it from
 what still needs a human at a browser.
 
+### How to read the numbers
+
+Each round below quotes the counts its own run produced; the suite grew between
+rounds, so figures from different sections are **not** comparable and must never
+be added together. Three separate things are counted:
+
+| Label | What it counts |
+| --- | --- |
+| offline suite | assertions from `php tests/run.php` (parser, catalog, writer, API, editor, packaging) |
+| dev harnesses | assertions from `ts-devtest`, `ts-webgui`, `ts-webgui-json`, `ts-csrf`, `ts-phase2` — they exercise the real WebGUI render and the HTTP layer |
+| PHP assertions (single check) | a one-off `php -l`/targeted run quoted in that section only |
+
+The `README.md` table always shows the **latest** local run and the latest
+on-device round; historical rounds stay here, unchanged.
+
 ### Asset delivery check (P8, 2026-12-05)
 
 Over SSH on the same 7.4.1 device, `/etc/nginx/conf.d/locations.conf` was

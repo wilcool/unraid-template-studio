@@ -1,0 +1,22 @@
+<CommunityApplications>
+  <!--
+    Repository profile shown by Community Applications.
+    A non-empty <Profile> is required before a submission can be finalized.
+  -->
+  <Profile>Template Studio is a native Unraid plugin for managing Docker container templates - the `.xml` files Docker Manager uses to define how a container is installed and configured.
+
+It is a management tool, not a container manager: it does not start, stop or update containers, and it never touches the Docker socket or Unraid core files.
+
+What you can do with it:
+- Browse, search and open any template in your user and system template folders.
+- Create, duplicate, edit and delete templates, with automatic backups before every write.
+- Edit metadata and Config entries through a field editor, or the raw XML source with safe round-trip parsing.
+- Preview before applying, compare two templates, and import Docker Compose files.
+- Validate at three levels: syntax, basic semantics and compatibility.
+
+Unknown XML nodes, attributes and comments are preserved, every modifying operation is recoverable from a backup, and unmounting the plugin keeps your templates and backups on the flash drive.</Profile>
+
+  <Icon>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png</Icon>
+
+  <WebPage>https://github.com/wilcool/unraid-template-studio</WebPage>
+</CommunityApplications>

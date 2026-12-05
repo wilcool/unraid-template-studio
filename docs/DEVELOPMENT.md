@@ -2,7 +2,8 @@
 
 ## Prerequisites
 
-- An Unraid **7.2 / 7.3 / 7.4** test system (see `docs/PHASE0_REPORT.md`).
+- An Unraid **7.4.1** test system (the declared minimum; see
+  `docs/COMMUNITY_APPS.md`).
 - A local PHP **8.2+** CLI for syntax checks (`php -l`). Unraid 7.3.4+
   ships PHP 8.4; do not use 8.3+-only language features without checking
   the support matrix.
@@ -13,6 +14,7 @@
 ``` text
 plugin/
   template-studio.plg           generated, self-contained (local install)
+  VERSION                       release version read by make-plg.sh
   make-plg.sh                   regenerate the PLG from plugin/source
   make-icon.py                  regenerate the 128x128 PNG icon (pure Python)
   build.sh                      build plugin/archive/template-studio.txz (real xz)
@@ -59,9 +61,11 @@ passed. `tests/suites/package.php` guards them.
 3. `plugin remove` only executes `<FILE>` elements tagged `Method="remove"`.
    Without one, uninstall deletes the `.plg` and leaves the code directory in
    `/usr/local/emhttp/plugins/` behind.
-4. Build the version with seconds (`%Y.%m.%d.%H%M%S`): a minute-resolution
-   version makes `plugin install` skip a same-minute rebuild with
-   "not reinstalling same version".
+4. `plugin install` skips a rebuild whose version string is unchanged
+   ("not reinstalling same version"). The release version therefore lives in
+   `plugin/VERSION` and is reused by every build; while iterating, build with
+   `VERSION=$(date +%Y.%m.%d.%H%M%S) bash plugin/make-plg.sh` to force a
+   reinstall, then regenerate once more before committing.
 5. A Tools page needs **two** `.page` files to get a card.
    `MainContent::generatePanels()` returns `''` unless
    `$page['Type'] == 'menu'`, and it fills the grid from
@@ -174,7 +178,7 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 547 assertions; exit 1 on any failure
+php tests/run.php                  # 672 assertions; exit 1 on any failure
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
@@ -225,11 +229,21 @@ changes (`AGENTS.md` rule 15).
 `.gitattributes` forces LF for `*.sh`, `*.plg`, `*.page`, `*.php`, `*.xml`.
 Do not commit CRLF — a CRLF shell script or PLG fails on Unraid.
 
-`make-plg.sh` derives the version from `YYYY.MM.DD.HHMMSS` (seconds, not
-minutes — see rule 4) so repeated local rebuilds are still seen as updates.
-Override with `VERSION=2026.12.05` for a release. `pluginURL` points at the
-published raw GitHub PLG so Plugins → Check for Updates and the status column
-work; without it the row shows "not available".
+`make-plg.sh` reads the version from `plugin/VERSION` (`YYYY.MM.DD`) so the
+manifest and the changelog cannot drift, and writes `min` from `MIN_VERSION`
+(default `7.4.1`, the only release with a device record). `plugins/template-studio.xml`
+must declare the same `MinVer`, which `tests/run.php community_apps` enforces.
+`pluginURL` points at the published raw GitHub PLG so Plugins → Check for
+Updates and the status column work; without it the row shows "not available".
+
+## Community Applications metadata
+
+`ca_profile.xml` and `plugins/template-studio.xml` are repository metadata, not
+plugin code: they are not embedded in the `.plg`. `php tests/run.php
+community_apps` mirrors the CA Validate/Scan rules (URL/version/icon
+consistency, no starter placeholders) and runs as its own CI job. The manual
+steps that cannot be automated — portal Validate/Scan, review, GitHub About
+text — are listed in `docs/COMMUNITY_APPS.md`.
 
 ## CI
 
@@ -239,7 +253,8 @@ and on manual dispatch:
 | Job | What it enforces |
 | --- | --- |
 | `verify` (PHP 8.2 / 8.3 / 8.4) | `php -l` on every PHP file and the `.page`, `Menu=` header present, `php tests/run.php`, `bash -n` on build scripts, ShellCheck at error severity |
-| `package` | `make-plg.sh` + `build.sh` succeed, PLG is valid XML, `.txz` really is xz, embedded `<FILE Name=` count equals the source file count excluding `*.png`, no CRLF and no `]]>` in the source tree; uploads both artifacts |
+| `community-apps` | `php tests/run.php community_apps` — CA wrapper/profile parse, `PluginURL`/`MinVer`/`Support`/`Project` match the `.plg`, icon URL resolves to a committed PNG, version and changelog agree, no starter placeholders |
+| `package` | `make-plg.sh` + `build.sh` succeed, the committed `.plg` is byte-identical to a fresh build, PLG is valid XML, `.txz` really is xz, embedded `<FILE Name=` count equals the source file count excluding `*.png`, no CRLF and no `]]>` in the source tree; uploads both artifacts |
 
 The `package` job is the only place that proves the build works end to end.
 A green `verify` alone does not mean the plugin installs.

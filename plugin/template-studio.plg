@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.06.004734">
+<!ENTITY version    "2026.12.07">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;"
-        min="7.0.0"
+        min="7.4.1"
         launch="&launch;"
         icon="template-studio.png"
         support="https://github.com/wilcool/unraid-template-studio/issues"
@@ -15,16 +15,28 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.06.004734
-- Phase 1: template list, source editor, create, duplicate, save with
-  backup and revision checks, delete with recoverable backup, restore.
-- Phase 2: field editor, apply/preview with formatted XML, backup deletion.
-- JSON API with CSRF form-field validation and size limits.
-- Diagnostics view retained for environment verification.
+### 2026.12.07
+- Template list with search, origin tags, status and pagination.
+- Create, duplicate, edit and delete templates; deletion keeps a recoverable
+  backup, and a Deleted templates panel restores or forgets it.
+- Source XML editor with safe round-trip parsing: unknown nodes, attributes,
+  comments and namespaces survive save.
+- Field editor that sends change sets, with Preview before Apply and diff
+  against another template.
+- Automatic backup before every write, with per-version restore and delete,
+  integrity checks, keep locks and count/age/mixed/keep-forever retention.
+- Docker Compose import, batch delete, multi-level validation (syntax,
+  semantics, compatibility) and configurable validation settings.
+- JSON API with CSRF form-field validation, request size limits and logs that
+  redact masked values.
+- Community Applications metadata: plugins/template-studio.xml and
+  ca_profile.xml.
+- Uninstall removes plugin code only; user templates, backups and logs under
+  /boot/config/plugins/template-studio are kept.
 </CHANGES>
 
 <!--
-  Phase 1, self-contained local install.
+  Self-contained local install.
   - No modification of Unraid core files.
   - No Docker Socket access, no container lifecycle operations.
   - Uninstall removes plugin code only; user templates and backups under

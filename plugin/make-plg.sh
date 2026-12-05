@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 #
-# Generate a self-contained template-studio.plg for LOCAL testing.
+# Generate a self-contained template-studio.plg.
 # Embeds every file under plugin/source/ as an INLINE block, so the .plg can
 # be copied to /boot and installed from Plugins -> Install Plugin without
 # hosting a tarball. Production builds use URL + SHA256 download blocks.
 #
+# The release version lives in plugin/VERSION and the minimum Unraid version
+# in MIN_VERSION below; plugins/template-studio.xml (the Community
+# Applications wrapper) must declare the same values, which
+# tests/suites/community_apps.php enforces.
+#
 # Usage: plugin/make-plg.sh
+#        VERSION=2026.12.08 plugin/make-plg.sh      # one-off override
+#        MIN_VERSION=7.2.0 plugin/make-plg.sh       # only with device evidence
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,9 +42,26 @@ emit_file() {
   echo "</FILE>"
 }
 
-# Version includes the minute so repeated local rebuilds still look like a new
-# release to Unraid's update check. Override with VERSION=... for real releases.
-VERSION="${VERSION:-$(date +%Y.%m.%d.%H%M%S)}"
+# Release version: plugin/VERSION is the single source of truth so a rebuild
+# does not invent a new version. A timestamped dev build is still available by
+# exporting VERSION explicitly.
+VERSION_FILE="$ROOT/plugin/VERSION"
+if [ -f "$VERSION_FILE" ]; then
+  DEFAULT_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+else
+  DEFAULT_VERSION="$(date +%Y.%m.%d.%H%M%S)"
+fi
+VERSION="${VERSION:-$DEFAULT_VERSION}"
+
+# Minimum Unraid version. Declared in the .plg min attribute and mirrored by
+# <MinVer> in plugins/template-studio.xml. Bump it only together with a device
+# test record for the older release.
+MIN_VERSION="${MIN_VERSION:-7.4.1}"
+
+if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'; then
+  echo "ERROR: version '$VERSION' must look like YYYY.MM.DD or YYYY.MM.DD.N" >&2
+  exit 1
+fi
 
 {
 cat <<EOF
@@ -50,7 +74,7 @@ cat <<EOF
 ]>
 
 <PLUGIN name="&name;" author="&author;" version="&version;"
-        min="7.0.0"
+        min="$MIN_VERSION"
         launch="&launch;"
         icon="template-studio.png"
         support="https://github.com/wilcool/unraid-template-studio/issues"
@@ -59,15 +83,27 @@ cat <<EOF
 
 <CHANGES>
 ### $VERSION
-- Phase 1: template list, source editor, create, duplicate, save with
-  backup and revision checks, delete with recoverable backup, restore.
-- Phase 2: field editor, apply/preview with formatted XML, backup deletion.
-- JSON API with CSRF form-field validation and size limits.
-- Diagnostics view retained for environment verification.
+- Template list with search, origin tags, status and pagination.
+- Create, duplicate, edit and delete templates; deletion keeps a recoverable
+  backup, and a Deleted templates panel restores or forgets it.
+- Source XML editor with safe round-trip parsing: unknown nodes, attributes,
+  comments and namespaces survive save.
+- Field editor that sends change sets, with Preview before Apply and diff
+  against another template.
+- Automatic backup before every write, with per-version restore and delete,
+  integrity checks, keep locks and count/age/mixed/keep-forever retention.
+- Docker Compose import, batch delete, multi-level validation (syntax,
+  semantics, compatibility) and configurable validation settings.
+- JSON API with CSRF form-field validation, request size limits and logs that
+  redact masked values.
+- Community Applications metadata: plugins/template-studio.xml and
+  ca_profile.xml.
+- Uninstall removes plugin code only; user templates, backups and logs under
+  /boot/config/plugins/template-studio are kept.
 </CHANGES>
 
 <!--
-  Phase 1, self-contained local install.
+  Self-contained local install.
   - No modification of Unraid core files.
   - No Docker Socket access, no container lifecycle operations.
   - Uninstall removes plugin code only; user templates and backups under

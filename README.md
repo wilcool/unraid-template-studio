@@ -39,9 +39,33 @@ files.
 - **Import / export** single `.xml` files, with an operation log that redacts
   masked values.
 
+## Compatibility
+
+| | |
+| --- | --- |
+| **Tested on** | Unraid OS **7.4.1** (PHP 8.4.28): install, upgrade, uninstall, page rendering through Unraid's own WebGUI pipeline, the JSON API and CSRF against the live token. See [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md). |
+| **Minimum supported** | Unraid OS **7.4.1** — declared as `min` in `plugin/template-studio.plg` and `<MinVer>` in `plugins/template-studio.xml`. |
+| **Not claimed** | 7.0 – 7.3. Nothing in the plugin is deliberately version-specific, but there is no on-device record for those releases, so no support is claimed for them. |
+
+The minimum lives in one place (`MIN_VERSION` in `plugin/make-plg.sh`) and is
+mirrored by the CA wrapper; `tests/suites/community_apps.php` fails the build
+if the two disagree. Lower it only together with an on-device test record for
+the older release.
+
 ## Installation
 
-### Via URL (recommended)
+### Via Community Applications
+
+Template Studio is prepared for a Community Applications submission (see
+[`docs/COMMUNITY_APPS.md`](docs/COMMUNITY_APPS.md)). Once the listing is live:
+
+1. WebGUI → **Apps**.
+2. Search for **Template Studio**.
+3. Select it and click **Install**.
+
+Until then, install manually with one of the methods below.
+
+### Via URL (manual install)
 
 1. WebGUI → **Plugins → Install Plugin**.
 2. Paste this URL into the "Enter URL of remote plugin file" field:
@@ -73,6 +97,21 @@ bash plugin/make-plg.sh    # self-contained .plg (files embedded as INLINE)
 bash plugin/build.sh       # .txz tarball for distribution
 ```
 
+The release version comes from `plugin/VERSION`; `MIN_VERSION` in
+`plugin/make-plg.sh` sets the declared minimum Unraid version. Rebuild and
+commit `plugin/template-studio.plg` after changing either — CI fails when the
+committed manifest is stale.
+
+## Repository layout
+
+``` text
+plugin/                    .plg builder, version file, plugin sources
+plugins/template-studio.xml  Community Applications plugin wrapper
+ca_profile.xml             Community Applications repository profile
+tests/                     zero-dependency PHP suite (php tests/run.php)
+docs/                      product, architecture, security and test records
+```
+
 ## Roadmap
 
 | Phase | Scope | Status |
@@ -81,16 +120,35 @@ bash plugin/build.sh       # .txz tarball for distribution
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
 | 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
 | 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | ✅ implemented |
-| 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | ⬜ planned |
+| 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | 🚧 CA metadata ready, submission pending |
 
 Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
 Unraid's own pipeline, the JSON API, and CSRF against the live WebGUI token.
-Backed by 547 automated assertions plus 173 run on the server itself. See
-[`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance criteria and the full test
-matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the
-on-device verification record.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance criteria and the full
+test matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for
+the on-device verification record.
 
 Still **not** implemented: drag-and-drop ordering and ZIP import/export.
+
+## Testing
+
+``` bash
+php tests/run.php                  # every suite (no PHPUnit, no dependencies)
+php tests/run.php community_apps   # Community Applications metadata only
+```
+
+Assertion counts are **per suite and never additive**: each run covers a
+different scope, and the on-device figures come from a snapshot of the suite, so
+they differ slightly from a local run.
+
+| Suite | Where it ran | Latest result |
+| --- | --- | --- |
+| `tests/run.php` | local, PHP 8.4.1 | **672 assertions, 0 failures** |
+| `tests/run.php` | on the 7.4.1 server | 638 assertions, 0 failures (2026-12-05) |
+| `ts-devtest`, `ts-webgui`, `ts-webgui-json`, `ts-csrf`, `ts-phase2` | on the 7.4.1 server | 169 assertions, 0 failures (2026-12-05) |
+
+`php tests/run.php` needs the PHP `dom`, `xml` and `libxml` extensions — Unraid
+ships them, and the CI matrix installs them explicitly.
 
 ## Documentation
 
