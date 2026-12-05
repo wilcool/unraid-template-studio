@@ -9,6 +9,17 @@ This document replaces the earlier "pending on-device checks" placeholders. It
 records only what was actually executed on the server, and separates it from
 what still needs a human at a browser.
 
+### Asset delivery check (P8, 2026-12-05)
+
+Over SSH on the same 7.4.1 device, `/etc/nginx/conf.d/locations.conf` was
+checked: the static `.js`/`.css` location enables gzip and applies `expires
+max` when the URL contains `v=`. The installed plugin tree contains both
+assets. An unauthenticated HTTP request redirects to `/login`; in the existing
+authenticated Chrome session, opening the installed `app.js?v=p8-check` URL
+showed the script body. PageView now emits same-origin URLs carrying each
+asset's SHA-256 prefix, allowing browser reuse across list/editor navigation
+and invalidating the URL when source contents change.
+
 ## 1. What was run
 
 Five harnesses were uploaded to `/tmp` and executed on the server against the

@@ -257,9 +257,10 @@ TsTest::ok('list page renders', str_contains($page, 'Template Studio'));
 TsTest::ok('list page carries the CSRF token', str_contains($page, 'data-csrf="csrf-test"'));
 TsTest::ok('list page has the search form', str_contains($page, 'name="search"'));
 TsTest::ok('list page shows origin badges', str_contains($page, 'ts-badge-user'));
-TsTest::ok('list page flags the malformed template', str_contains($page, 'invalid'));
-TsTest::ok('styles are inlined (no asset-routing assumption)', str_contains($page, '<style>') && str_contains($page, '.ts-table'));
-TsTest::ok('script is inlined (no asset-routing assumption)', str_contains($page, '<script>') && str_contains($page, 'data-action'));
+TsTest::ok('list page flags the malformed template', str_contains($page, 'ts-status-bad'));
+TsTest::ok('styles use the cacheable plugin asset URL', str_contains($page, '<link rel="stylesheet" href="/plugins/template-studio/assets/css/app.css?v='));
+TsTest::ok('script uses the cacheable plugin asset URL', str_contains($page, '<script defer src="/plugins/template-studio/assets/js/app.js?v='));
+TsTest::ok('page HTML no longer embeds CSS or JavaScript', !str_contains($page, '<style>') && !str_contains($page, 'Template Studio — UI actions.'));
 
 $copyRow = null;
 foreach ($catalog->list() as $row) {

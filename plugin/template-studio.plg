@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.05.050357">
+<!ENTITY version    "2026.12.05.125555">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,7 +15,7 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.05.050357
+### 2026.12.05.125555
 - Phase 1: template list, source editor, create, duplicate, save with
   backup and revision checks, delete with recoverable backup, restore.
 - Phase 2: field editor, apply/preview with formatted XML, backup deletion.
@@ -2360,11 +2360,9 @@ final class Router
         $payload  = $this->fieldPayload($input);
 
         $doc = $this->catalog->document($id);
-        $xml = (new TemplateEditor())->apply($doc, $payload);
+        (new TemplateEditor())->applyDocument($doc, $payload);
 
-        $result = $this->writer->save($id, $revision, $xml, $this->profile($input));
-        // Echo the resulting model so the editor can refresh without a reload.
-        $result['model'] = $this->catalog->document($id)->toModel(true);
+        $result = $this->writer->saveDocument($id, $revision, $doc, $this->profile($input), true);
         return $result;
     }
 
@@ -2386,7 +2384,8 @@ final class Router
         // nothing (an unformatted file gains newlines and spaces). The
         // baseline is the same document put through the same serialiser.
         $baseline = TemplateSerializer::toXmlFormatted($doc);
-        $xml      = (new TemplateEditor())->apply($doc, $payload);
+        (new TemplateEditor())->applyDocument($doc, $payload);
+        $xml = TemplateSerializer::toXmlFormatted($doc);
 
         // Validate a fresh parse of the produced bytes, not the edited DOM:
         // that is exactly what save() will do, so the preview cannot promise
@@ -2786,6 +2785,9 @@ final class Config
      * Verified on 7.4.1.
      */
     public const API_PATH = '/plugins/template-studio/api.php';
+
+    /** Same-origin path served as static files by the Unraid WebGUI nginx. */
+    public const ASSET_PATH = '/plugins/template-studio/assets';
 
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
@@ -4251,9 +4253,9 @@ final class BackupManager
     }
 
     /**
-     * @return list<array{name:string,size:int,mtime:int,sha256:string}>
+     * @return list<array{name:string,size:int,mtime:int,sha256?:string}>
      */
-    public function list(string $templateId): array
+    public function list(string $templateId, bool $includeHashes = true): array
     {
         $dir = $this->dirFor($templateId);
         if (!is_dir($dir)) {
@@ -4270,13 +4272,16 @@ final class BackupManager
             }
             $size  = @filesize($path);
             $mtime = @filemtime($path);
-            $hash  = @hash_file('sha256', $path);
-            $out[] = [
+            $row = [
                 'name'   => $name,
                 'size'   => $size === false ? 0 : $size,
                 'mtime'  => $mtime === false ? 0 : $mtime,
-                'sha256' => $hash === false ? '' : $hash,
             ];
+            if ($includeHashes) {
+                $hash = @hash_file('sha256', $path);
+                $row['sha256'] = $hash === false ? '' : $hash;
+            }
+            $out[] = $row;
         }
         // Newest first: compare the parsed (timestamp, sequence) pair, not the
         // raw name — with mixed legacy names, strcmp would misorder versions
@@ -4438,7 +4443,7 @@ final class BackupManager
             if (!PathPolicy::isSafeId($templateId)) {
                 continue;
             }
-            $entries = $this->list($templateId);
+            $entries = $this->list($templateId, false);
             if ($entries === []) {
                 continue;
             }
@@ -5158,6 +5163,13 @@ final class TemplateEditor
      */
     public function apply(TemplateDocument $doc, array $payload): string
     {
+        $this->applyDocument($doc, $payload);
+        return TemplateSerializer::toXmlFormatted($doc);
+    }
+
+    /** Mutate the retained DOM without serialising it. */
+    public function applyDocument(TemplateDocument $doc, array $payload): void
+    {
         $unknown = array_diff(array_keys($payload), ['container', 'values', 'attributes', 'add', 'remove', 'order']);
         if ($unknown !== []) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Unknown field group.', ['groups' => array_values($unknown)]);
@@ -5210,11 +5222,6 @@ final class TemplateEditor
             $this->reorder($doc, $order, $nodes, $removed);
         }
 
-        // An edit always writes through this editor, so this is the one place
-        // that can promise a readable file: a new <Config> appended to an
-        // unformatted document used to land on the same line as the previous
-        // one, which made every Apply produce a wall of text.
-        return TemplateSerializer::toXmlFormatted($doc);
     }
 
     /* ------------------------------------------------------------------ */
@@ -5570,7 +5577,22 @@ final class TemplateWriter
             throw TemplateStudioException::revisionConflict();
         }
 
-        $doc    = $this->parser->parseString($xml, $entry['filename']);
+        $doc = $this->parser->parseString($xml, $entry['filename']);
+        return $this->saveDocument($id, $expectedRevision, $doc, $profile);
+    }
+
+    /** @return array{id:string,filename:string,revision:string,backup:string,warnings:array,model?:array} */
+    public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY, bool $includeModel = false): array
+    {
+        $entry = $this->catalog->get($id);
+        if (!$this->fs->isWritableOrigin($entry['origin'])) {
+            throw new TemplateStudioException('FORBIDDEN', 'System templates are read-only. Duplicate one into user templates instead.');
+        }
+        $current = $this->fs->read($entry['origin'], $entry['filename']);
+        if ($expectedRevision !== null && $expectedRevision !== '' && !hash_equals($current['revision'], $expectedRevision)) {
+            throw TemplateStudioException::revisionConflict();
+        }
+
         $result = $this->validator->validate($doc, $profile);
         if (!$result['valid']) {
             throw TemplateStudioException::validation('The template is not valid.', $result);
@@ -5578,12 +5600,22 @@ final class TemplateWriter
 
         $backupFile = $this->backup->create($entry['id'], $entry['filename'], $current['bytes']);
 
+        $formattedXml = TemplateSerializer::toXmlFormatted($doc);
         $revision = $this->fs->writeAtomic(
             $entry['origin'],
             $entry['filename'],
-            TemplateSerializer::toXml($doc),
+            $formattedXml,
             $this->verifier($profile, $entry['origin'], $entry['filename'], $current['revision'])
         );
+
+        $model = null;
+        if ($includeModel) {
+            // Build the response model from the exact serialized content. The
+            // retained document's extracted arrays predate the DOM edits.
+            $modelDoc = $this->parser->parseString($formattedXml, $entry['filename']);
+            $model = $modelDoc->toModel(true);
+            $model['source']['sha256'] = $revision;
+        }
 
         $this->catalog->refresh();
         $this->log->record('save', [
@@ -5594,13 +5626,17 @@ final class TemplateWriter
             'profile'  => $profile,
         ]);
 
-        return [
+        $saved = [
             'id'       => $entry['id'],
             'filename' => $entry['filename'],
             'revision' => $revision,
             'backup'   => $backupFile['name'],
             'warnings' => $result['warnings'],
         ];
+        if ($model !== null) {
+            $saved['model'] = $model;
+        }
+        return $saved;
     }
 
     /** @return array{id:string,filename:string,backup:string} */
@@ -5906,11 +5942,6 @@ final class TemplateWriter
         return 'my-' . $base . '.xml';
     }
 
-    /** Phase 2 uses this for visual edits; kept here so writes stay in one place. */
-    public function saveDocument(string $id, ?string $expectedRevision, TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
-    {
-        return $this->save($id, $expectedRevision, TemplateSerializer::toXml($doc), $profile);
-    }
 }
 
 ]]>
@@ -6684,17 +6715,18 @@ final class PageView
         $html .= self::sourcePreviewDialog();
         $html .= '</div>';
 
-        // Assets are inlined on purpose: whether the WebGUI executes or serves
-        // files from the plugin directory is an on-device assumption we cannot
-        // verify yet (PHASE0_REPORT §8). Inlining keeps the UI working either
-        // way; the files under assets/ remain the editable source of truth.
-        $css = @file_get_contents(__DIR__ . '/../../assets/css/app.css');
-        $js  = @file_get_contents(__DIR__ . '/../../assets/js/app.js');
-        if (is_string($css) && $css !== '') {
-            $html .= '<style>' . $css . '</style>';
+        // Unraid nginx serves plugin CSS/JS directly, compresses them, and
+        // caches URLs carrying `v=` indefinitely. Content hashes invalidate
+        // those cached URLs whenever either source asset changes.
+        $cssPath = __DIR__ . '/../../assets/css/app.css';
+        $jsPath  = __DIR__ . '/../../assets/js/app.js';
+        $cssHash = is_file($cssPath) ? @hash_file('sha256', $cssPath) : false;
+        $jsHash  = is_file($jsPath) ? @hash_file('sha256', $jsPath) : false;
+        if (is_string($cssHash)) {
+            $html .= '<link rel="stylesheet" href="' . Config::ASSET_PATH . '/css/app.css?v=' . substr($cssHash, 0, 16) . '">';
         }
-        if (is_string($js) && $js !== '') {
-            $html .= '<script>' . $js . '</script>';
+        if (is_string($jsHash)) {
+            $html .= '<script defer src="' . Config::ASSET_PATH . '/js/app.js?v=' . substr($jsHash, 0, 16) . '"></script>';
         }
         return $html;
     }

@@ -32,7 +32,7 @@ plugin/
     src/Ui/PageView.php         list / editor / new / diagnostics views
     src/Factory.php             per-request composition root
     src/DiagnosticsView.php     Phase 0 page (presentation only)
-    assets/css|js/              inlined into the page at render time
+    assets/css|js/              same-origin static assets with content-hash cache keys
 tests/
   run.php                       test entry point (runs every suite)
   support.php                   assertion harness (no PHPUnit)

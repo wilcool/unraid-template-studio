@@ -104,6 +104,9 @@ TsTest::ok('no query-only href is emitted', !preg_match('/href="\?/', $ui));
 TsTest::ok('the URL helper prefixes the page path', str_contains($ui, 'Config::PAGE_PATH'));
 TsTest::ok('JS navigation uses an absolute path', !preg_match("/location\\.href\\s*=\\s*'\\?/", $js));
 TsTest::ok('the page path starts with a slash', str_contains($config, "PAGE_PATH = '/Tools/TemplateStudio'"));
+TsTest::ok('the page references same-origin cacheable CSS', str_contains($ui, 'Config::ASSET_PATH') && str_contains($config, "ASSET_PATH = '/plugins/template-studio/assets'"));
+TsTest::ok('the page fingerprints assets for cache invalidation', str_contains($ui, "hash_file('sha256'") && str_contains($ui, 'substr($cssHash, 0, 16)'));
+TsTest::ok('rendered page does not inline the bundled assets', !str_contains($ui, "'<style>' . $css") && !str_contains($ui, "'<script>' . $js"));
 
 /*
  * The API cannot be served by the page URL.

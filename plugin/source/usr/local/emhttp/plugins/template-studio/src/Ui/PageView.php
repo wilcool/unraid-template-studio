@@ -763,17 +763,18 @@ final class PageView
         $html .= self::sourcePreviewDialog();
         $html .= '</div>';
 
-        // Assets are inlined on purpose: whether the WebGUI executes or serves
-        // files from the plugin directory is an on-device assumption we cannot
-        // verify yet (PHASE0_REPORT §8). Inlining keeps the UI working either
-        // way; the files under assets/ remain the editable source of truth.
-        $css = @file_get_contents(__DIR__ . '/../../assets/css/app.css');
-        $js  = @file_get_contents(__DIR__ . '/../../assets/js/app.js');
-        if (is_string($css) && $css !== '') {
-            $html .= '<style>' . $css . '</style>';
+        // Unraid nginx serves plugin CSS/JS directly, compresses them, and
+        // caches URLs carrying `v=` indefinitely. Content hashes invalidate
+        // those cached URLs whenever either source asset changes.
+        $cssPath = __DIR__ . '/../../assets/css/app.css';
+        $jsPath  = __DIR__ . '/../../assets/js/app.js';
+        $cssHash = is_file($cssPath) ? @hash_file('sha256', $cssPath) : false;
+        $jsHash  = is_file($jsPath) ? @hash_file('sha256', $jsPath) : false;
+        if (is_string($cssHash)) {
+            $html .= '<link rel="stylesheet" href="' . Config::ASSET_PATH . '/css/app.css?v=' . substr($cssHash, 0, 16) . '">';
         }
-        if (is_string($js) && $js !== '') {
-            $html .= '<script>' . $js . '</script>';
+        if (is_string($jsHash)) {
+            $html .= '<script defer src="' . Config::ASSET_PATH . '/js/app.js?v=' . substr($jsHash, 0, 16) . '"></script>';
         }
         return $html;
     }

@@ -47,6 +47,9 @@ final class Config
      */
     public const API_PATH = '/plugins/template-studio/api.php';
 
+    /** Same-origin path served as static files by the Unraid WebGUI nginx. */
+    public const ASSET_PATH = '/plugins/template-studio/assets';
+
     /** Hard cap for reading/parsing a template. Real files are a few KB. */
     public const MAX_TEMPLATE_BYTES = 2097152; // 2 MiB
 

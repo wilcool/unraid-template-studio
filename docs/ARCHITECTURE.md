@@ -68,10 +68,13 @@ The page URL doubles as the JSON endpoint when `format=json` is present, and
 executing PHP inside the plugin directory — an on-device assumption not yet
 verified.
 
-CSS and JavaScript are inlined into the rendered page for the same reason.
-`assets/css|js` remain the editable source of truth. Consequences to verify on
-device: inline `<script>` must not be blocked by a Content-Security-Policy, and
-the page must not be cached with stale inlined assets.
+CSS and JavaScript are served from same-origin plugin asset URLs. This was
+verified against the supported Unraid 7.4.1 device: nginx serves `.css` and
+`.js` files from the plugin tree, compresses them, and gives URLs with a `v=`
+query parameter long-lived caching. The page uses each asset's content hash
+as that parameter, so edits create a new URL while list and editor navigation
+reuse the browser cache. The assets remain bundled locally and core workflows
+stay offline-capable.
 
 The catalog intentionally keeps **no** `metadata/catalog.json` cache: a few
 dozen small files are cheap to scan, and a stale cache on flash is a
