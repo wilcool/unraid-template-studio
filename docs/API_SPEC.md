@@ -19,8 +19,14 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   a server-side re-check of the form field always failed over real HTTP (401 on
   every mutation) while CLI harnesses passed. `Csrf::provided()` reads the
   plugin's own header first, then the field (for direct/CLI calls).
-- Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
+- Reads: `list`, `get`, `export`, `export-json`, `backups`, `activity`, `recoverable`
   (`GET` or `POST`).
+- `export-json` is a read action that downloads a versioned JSON package:
+  `{format:"unraid-template-studio/template", schemaVersion:1, filename,
+  sha256, xml}`. `xml` contains the exact source bytes as a JSON string, so
+  unknown XML constructs survive round trips. Import reads this package in the
+  browser, checks its format/version, then uses the existing `create` path;
+  the file is never uploaded or interpreted as a filesystem path.
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
   `deletebackup`, `purgedeleted` (`POST` only).
 - Extra: `validate` (`POST`, returns validation plus the indented `xml`,
@@ -98,12 +104,13 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 
 Implemented: every endpoint above except ZIP export, settings and the
 template-to-template diff variant. Backup diff is implemented as the Phase 3
-first slice.
+first slice. `export-json` provides the Phase 3 JSON export; its matching
+browser import uses the ordinary validated `create` endpoint.
 XML import is a UI flow (file picker reads locally, then `create` validates
 and writes); no separate upload endpoint exists, so no file ever lands in a
 temporary server directory.
 Not implemented: `POST /export/zip`, `GET/PUT /settings`,
-template-to-template diff and Compose/JSON import/export.
+template-to-template diff and Compose import.
 
 ## 1. General
 

@@ -70,4 +70,23 @@ final class JsonResponse
         header('X-Content-Type-Options: nosniff');
         echo $xml;
     }
+
+    /** Download a portable JSON envelope containing the exact source XML. */
+    public static function sendJsonDownload(string $filename, array $payload): void
+    {
+        $safe = preg_replace('/[^A-Za-z0-9._ -]/', '_', basename($filename)) ?: 'template.xml';
+        $safe = preg_replace('/\.xml$/i', '', $safe) . '.json';
+        $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        if (!is_string($body)) {
+            self::send(self::fail('INTERNAL_ERROR', 'The JSON export could not be encoded.', [], self::requestId()), 500);
+            return;
+        }
+        http_response_code(200);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $safe . '"');
+        header('Content-Length: ' . strlen($body));
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        echo $body;
+    }
 }

@@ -34,8 +34,9 @@ files.
   deletion, restore, and revision checks to prevent overwriting newer changes.
 - **Validation** at three levels — syntax, basic semantics, and compatibility —
   with clear error and warning reporting.
-- **Import / export** single `.xml` files, with an operation log that redacts
-  masked values.
+- **Import / export** single `.xml` files and versioned `.json` packages. JSON
+  packages retain the exact source XML, including unknown constructs; imports
+  are read locally and pass through the same server validation as Create.
 
 ## Installation
 
@@ -78,7 +79,7 @@ bash plugin/build.sh       # .txz tarball for distribution
 | 0 | Discovery and compatibility spike | ✅ done |
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
 | 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
-| 3 | Advanced workflows (Compose import, diff, batch operations, retention settings) | 🟨 in progress (backup diff) |
+| 3 | Advanced workflows (Compose import, diff, batch operations, retention settings) | 🟨 in progress (backup diff, JSON packages) |
 | 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | ⬜ planned |
 
 Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through

@@ -101,6 +101,23 @@ TsTest::eq('get lists backups (none yet)', 0, count($get['backups']));
 
 $export = $router->handle('GET', 'export', ['id' => $created['id']]);
 TsTest::eq('export is byte-exact source', hash_file('sha256', $user . '/xss.xml'), hash('sha256', (string)$export['xml']));
+$jsonExport = $router->handle('GET', 'export-json', ['id' => $created['id']]);
+TsTest::eq('JSON export declares the portable format', 'unraid-template-studio/template', $jsonExport['format']);
+TsTest::eq('JSON export carries schema version 1', 1, $jsonExport['schemaVersion']);
+TsTest::eq('JSON export preserves the original filename', 'xss.xml', $jsonExport['filename']);
+TsTest::eq('JSON export preserves exact source XML', $export['xml'], $jsonExport['xml']);
+TsTest::eq('JSON export includes the source revision', hash('sha256', (string)$export['xml']), $jsonExport['sha256']);
+ob_start();
+JsonResponse::sendJsonDownload('xss.xml', $jsonExport);
+$jsonDownload = json_decode((string)ob_get_clean(), true);
+TsTest::eq('JSON download body remains a valid package with its filename', 'xss.xml', $jsonDownload['filename'] ?? null);
+TsTest::eq('JSON download body preserves exact XML', $export['xml'], $jsonDownload['xml'] ?? null);
+$jsonImported = $router->handle('POST', 'create', [
+    'filename' => 'xss-json-copy.xml',
+    'xml' => $jsonExport['xml'],
+]);
+TsTest::ok('JSON package source reimports through validated create', isset($jsonImported['id']));
+TsTest::eq('JSON package round trip preserves unknown XML bytes', $export['xml'], (string)file_get_contents($user . '/xss-json-copy.xml'));
 
 TsTest::throwsCode(
     'create requires POST',
@@ -597,6 +614,7 @@ TsTest::ok('the source buttons have their own flash target', str_contains($editF
 // evaluated, so a JSON envelope arrives inside an HTML document.
 TsTest::ok('the page exposes the API path to the script', str_contains($editFieldsPage, 'data-api="/plugins/template-studio/api.php"'));
 TsTest::ok('the download link points at the API, not the page', str_contains($editFieldsPage, 'href="/plugins/template-studio/api.php?action=export&amp;id='));
+TsTest::ok('the JSON download link points at the API', str_contains($editFieldsPage, 'href="/plugins/template-studio/api.php?action=export-json&amp;id='));
 TsTest::ok('the page renders an in-page confirm dialog', str_contains($editFieldsPage, 'id="ts-dialog"'));
 TsTest::ok('every backup can be deleted from the page', str_contains($editFieldsPage, 'data-action="deletebackup"'));
 TsTest::ok('the backup list offers comparison', str_contains($editFieldsPage, 'data-action="diff"')
@@ -605,6 +623,11 @@ TsTest::ok('backup comparison has its own dialog', str_contains($editFieldsPage,
     && str_contains($editFieldsPage, 'data-diff-lines'));
 $diffScript = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
 $diffStyles = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
+$newPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup);
+TsTest::ok('new template import accepts XML and JSON packages', str_contains($newPage, 'application/json')
+    && str_contains($diffScript, "portable.format !== 'unraid-template-studio/template'")
+    && str_contains($diffScript, 'portable.schemaVersion !== 1')
+    && str_contains($diffScript, 'xmlText = portable.xml'));
 TsTest::ok('backup comparison renders typed lines as text nodes', str_contains($diffScript, 'ts-diff-line-')
     && str_contains($diffScript, 'row.textContent =') && str_contains($diffScript, 'diffLines.appendChild(row)')
     && !str_contains($diffScript, "createTextNode('\\n')"));

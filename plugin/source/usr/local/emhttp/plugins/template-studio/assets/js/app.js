@@ -764,11 +764,32 @@
         if (!form) {
           return;
         }
-        form.elements.xml.value = String(reader.result || '');
+        var xmlText = String(reader.result || '');
+        var suggestedName = String(file.name || 'imported.xml');
+        if (/\.json$/i.test(file.name || '')) {
+          var portable;
+          try {
+            portable = JSON.parse(xmlText);
+          } catch (error) {
+            setFlash('That JSON package is not valid JSON.', 'error');
+            importInput.value = '';
+            return;
+          }
+          if (!portable || portable.format !== 'unraid-template-studio/template'
+              || portable.schemaVersion !== 1 || typeof portable.xml !== 'string') {
+            setFlash('That JSON package has an unsupported format or version.', 'error');
+            importInput.value = '';
+            return;
+          }
+          xmlText = portable.xml;
+          suggestedName = typeof portable.filename === 'string' ? portable.filename : 'imported.xml';
+        }
+        form.elements.xml.value = xmlText;
         // Derive a server-valid filename: one path segment, must start with an
         // alphanumeric, no trailing dot/space, and never cut the .xml suffix.
-        var base = String(file.name || 'imported.xml')
+        var base = suggestedName
           .replace(/\.xml$/i, '')
+          .replace(/\.json$/i, '')
           .replace(/[^A-Za-z0-9._ -]/g, '-');
         base = base.replace(/^[^A-Za-z0-9]+/, '').replace(/[. ]+$/, '');
         if (!/^[A-Za-z0-9]/.test(base)) {
