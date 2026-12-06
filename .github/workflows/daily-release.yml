@@ -1,0 +1,135 @@
+name: Daily Develop Release PR
+
+# Once a day, look at origin/main..origin/develop and decide between three
+# outcomes:
+#   - a release-producing Conventional Commit exists -> open (or refresh) a
+#     release PR into main that bumps plugin/VERSION to today's Shanghai date,
+#     archives the [Unreleased] CHANGELOG section and rebuilds the .plg;
+#   - only docs/test/build/ci/chore/style commits -> open a plain sync PR that
+#     changes no version, no CHANGELOG and no .plg;
+#   - nothing pending, or today's release already exists -> do nothing.
+# The job never merges by bypassing checks: it only enables auto-merge, so the
+# required CI checks still gate the merge.
+
+on:
+  schedule:
+    # Cron is UTC. 19:00 UTC is 03:00 Asia/Shanghai on the *next* calendar
+    # day, so the run always stamps the date of the day it is running in
+    # Shanghai - never the UTC date. date_release.py also reads
+    # Asia/Shanghai itself, so a manual run at any hour is still correct.
+    - cron: "0 19 * * *"
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only analyse and print the plan (no branch, commit, tag or Release)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never let two daily runs race on the same automation branch.
+  group: template-studio-daily-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Configure Git
+        run: |
+          set -euo pipefail
+          git config user.name "template-studio-release[bot]"
+          git config user.email \
+            "template-studio-release[bot]@users.noreply.github.com"
+          git fetch origin main develop --tags
+
+      - name: Prepare release or sync branch
+        id: prepare
+        env:
+          # gh is needed to detect an already published Release.
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          args=(prepare --base origin/main --head origin/develop)
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 .github/scripts/date_release.py "${args[@]}"
+
+      - name: Push automation branch
+        if: steps.prepare.outputs.create_pr == 'true'
+        env:
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+        run: |
+          set -euo pipefail
+          # Track the branch so --force-with-lease can tell "the branch we
+          # created" from "someone else moved it".
+          git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" \
+            || echo "note: $BRANCH does not exist yet"
+          git push --force-with-lease origin "HEAD:refs/heads/$BRANCH"
+
+      - name: Create or update Pull Request
+        if: steps.prepare.outputs.create_pr == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_BRANCH: ${{ steps.prepare.outputs.branch }}
+          PR_TITLE: ${{ steps.prepare.outputs.title }}
+          PR_BODY: ${{ steps.prepare.outputs.body }}
+        run: |
+          set -euo pipefail
+
+          PR_URL=$(gh pr list \
+            --base main \
+            --head "$PR_BRANCH" \
+            --state open \
+            --json url \
+            --jq '.[0].url // empty')
+
+          if [ -z "$PR_URL" ]; then
+            PR_URL=$(gh pr create \
+              --base main \
+              --head "$PR_BRANCH" \
+              --title "$PR_TITLE" \
+              --body "$PR_BODY")
+          else
+            # Same purpose, already open: refresh it instead of duplicating.
+            gh pr edit "$PR_URL" --title "$PR_TITLE" --body "$PR_BODY"
+          fi
+
+          # Auto-merge waits for the required checks; a red CI leaves the PR
+          # open, it never bypasses them.
+          if ! gh pr merge "$PR_URL" --auto --merge; then
+            echo "::error::Could not enable auto-merge on $PR_URL."
+            echo "::error::Check repository settings: 'Allow auto-merge' must be on, and the main ruleset must list the CI checks as required."
+            exit 1
+          fi
+
+      - name: Nothing to do
+        if: steps.prepare.outputs.create_pr != 'true'
+        env:
+          REASON: ${{ steps.prepare.outputs.reason }}
+        run: echo "${REASON:-No release or sync branch was prepared.}"

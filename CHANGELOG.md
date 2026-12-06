@@ -21,6 +21,45 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
 - **CI runs the suite** in the PHP 8.2/8.3/8.4 matrix, so a metadata drift fails
   the build instead of the submission.
 
+### Build — the `.plg` changelog is generated, not written
+- **`plugin/make-plg.sh` reads `<CHANGES>` from `CHANGELOG.md`.** It extracts the
+  one section matching `plugin/VERSION` and nothing else: `[Unreleased]` never
+  ships, history never ships, and a missing, empty or misnamed section stops the
+  build with the list of sections that do exist. XML metacharacters in the
+  changelog are escaped, so a sentence that mentions `<FILE Name="...">` can no
+  longer break the manifest.
+- **Dev builds still work.** `VERSION=YYYY.MM.DD.N` reuses the section of its
+  base date, so a local build no longer needs a changelog entry of its own,
+  while a release build must match a section exactly.
+- **The `.plg` is written to a temp file and renamed after it parses as XML**, so
+  a failed build can never leave a half-written manifest where `plugin install`
+  would pick it up.
+
+### CI — one release pipeline, tested like code
+- **`.github/scripts/date_release.py`** plans the release: it parses
+  `origin/main..origin/develop`, separates release-producing commits from
+  docs/test/build/ci/chore/style, archives `[Unreleased]` under the new date
+  version, regenerates the `.plg`, and refuses to publish a version that is not
+  strictly newer than `plugin/VERSION` or a day that already has a tag or
+  Release. `--dry-run` prints the plan and writes nothing.
+- **Empty-body commits are no longer invisible.** `git()` stripped whitespace,
+  and Python counts `\x1f`/`\x1e` as whitespace, so the record separators were
+  deleted and every commit without a body disappeared from the range - the
+  automation would have found "nothing to publish" on almost every run.
+- **`GITHUB_OUTPUT` uses the block form** for multi-line values; the one-line
+  `key=value` form made the runner reject the file, taking the PR body with it.
+- **`.github/workflows/daily-release.yml`** gains a `dry_run` input, refreshes an
+  existing automation PR instead of duplicating it, and pushes with
+  `--force-with-lease` so it cannot overwrite commits it did not create.
+- **`.github/workflows/publish-release.yml`** only publishes when
+  `plugin/VERSION` actually changed in the push. A docs-only sync that touches
+  `CHANGELOG.md` is no longer mistaken for a release, and the CHANGELOG section,
+  the `.plg` version and its `<CHANGES>` block are validated before a tag exists.
+- **`tests/release/test_release_automation.py`** - 42 tests over commit parsing,
+  CHANGELOG-to-`.plg` extraction, and `prepare` in throwaway git repositories
+  with a bare `origin`: release, sync, postponed, duplicate tag, duplicate
+  section and dry-run. CI runs them in a `release automation` job.
+
 ## [2026.12.07]
 
 ### Changed — the manifest is generated from one source of truth

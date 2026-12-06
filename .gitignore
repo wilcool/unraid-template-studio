@@ -27,6 +27,10 @@ dist/
 build/
 coverage/
 
+# Python bytecode from the release automation tests
+__pycache__/
+*.pyc
+
 # Temporary files
 .tmp/
 temp/
