@@ -189,7 +189,16 @@
     input.addEventListener('scroll', syncScroll);
     paint();
 
-    return { paint: paint, input: input };
+    // Programmatic value changes (Format XML, an imported file) fire no `input`
+    // event, so the painted layer kept the old text. Because the textarea's own
+    // glyphs are transparent, the editor then looked unchanged — or blank.
+    // `setValue` is the single writer for those callers.
+    function setValue(next) {
+      input.value = next;
+      paint();
+    }
+
+    return { paint: paint, input: input, setValue: setValue };
   }
 
   var codeEditor = codeEditorInit();
@@ -288,6 +297,17 @@
   setSaveState('clean');
 
   root.addEventListener('click', function (event) {
+    // A finding inside the preview dialog scrolls within the dialog, not in the
+    // editor behind it: the dialog is modal, so jumping behind it would move a
+    // document the reader cannot see.
+    var previewJump = event.target.closest('[data-preview-line]');
+    if (previewJump) {
+      event.preventDefault();
+      var dialog = previewJump.closest('dialog');
+      var pre = dialog && dialog.querySelector('[data-source-preview-xml]');
+      jumpPreviewTo(pre, parseInt(previewJump.getAttribute('data-preview-line'), 10));
+      return;
+    }
     var jump = event.target.closest('[data-line-jump]');
     if (!jump) {
       return;
@@ -499,10 +519,22 @@
       byConfig[id].attributes[attribute] = input.value;
     });
 
-    // Only entries that already exist have an id in the document. A card added
-    // in the browser is not part of the order list: the server appends it.
-    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
-      payload.order.push(entry.getAttribute('data-config-entry'));
+    // Walk the cards in their on-screen order and describe each one as either
+    // an existing id or a token for an entry this payload adds. One list, so
+    // the server can place a copy where it was dropped instead of appending it:
+    // before this, the preview showed the new entry at the end of the file no
+    // matter where the user had put it.
+    var addIndex = 0;
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry], [data-new-entry]'), function (card) {
+      if (card.hasAttribute('data-removed-entry')) {
+        return;
+      }
+      if (card.hasAttribute('data-new-entry')) {
+        payload.order.push('new:' + addIndex);
+        addIndex++;
+        return;
+      }
+      payload.order.push(card.getAttribute('data-config-entry'));
     });
 
     Array.prototype.forEach.call(form.querySelectorAll('[data-removed-entry]'), function (entry) {
@@ -799,7 +831,13 @@
       });
       issues.hidden = list.length === 0;
 
-      dlg.querySelector('[data-preview-xml]').textContent = data.xml || '';
+      // Same numbered rendering as the source preview: this dialog is where a
+      // reordered or copied entry is checked, so the lines must be countable.
+      paintNumberedLines(
+        dlg.querySelector('[data-preview-xml]'),
+        dlg.querySelector('[data-preview-gutter]'),
+        data.xml || ''
+      );
       // Applying an unchanged or invalid document is either pointless or
       // refused, so do not offer it.
       dlg.querySelector('[data-preview-apply]').disabled = !data.valid || !data.changed;
@@ -1347,6 +1385,52 @@
     }
   }
 
+  /**
+   * Paint numbered lines into a preview <pre> plus its gutter.
+   *
+   * A preview is where "…on line 7" is read, so the numbers have to be there;
+   * and a finding has to be clickable, because counting to line 7 by eye is
+   * exactly the work the number was meant to save. Lines are addressable
+   * elements rather than one text node so a click can scroll to one.
+   */
+  function paintNumberedLines(pre, gutter, text, highlightLine) {
+    if (!pre) {
+      return;
+    }
+    pre.replaceChildren();
+    var lines = String(text).split('\n');
+    // A trailing newline is not an extra line of content.
+    if (lines.length > 1 && lines[lines.length - 1] === '') {
+      lines.pop();
+    }
+    lines.forEach(function (line, index) {
+      var row = document.createElement('span');
+      row.className = 'ts-preview-line' + (highlightLine === index + 1 ? ' is-target' : '');
+      row.setAttribute('data-line', String(index + 1));
+      row.textContent = line;
+      pre.appendChild(row);
+    });
+    if (gutter) {
+      gutter.textContent = '';
+      var numbers = '';
+      for (var i = 1; i <= lines.length; i++) {
+        numbers += i + '\n';
+      }
+      gutter.textContent = numbers;
+    }
+  }
+
+  /** Scroll a numbered preview to a line and flash it. */
+  function jumpPreviewTo(pre, line) {
+    if (!pre) {
+      return;
+    }
+    var row = pre.querySelector('[data-line="' + line + '"]');
+    if (row && row.scrollIntoView) {
+      row.scrollIntoView({ block: 'center' });
+    }
+  }
+
   // Source XML preview: validate the current textarea and show the indented
   // form the save would write, without writing anything.
   function sourcePreview() {
@@ -1373,11 +1457,24 @@
       list.forEach(function (issue) {
         var item = document.createElement('li');
         item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        // A finding that names a line becomes a jump target inside the dialog,
+        // where the numbers are; it does not reach back to the editor.
+        if (typeof issue.line === 'number' && issue.line > 0) {
+          var jump = document.createElement('button');
+          jump.type = 'button';
+          jump.className = 'ts-line-jump';
+          jump.textContent = 'line ' + issue.line;
+          jump.setAttribute('data-preview-line', String(issue.line));
+          item.appendChild(jump);
+        }
         issues.appendChild(item);
       });
       issues.hidden = list.length === 0;
 
-      dlg.querySelector('[data-source-preview-xml]').textContent = data.xml || xml;
+      var pre = dlg.querySelector('[data-source-preview-xml]');
+      var gutter = dlg.querySelector('[data-source-preview-gutter]');
+      paintNumberedLines(pre, gutter, data.xml || xml);
+
       dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
     });
@@ -1407,8 +1504,23 @@
         setFlash('Cannot format: ' + (first ? first.message : 'the XML is not valid.'), 'error');
         return;
       }
-      form.elements.xml.value = data.xml || xml;
-      setFlash('XML formatted.', 'ok');
+      var formatted = data.xml || xml;
+      // Through the editor when there is one, so the painted layer and the
+      // gutter are redrawn. Assigning `.value` alone left the visible (painted)
+      // copy stale, which is why Format appeared to do nothing.
+      var target = codeEditor && codeEditor.input === form.elements.xml ? codeEditor : null;
+      if (target) {
+        target.setValue(formatted);
+      } else {
+        form.elements.xml.value = formatted;
+      }
+      form.elements.xml.dispatchEvent(new Event('input', { bubbles: true }));
+      setFlash(
+        formatted === xml
+          ? 'Already formatted — nothing to change.'
+          : 'XML formatted: ' + formatted.split('\n').length + ' lines.',
+        'ok'
+      );
     });
   }
 
@@ -1680,8 +1792,13 @@
         schema: vf.elements.schema.checked ? '1' : '0',
         unraidCompatibility: vf.elements.unraidCompatibility.checked ? '1' : '0',
         bestPractices: vf.elements.bestPractices.checked ? '1' : '0',
-        bestPracticePolicy: vf.elements.bestPracticePolicy.value
-      }, function () { setFlash('Advanced validation settings saved.', 'success'); });
+        bestPracticePolicy: vf.elements.bestPracticePolicy.value,
+        validationProfile: vf.elements.validationProfile.value
+      }, function (data) {
+        var on = vf.querySelectorAll('input[type="checkbox"]:checked').length;
+        setFlash('Validation saved: ' + (data.validationProfile || 'compatibility')
+          + ' profile, ' + on + ' additional check(s) on.', 'ok');
+      });
       return;
     }
     if (action === 'advanced-validation') { runAdvancedValidation(button); return; }
@@ -1692,11 +1809,9 @@
       if (!sf) { return; }
       if (typeof sf.reportValidity === 'function' && !sf.reportValidity()) { return; }
       request('settings-save', {
-        defaultAppdataPath: sf.elements.defaultAppdataPath.value.trim(),
-        validationProfile: sf.elements.validationProfile.value
-      }, function (data) {
-        var saved = (data && data.settings) || {};
-        setFlash('New template defaults saved. Validation: ' + (saved.validationProfile || 'compatibility') + '.', 'ok');
+        defaultAppdataPath: sf.elements.defaultAppdataPath.value.trim()
+      }, function () {
+        setFlash('Default appdata path saved. New templates use it; existing files are unchanged.', 'ok');
       });
       return;
     }

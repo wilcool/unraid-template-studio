@@ -163,6 +163,8 @@ final class TemplateWriter
     public function validationResult(TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
     {
         $result = $this->validator->validate($doc, $profile);
+        // Layers add findings the profile does not make. They no longer restate
+        // the profile's own errors, so the merge below needs no de-duplication.
         $advanced = $this->validator->validateAdvanced($doc, (new ValidationSettingsStore($this->fs))->get());
         $result['advancedValidation'] = $advanced;
         foreach ($advanced['layers'] as $layer) foreach ($layer['findings'] as $finding) {

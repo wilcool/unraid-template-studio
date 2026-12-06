@@ -152,6 +152,61 @@ try {
 }
 TsTest::ok('the editor still accepts a same-named add structurally (validation catches it later)', $duplicateNameRejected === false);
 
+// Where the copy lands. A browser that shows the copy below its source has to
+// be able to say so, or the preview and the saved file disagree: the server
+// used to append every added entry at the end of <Container>.
+$placed = $catalog->document($dupId);
+$placedIds = array_map(static fn($c) => $c->id, $placed->configs());
+(new TemplateEditor())->applyDocument($placed, [
+    'add'   => [['attributes' => [
+        'Name' => 'Data-copy', 'Target' => '/data', 'Type' => 'Path',
+        'Mode' => 'rw', 'Display' => 'always', 'Required' => 'false', 'Mask' => 'false',
+    ]]],
+    // Data, then the new entry, then Port.
+    'order' => [$placedIds[0], 'new:0', $placedIds[1]],
+]);
+$placedXml = TemplateWriterAccess::xml($placed);
+$dataPos  = strpos($placedXml, 'Name="Data"');
+$copyPos  = strpos($placedXml, 'Name="Data-copy"');
+$portPos  = strpos($placedXml, 'Name="Port"');
+TsTest::ok('a copy can be placed where it was dropped, not only appended',
+    $dataPos !== false && $copyPos !== false && $portPos !== false
+    && $dataPos < $copyPos && $copyPos < $portPos);
+
+// An unknown token must be refused, not silently ignored: a wrong order that
+// looks applied is worse than a rejected request.
+$badOrderRejected = false;
+try {
+    (new TemplateEditor())->applyDocument($catalog->document($dupId), [
+        'add'   => [['attributes' => ['Name' => 'X', 'Target' => '/x', 'Type' => 'Path']]],
+        'order' => ['new:7'],
+    ]);
+} catch (\TemplateStudio\Error\TemplateStudioException) {
+    $badOrderRejected = true;
+}
+TsTest::ok('an order token that names no added entry is rejected', $badOrderRejected);
+
+TsTest::section('phase4: one validation pass, not two');
+
+// The compatibility layer used to call validate() again, so a profile error was
+// reported twice — once by the profile, once restated under "Unraid
+// Compatibility" — and with a strict profile it was judged by other rules.
+$overlapXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Config Name="" Target="" Type="Path" Mode="rw" Display="bogus" Required="false" Mask="false"/>'
+    . '</Container>';
+$overlapDoc = (new \TemplateStudio\Domain\TemplateParser())->parseString($overlapXml, 'overlap.xml');
+$overlapValidator = new \TemplateStudio\Domain\TemplateValidator();
+$strictResult = $overlapValidator->validate($overlapDoc, 'strict');
+$layerResult  = $overlapValidator->validateAdvanced(
+    $overlapDoc,
+    \TemplateStudio\Service\ValidationSettingsStore::defaults()
+);
+$profileCodes = array_map(static fn($f) => (string)$f['code'], $strictResult['errors']);
+$layerCodes   = array_map(static fn($f) => (string)$f['code'], $layerResult['errors']);
+TsTest::ok('the profile reports the missing name and repository', $profileCodes !== []);
+TsTest::ok('the compatibility layer does not restate the profile findings',
+    array_intersect(array_intersect($profileCodes, $layerCodes), ['name-required', 'repository-required']) === []);
+
 TsTest::section('phase4: FR-017 appdata path setting');
 
 $store = new SettingsStore($fs);

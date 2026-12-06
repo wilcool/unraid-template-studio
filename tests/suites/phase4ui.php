@@ -68,8 +68,18 @@ TsTest::ok('an unknown filter value is ignored, not echoed',
 
 TsTest::section('phase4 ui: FR-001 list columns');
 
+// Category stays; Configs was removed by user request after it turned out to
+// cost width without adding information the row did not already carry.
 TsTest::ok('the list shows a Category column', str_contains($listPage, 'ts-col-category'));
-TsTest::ok('the list shows a Configs column', str_contains($listPage, 'ts-col-configs'));
+TsTest::ok('the list does not show a Configs column',
+    !str_contains($listPage, 'ts-col-configs') && !str_contains($listPage, '>Configs</th>'));
+// The one-line clamp must sit on an element inside the cell. `display: block`
+// on a <td> takes the cell out of the table box, which is what tore the row
+// apart and left stray rules under Repository and Category.
+TsTest::ok('no table cell carries the ellipsis class directly',
+    preg_match('/<td[^>]*class="[^"]*\bts-ellipsis\b/', $listPage) === 0);
+TsTest::ok('truncated cells clip a wrapper instead',
+    substr_count($listPage, '<div class="ts-ellipsis"') >= 2);
 
 TsTest::section('phase4 ui: FR-009 line numbers');
 
@@ -117,6 +127,23 @@ TsTest::ok('the move is confirmed before it runs',
 TsTest::ok('the panel states the move is copy-then-verify-then-delete',
     str_contains($settingsPage, 're-reads each file to verify it'));
 
+// Hierarchy: four titled groups, so the page reads as four decisions rather
+// than eight identical form sections. The validation controls share one group
+// because strictness and the extra layers are one decision.
+TsTest::ok('the settings page is split into titled groups',
+    substr_count($settingsPage, 'ts-settings-group') >= 4
+    && str_contains($settingsPage, 'ts-settings-title'));
+TsTest::ok('strictness and the layers share one validation group',
+    str_contains($settingsPage, 'id="ts-validation-settings"')
+    && str_contains($settingsPage, 'name="validationProfile"')
+    && str_contains($settingsPage, 'name="xmlSyntax"'));
+TsTest::ok('the validation group explains how strictness and layers differ',
+    str_contains($settingsPage, 'in addition to the main check'));
+TsTest::ok('the profile is not offered a second time under the template defaults',
+    substr_count($settingsPage, 'name="validationProfile"') === 1);
+TsTest::ok('each layer carries a one-line reason',
+    str_contains($settingsPage, 'ts-check-hint'));
+
 // The appdata prefix reaches the starter XML of a new template.
 (new \TemplateStudio\Service\SettingsStore($fs))->save(['defaultAppdataPath' => '/mnt/cache/appdata']);
 $newPage = PageView::render(['view' => 'new'], 'csrf-ui', $catalog, $backup, $log, $fs);
@@ -143,6 +170,18 @@ preg_match_all('/highlight\.innerHTML\s*=\s*([^;]+);/', $script, $sinks);
 TsTest::ok('highlighting is the only writer of the painted layer',
     $sinks[1] !== [] && count(array_filter($sinks[1], static fn(string $rhs): bool => !str_contains($rhs, 'highlightXml'))) === 0);
 TsTest::ok('line numbers follow the document', str_contains($script, 'gutter.textContent = numbers'));
+
+// The editor's glyphs are transparent and the theme paints a focused textarea,
+// so the transparent background has to be re-asserted or the painted text is
+// hidden exactly while the user is typing.
+TsTest::ok('the code input stays transparent when focused',
+    str_contains($styles, 'background-color: transparent !important')
+    && str_contains($script, 'function setValue(next)'));
+TsTest::ok('programmatic value changes repaint the layer',
+    str_contains($script, 'target.setValue(formatted)'));
+TsTest::ok('previews render with a line-number gutter',
+    str_contains($settingsPage, 'ts-preview-code')
+    || str_contains($script, 'function paintNumberedLines'));
 TsTest::ok('the painted layer scrolls with the textarea',
     str_contains($script, 'highlight.style.transform')
     && str_contains($script, 'gutter.style.transform'));

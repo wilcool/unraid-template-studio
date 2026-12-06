@@ -15,6 +15,52 @@ All notable changes are documented here. Versions are the build time in
 ### Documentation
 - **readme:** drop compatibility, testing, docs index and layout sections
 
+## [2026.12.06.214213]
+### Fixed — the editor, previews, the list and the settings page
+- **The source editor looked empty while being edited.** Unraid's theme paints
+  a focused `textarea` with the focus colour, and that rule is more specific
+  than the plugin's transparent background, so the textarea's own fill covered
+  the painted text behind it. The transparency is now re-asserted with the
+  specificity to win, and the focus ring moved to the frame.
+- **Format XML appeared to do nothing.** The formatted text was assigned to the
+  textarea's `value`, which fires no `input` event, so the painted layer kept
+  the old text — and because the textarea's glyphs are transparent, the editor
+  showed no change. Programmatic writes now go through the editor so the layer
+  and the gutter are repainted, and the message says what changed.
+- **Previews had no line numbers.** The field preview and the source preview
+  showed raw XML in a `<pre>`; a finding like "duplicate-config-name on line 7"
+  had to be counted by hand. Both now render a gutter, and a finding inside a
+  preview jumps to its line in the dialog.
+- **A copied Config entry moved to the end of the file.** The browser placed the
+  copy below its source, but the payload could only describe existing entries,
+  so the server appended it and the preview disagreed with the screen. The
+  order list now carries `new:<n>` tokens, and one token addresses each entry
+  the same payload adds.
+- **The list was visually broken.** `.ts-ellipsis` was applied directly to
+  `<td>` elements, and its `display: block` took those cells out of the table
+  box — the rows lost their top border and the Repository and Category cells
+  drifted out of their columns. The clamp now wraps the content instead. The
+  Configs column is removed by request, and the toolbar's status and origin
+  selects size to their content instead of a shared 170px track.
+- **The settings page was eight flat sections.** It is now four titled groups
+  (Validation, Templates, Backups, Plugin data) with one-line purposes, and the
+  fields inside each group state their role.
+- **"Validation strictness" and "Advanced validation" read as a duplicate.**
+  They were two sections, two stores and two save buttons with no stated
+  relationship: one picks how strict the main pass is, the other which extra
+  passes run. They are one group with one save. The profile no longer appears
+  under the template defaults.
+- **Every profile error was reported twice.** The compatibility layer called
+  `validate()` again, so a finding appeared once from the profile and once
+  restated under "Unraid Compatibility" — and with a strict profile it was
+  judged by compatibility rules. The layer now adds only the checks the profile
+  does not make.
+
+Tests: 842 assertions, 0 failures. The new ones pin the copy's position
+(`order` with `new:<n>`), the single-report rule for validation, the absence of
+a Configs column, the ellipsis never sitting on a `<td>`, and the settings
+grouping.
+
 ## [2026.12.06.202955]
 ### Changed — the last PRD requirements are implemented, ZIP export withdrawn
 - **ZIP export and import are withdrawn from the spec, not postponed.** A

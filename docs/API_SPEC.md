@@ -155,8 +155,9 @@ a time.
 - `backup-settings` and `backup-settings-save`: local backup retention policy.
 - `backup-create` and `backup-lock`: manual snapshot and version protection.
 - `template-diff`: compare a template ID with a second safe `.xml` filename; masked Config values are redacted.
-- `advanced-validation`: return XML Syntax, Schema, Unraid Compatibility and Best Practices findings for a template ID.
-- `validation-settings` and `validation-settings-save`: get/save the four layer toggles and Best Practices `advisory` or `block` policy. Writes require CSRF; settings use a fixed local plugin config file.
+- `advanced-validation`: return XML Syntax, Schema, Unraid Compatibility and Best Practices findings for a template ID. The compatibility layer adds checks the profile does not make; it does not re-run the profile, so a finding is reported once.
+- `validation-settings` and `validation-settings-save`: get/save the four layer toggles, the Best Practices `advisory` or `block` policy **and** the strictness profile (`validationProfile`). The page presents these as one group, so one request carries all of it; `validation-settings` still reads layers and policy only, which is all that file holds. Writes require CSRF; settings use a fixed local plugin config file. The profile lives in `settings.json` and is written by the same action.
+- `settings-save`: the New-template defaults group. It writes `defaultAppdataPath` and keeps the stored profile; the profile is edited in the validation group instead of appearing in two places.
 
 ### Phase 4 API actions
 

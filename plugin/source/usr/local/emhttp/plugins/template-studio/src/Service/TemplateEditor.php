@@ -91,7 +91,10 @@ final class TemplateEditor
     /** Mutate the retained DOM without serialising it. */
     public function applyDocument(TemplateDocument $doc, array $payload): void
     {
-        $unknown = array_diff(array_keys($payload), ['container', 'values', 'attributes', 'add', 'remove', 'order']);
+        $unknown = array_diff(
+            array_keys($payload),
+            ['container', 'values', 'attributes', 'add', 'remove', 'order']
+        );
         if ($unknown !== []) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Unknown field group.', ['groups' => array_values($unknown)]);
         }
@@ -130,19 +133,24 @@ final class TemplateEditor
             $removed[(string)$id] = true;
         }
 
+        $added = [];
         foreach ($this->listOf($payload, 'add') as $new) {
-            $this->addConfig($doc, (array)($new['attributes'] ?? []), (string)($new['value'] ?? ''));
+            $added[] = $this->addConfig($doc, (array)($new['attributes'] ?? []), (string)($new['value'] ?? ''));
         }
 
         if ($this->attachedConfigs($doc) > self::MAX_CONFIGS) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Too many Config entries.', ['limit' => self::MAX_CONFIGS]);
         }
 
+        // `new:<n>` tokens let a browser place a freshly added entry where the
+        // user put it (a copy sits below its source, not at the end). Without
+        // them the server could only append, so the preview showed a different
+        // order from the one on screen. A payload with no order at all (an API
+        // client adding one entry) still appends, as before.
         $order = $this->listOf($payload, 'order');
         if ($order !== []) {
-            $this->reorder($doc, $order, $nodes, $removed);
+            $this->reorder($doc, $order, $nodes, $removed, $added);
         }
-
     }
 
     /* ------------------------------------------------------------------ */
@@ -243,8 +251,9 @@ final class TemplateEditor
      * @param list<mixed> $orderIds
      * @param array<string,\DOMElement> $nodes id => element, from configNodes()
      * @param array<string,true> $removed ids removed earlier in this payload
+     * @param list<\DOMElement> $added elements this payload appended, in payload order
      */
-    private function reorder(TemplateDocument $doc, array $orderIds, array $nodes, array $removed): void
+    private function reorder(TemplateDocument $doc, array $orderIds, array $nodes, array $removed, array $added = []): void
     {
         $elements = $this->configElements($doc);
         if (count($elements) < 2) {
@@ -259,21 +268,34 @@ final class TemplateEditor
             if (isset($removed[$raw])) {
                 continue; // removed by this same payload: nothing to place
             }
+            if (str_starts_with($raw, 'new:')) {
+                // An entry added by this same payload has no file id yet; the
+                // token addresses it by position in `add`.
+                $index = substr($raw, 4);
+                if (!ctype_digit($index) || !isset($added[(int)$index])) {
+                    throw new TemplateStudioException('INVALID_REQUEST', 'An added-entry reference does not match the payload.', ['id' => $raw]);
+                }
+                $element = $added[(int)$index];
+                if (isset($requested[spl_object_id($element)])) {
+                    throw new TemplateStudioException('INVALID_REQUEST', 'An added entry is listed twice in the order.', ['id' => $raw]);
+                }
+                $requested[spl_object_id($element)] = $element;
+                continue;
+            }
             if (!isset($nodes[$raw])) {
                 throw new TemplateStudioException('NOT_FOUND', 'That Config entry is not part of this template.', ['id' => $raw]);
             }
-            if (isset($requested[$raw])) {
+            if (isset($requested[spl_object_id($nodes[$raw])])) {
                 throw new TemplateStudioException('INVALID_REQUEST', 'A Config id is listed twice in the order.', ['id' => $raw]);
             }
-            $requested[$raw] = true;
+            $requested[spl_object_id($nodes[$raw])] = $nodes[$raw];
         }
 
         // Target sequence: the requested entries, then the rest as they stand.
-        $target = [];
+        $target = array_values($requested);
         $claimed = [];
-        foreach (array_keys($requested) as $id) {
-            $target[] = $nodes[$id];
-            $claimed[spl_object_id($nodes[$id])] = true;
+        foreach ($target as $element) {
+            $claimed[spl_object_id($element)] = true;
         }
         foreach ($elements as $element) {
             if (!isset($claimed[spl_object_id($element)])) {
@@ -347,7 +369,7 @@ final class TemplateEditor
         $node->setAttribute($attribute, $value);
     }
 
-    private function addConfig(TemplateDocument $doc, array $attributes, string $value): void
+    private function addConfig(TemplateDocument $doc, array $attributes, string $value): \DOMElement
     {
         $name = (string)($attributes['Name'] ?? '');
         $target = (string)($attributes['Target'] ?? '');
@@ -388,6 +410,7 @@ final class TemplateEditor
             $element->appendChild($dom->createTextNode($value));
         }
         $root->appendChild($element);
+        return $element;
     }
 
     private function assertText(string $value, string $what): void

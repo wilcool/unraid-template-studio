@@ -74,8 +74,10 @@ workspace.
 
 The plugin shall list XML files in the configured user-template
 directory. It shall show filename, template name, repository, category
-when available, last modified time, parse status and configuration
-count.
+when available, last modified time and parse status. The configuration
+count is shown in the editor's summary for the template being looked at;
+it was removed from the list by user request because the column cost
+width without informing a choice (see the status table in §10.1).
 
 ### FR-002 Search and filter
 
@@ -211,14 +213,14 @@ on-device record is `docs/DEVICE_TEST_7.4.1.md`.
 
 | Requirement | Where it lives |
 | --- | --- |
-| FR-001 discovery (name, repository, category, config count, status, modified) | list view columns |
+| FR-001 discovery (name, repository, category, status, modified) | list view columns; the config count lives in the editor's row summary, not in the list |
 | FR-002 search and filter by status | toolbar selects + `TemplateCatalog::FILTER_STATUSES` |
 | FR-003/004/005/006 create, edit, duplicate, delete | `TemplateWriter`, revision-checked |
-| FR-007 visual builder incl. copy and reorder | field editor; drag + up/down |
+| FR-007 visual builder incl. copy and reorder | field editor; drag + up/down; a copy is placed below its source |
 | FR-008 Display/Required/Mask/Mode per type | field editor, type-specific visibility |
-| FR-009 source editor with highlighting, line numbers, diagnostics | `ts-code` editor + `TemplateDocument::lineFor()` |
+| FR-009 source editor with highlighting, line numbers, diagnostics | `ts-code` editor + `TemplateDocument::lineFor()`; previews repeat the gutter |
 | FR-010 shared document, source-only fallback | `PageView` + `TemplateEditor` |
-| FR-011 validation with severity and location | `TemplateValidator`, four layers |
+| FR-011 validation with severity and location | `TemplateValidator`: one profile pass, plus four layers that add to it without restating it |
 | FR-012 import with preview | New template page |
 | FR-013 single-file export | `export` action (no archive) |
 | FR-014 backup and restore | `BackupManager` |

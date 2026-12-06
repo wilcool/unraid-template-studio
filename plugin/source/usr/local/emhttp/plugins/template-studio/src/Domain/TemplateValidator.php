@@ -145,7 +145,15 @@ final class TemplateValidator
         return $findings;
     }
 
-    /** Four-layer, value-redacted diagnostics. Rules are conservative and never probe the host. */
+    /**
+     * Layer diagnostics: checks that run *in addition to* the profile.
+     *
+     * This used to call validate() again inside the compatibility layer, which
+     * meant every profile error appeared twice (once from the profile, once
+     * restated under "Unraid Compatibility") and, when the configured profile
+     * was strict, the layer judged by the wrong rules. A layer now reports only
+     * what the profile does not already cover, so one problem is one finding.
+     */
     public function validateAdvanced(TemplateDocument $doc, array $settings): array
     {
         $enabled = $settings['layers'] ?? [];
@@ -168,8 +176,11 @@ final class TemplateValidator
             foreach ($singletonCounts as $tag => $count) if ($count > 1) $add('schema', 'error', 'duplicate-singleton', strtolower($tag), 'A singleton container element is repeated.');
         }
         if ($layers['unraidCompatibility']['enabled']) {
-            $base = $this->validate($doc, self::PROFILE_COMPATIBILITY);
-            foreach ($base['errors'] as $finding) $add('unraidCompatibility', 'error', (string)$finding['code'], (string)($finding['field'] ?? 'container'), (string)$finding['message']);
+            // Deliberately no validate() call here. The profile already judged
+            // these rules and its findings are shown above this panel; calling
+            // it again restated each one under a second heading and, with a
+            // strict profile configured, judged by different rules. Only the
+            // checks the profile does not make belong to this layer.
             $network = trim((string)($doc->container()['network'] ?? ''));
             if ($network !== '' && (preg_match('/[\x00-\x20]/', $network) || !preg_match('/^[A-Za-z0-9_.:-]+$/', $network))) $add('unraidCompatibility', 'error', 'network-invalid', 'network', 'Network contains an invalid value.');
             foreach ($doc->configs() as $entry) {

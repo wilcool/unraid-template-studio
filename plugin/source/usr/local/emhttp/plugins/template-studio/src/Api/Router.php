@@ -341,6 +341,14 @@ final class Router
         return $this->validator->validateAdvanced($opened['document'], $settings);
     }
 
+    /**
+     * Save the whole Validation group: the profile (strictness) and the layers.
+     *
+     * They are one decision and now share one form and one button. Two actions
+     * meant two writes and two "saved" messages for what the page presents as
+     * a single panel — and inviting a user to set a profile and forget the
+     * layers (or the reverse) produced a state neither section described.
+     */
     private function saveValidationSettings(array $input): array
     {
         $layers = [];
@@ -349,7 +357,17 @@ final class Router
             if (!in_array($value, ['0', '1', 0, 1], true)) throw new TemplateStudioException('INVALID_REQUEST', 'Validation layer setting is invalid.', ['reason' => 'validation-settings']);
             $layers[$key] = (string)$value === '1';
         }
-        return ['settings' => (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->save(['layers' => $layers, 'bestPracticePolicy' => $input['bestPracticePolicy'] ?? null])];
+        $validation = (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->save([
+            'layers' => $layers,
+            'bestPracticePolicy' => $input['bestPracticePolicy'] ?? null,
+        ]);
+
+        $settings = new SettingsStore($this->fs);
+        $profile = $input['validationProfile'] ?? $settings->get()['validationProfile'];
+        $saved = $settings->save(['validationProfile' => $profile]);
+        $this->log->record('validation-settings-save', ['profile' => $saved['validationProfile']]);
+
+        return ['settings' => $validation, 'validationProfile' => $saved['validationProfile']];
     }
 
     /**
@@ -952,12 +970,19 @@ final class Router
         ];
     }
 
+    /**
+     * Save the New-template defaults group.
+     *
+     * The validation profile moved out of here and into the Validation group:
+     * it is a property of how a document is checked, not of what a new file
+     * starts as, and having it in both places was the duplication the page
+     * showed. `save()` keeps the existing profile when the key is absent.
+     */
     private function saveSettings(array $input): array
     {
         $store = new SettingsStore($this->fs);
         $saved = $store->save([
             'defaultAppdataPath' => $input['defaultAppdataPath'] ?? null,
-            'validationProfile'  => $input['validationProfile'] ?? null,
         ]);
         $this->log->record('settings-save', [
             'profile' => $saved['validationProfile'],

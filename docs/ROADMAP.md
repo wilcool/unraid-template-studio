@@ -100,10 +100,10 @@ is withdrawn for the same reason — one template is one `.xml` file.
 | JSON template import/export | cancelled (XML remains the sole template format) |
 | Template-to-template diff | done (bounded, masked values redacted) |
 | Batch delete and Category label add/replace | done (per-file outcomes, revision checks and backups) |
-| Advanced validation settings | done (four layers; Best Practices advisory or blocking) |
+| Validation settings | done (one group: strictness profile, four additional layers, Best practices advisory or blocking; layers add to the profile instead of restating it) |
 | Backup retention settings | done (count/age/mixed/forever, manual snapshots, lock and integrity checks) |
 | FR-002 status/origin filtering | done (list cards are filter links, toolbar selects, filters survive paging) |
-| FR-007 copying a Config entry | done (clone in the browser, written through the same `add` path) |
+| FR-007 copying a Config entry | done (clone in the browser, written through the same `add` path; `new:<n>` order tokens place the copy below its source) |
 | FR-009 line numbers and highlighting | done (gutter + painted layer behind the textarea; findings link to their line) |
 | FR-017 local settings | done (appdata prefix, enumerated backup location with a verified move, validation strictness) |
 | UX §8 save state | done (clean/dirty/saving/saved/failed/conflict; conflict kept distinct) |
@@ -199,8 +199,9 @@ user action.
 - Unsupported Compose constructs are reported, not silently dropped.
 - Batch results identify changed, failed and skipped templates with a reason;
   stale revisions leave that template untouched.
-- Validation displays the four layers separately and distinguishes blocking
-  errors from advisory warnings.
+- Validation separates the profile's findings from the additional layers, so
+  one problem is reported once, and distinguishes blocking errors from
+  advisory warnings.
 
 ## Phase 4 --- Ecosystem
 

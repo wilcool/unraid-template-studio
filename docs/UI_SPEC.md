@@ -6,11 +6,11 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, status and origin filters, origin/status badges, Category and Configs columns, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
+| Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, content-sized status and origin filters, origin/status badges, Category column, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, save-state badge, XML editor with a line-number gutter and highlighting, Save/Format XML/Preview source XML/Advanced validation/Compare, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
-| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy, remove, Add an entry, Preview, Apply fields |
+| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy (placed below its source), remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML whose Appdata default follows the configured prefix |
-| Settings | `?view=settings` | backup retention policy and history usage, advanced validation layers, new-template defaults (appdata prefix, validation strictness), backup location and history move, plugin data |
+| Settings | `?view=settings` | four titled groups: Validation (strictness + additional layers + Best practices severity, one save), Templates (appdata prefix), Backups (retention policy, location and history move), Plugin data (clear with stated consequences) |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
 Progressive enhancement: list, summary, activity, XML and the fields form
@@ -70,6 +70,25 @@ Archive (ZIP) import and export are out of scope by design — XML is the only
 template format and it moves one file at a time. Sections 4+ describe the
 target design; where the implementation is narrower it is noted at the
 section.
+
+Two implementation notes that are easy to undo by accident:
+
+- The source editor's `<textarea>` keeps the caret, selection, undo stack and
+  form submission, and its own glyphs are transparent so the painted layer
+  shows through. A theme rule that fills a focused textarea (Unraid ships one)
+  would hide the painted text the moment the user starts typing, so the
+  transparent background is re-asserted and focus is drawn on the frame.
+- Every preview that shows XML (field preview, source preview) renders a
+  line-number gutter, and a finding inside a preview links to its line. A
+  preview without numbers forces the reader to count lines by hand, which is
+  the whole thing the number was meant to save.
+
+Settings is four groups, not a flat list: Validation (strictness, the
+additional layers, Best practices severity — one save), Templates (appdata
+prefix), Backups (retention, location and move), Plugin data (forget, with the
+consequences stated). Strictness and the layers sit together because they are
+one decision: the first says how strict the main pass is, the second says which
+extra passes run on top of it.
 
 ## 1. Design principles
 

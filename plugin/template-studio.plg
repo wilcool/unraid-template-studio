@@ -75,59 +75,51 @@ Changed — the last PRD requirements are implemented, ZIP export withdrawn
   card is appended by the server, so dragging one into the middle would show
   an order the write cannot honour.
 
-Added — settings the PRD asked for (FR-017)
-- Default appdata path. A `/mnt/...` prefix that pre-fills a new
-  template's Appdata entry. It is validated as a path (no `..`, no control
-  characters, must start `/mnt/`) and then written as text — the plugin never
-  opens, creates or probes it, so a typo costs a wrong default, never a
-  filesystem access.
-- Backup location, as an enum. `flash` or `appdata`, both constants. A
-  dropdown of enumerated roots cannot be turned into an arbitrary write
-  target, which is what a path field would allow (AGENTS rule 3).
-  `BackupManager` resolves its root from the setting on construction;
-  an unreadable settings file falls back to flash, the location that works
-  without the array mounted.
-- Moving the history is copy → verify → switch → delete. Each file is
-  copied, re-read and hash-compared before the setting changes, and the old
-  tree is removed only after the new location is persisted. A failure in any
-  earlier step leaves the previous location and every restore point intact.
-- Validation strictness. `compatibility` or `strict`, applied to every
-  save/apply/validate that does not carry an explicit profile. It is surfaced
-  as "Template Studio policy, not an Unraid requirement", the same wording the
-  strict profile already uses.
-- `settings.json` joined `Config::SETTING_FILES`. FilesystemAdapter and
-  PluginDataPurger now read that one list, so a settings file cannot be added
-  in one place and forgotten in the other — the purge would otherwise leave
-  the new file behind.
+### 2026.12.06.214213
+Fixed — the editor, previews, the list and the settings page
+- The source editor looked empty while being edited. Unraid's theme paints
+  a focused `textarea` with the focus colour, and that rule is more specific
+  than the plugin's transparent background, so the textarea's own fill covered
+  the painted text behind it. The transparency is now re-asserted with the
+  specificity to win, and the focus ring moved to the frame.
+- Format XML appeared to do nothing. The formatted text was assigned to the
+  textarea's `value`, which fires no `input` event, so the painted layer kept
+  the old text — and because the textarea's glyphs are transparent, the editor
+  showed no change. Programmatic writes now go through the editor so the layer
+  and the gutter are repainted, and the message says what changed.
+- Previews had no line numbers. The field preview and the source preview
+  showed raw XML in a `&lt;pre&gt;`; a finding like "duplicate-config-name on line 7"
+  had to be counted by hand. Both now render a gutter, and a finding inside a
+  preview jumps to its line in the dialog.
+- A copied Config entry moved to the end of the file. The browser placed the
+  copy below its source, but the payload could only describe existing entries,
+  so the server appended it and the preview disagreed with the screen. The
+  order list now carries `new:&lt;n&gt;` tokens, and one token addresses each entry
+  the same payload adds.
+- The list was visually broken. `.ts-ellipsis` was applied directly to
+  `&lt;td&gt;` elements, and its `display: block` took those cells out of the table
+  box — the rows lost their top border and the Repository and Category cells
+  drifted out of their columns. The clamp now wraps the content instead. The
+  Configs column is removed by request, and the toolbar's status and origin
+  selects size to their content instead of a shared 170px track.
+- The settings page was eight flat sections. It is now four titled groups
+  (Validation, Templates, Backups, Plugin data) with one-line purposes, and the
+  fields inside each group state their role.
+- "Validation strictness" and "Advanced validation" read as a duplicate.
+  They were two sections, two stores and two save buttons with no stated
+  relationship: one picks how strict the main pass is, the other which extra
+  passes run. They are one group with one save. The profile no longer appears
+  under the template defaults.
+- Every profile error was reported twice. The compatibility layer called
+  `validate()` again, so a finding appeared once from the profile and once
+  restated under "Unraid Compatibility" — and with a strict profile it was
+  judged by compatibility rules. The layer now adds only the checks the profile
+  does not make.
 
-Fixed
-- A duplicate-config finding pointed at the wrong line. The coarse field
-  `config.name` was mapped to the first `&lt;Config&gt;` element, so a duplicate on
-  the *second* entry sent the user to edit the first, valid one. Findings now
-  name the entry (`config.&lt;id&gt;`) and a coarse `config.*` field resolves to no
-  line at all — a wrong line is worse than none. Found on device; the offline
-  fixture was single-line, where every answer is line 1.
-- The audit whitelist existed twice and had drifted. `settings-save` logged
-  an `appdata` key that the writer's regex allowed and the reader's separate
-  array rejected, so the plugin failed its own audit assertion on a key it had
-  just written. The whitelist is now `AuditLog::CONTEXT_KEYS`, used by both the
-  writer and `Router::activity()`, and the writer additionally refuses any key
-  not on it.
-- The backup-move preview reported appdata as not writable. It checked only
-  `dirname()`, and `template-studio/` does not exist before the first move, so
-  a plainly writable share was reported unwritable. The check now walks up to
-  the first existing ancestor.
-- `PageView::render()` read the global `Factory` for three settings
-  panels. It took injected services for everything else, which made the
-  settings panels and the starter XML they feed untestable and let a test
-  write to the real plugin directory. The filesystem adapter is now injected
-  like the rest.
-
-Tests
-- New suites `phase4` (43 assertions) and `phase4ui` (45): filter enums,
-  entry copy through the `add` path, line numbers, settings validation, a
-  real copy/switch/purge relocation in temporary roots, and the rendered
-  markup each feature binds to. Total: 818 assertions.
+Tests: 842 assertions, 0 failures. The new ones pin the copy's position
+(`order` with `new:&lt;n&gt;`), the single-report rule for validation, the absence of
+a Configs column, the ellipsis never sitting on a `&lt;td&gt;`, and the settings
+grouping.
 </CHANGES>
 
 <!--
@@ -376,11 +368,18 @@ require_once __DIR__ . '/src/bootstrap.php';
   white-space: nowrap;
 }
 
+/* Toolbar selects size to their content, not to a shared 170px track: Origin
+   offers three short options and looked absurdly wide next to Status, which
+   needs room for "Needs attention (any problem)". */
 .ts-filter {
-  flex: 0 1 170px;
-  min-width: 130px;
-  max-width: 220px;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 104px;
+  max-width: 240px;
 }
+
+.ts-filter-status { min-width: 210px; }
+.ts-filter-origin { min-width: 118px; }
 
 .ts-toolbar {
   display: flex;
@@ -667,7 +666,7 @@ require_once __DIR__ . '/src/bootstrap.php';
   margin: 0;
 }
 
-.ts-table-list { min-width: 1120px; table-layout: fixed; }
+.ts-table-list { min-width: 1040px; table-layout: fixed; }
 
 .ts-table th,
 .ts-table td {
@@ -718,14 +717,15 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
-   very long repository string truncates instead of stretching its column. */
-.ts-col-template { width: 200px; }
+   very long repository string truncates instead of stretching its column.
+   The sum leaves a flexible remainder for Template, so the table fits the
+   panel instead of overflowing and pushing Actions out of view. */
+.ts-col-template { width: 190px; }
 .ts-col-repository { width: 210px; }
-.ts-col-category { width: 150px; }
-.ts-col-configs { width: 70px; }
-.ts-col-origin { width: 80px; }
-.ts-col-status { width: 90px; }
-.ts-col-modified { width: 105px; }
+.ts-col-category { width: 190px; }
+.ts-col-origin { width: 78px; }
+.ts-col-status { width: 86px; }
+.ts-col-modified { width: 104px; }
 
 .ts-badge {
   display: inline-block;
@@ -774,6 +774,124 @@ require_once __DIR__ . '/src/bootstrap.php';
 .ts-flash-warn { color: #b7791f; font-weight: 600; }
 
 .ts-title { margin: 2px 0 4px; font-size: 19px; letter-spacing: -.01em; }
+
+/* Settings: four titled groups instead of a flat column of sections.
+   Each group is a card with its own header, so a page of eight similar form
+   rows reads as four decisions rather than one long form. */
+.ts-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 820px;
+  margin-top: 12px;
+}
+
+.ts-settings-group {
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .035);
+  overflow: hidden;
+}
+
+.ts-settings-head {
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(128, 128, 128, .2);
+  background: rgba(128, 128, 128, .06);
+}
+
+.ts-settings-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.005em;
+}
+
+.ts-settings-purpose {
+  margin: 2px 0 0;
+  font-size: 12px;
+  opacity: .7;
+}
+
+.ts-settings-body { padding: 14px 16px; }
+
+/* A destructive group is marked at the edge rather than by shouting: the
+   heading stays legible, the consequence lives in the help text. */
+.ts-settings-group-danger { border-color: rgba(192, 57, 43, .35); }
+.ts-settings-group-danger .ts-settings-head { background: rgba(192, 57, 43, .07); }
+.ts-settings-group-danger .ts-settings-title { color: #c0392b; }
+
+.ts-form { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+
+.ts-field-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+/* Inside a field block the stack is vertical, so a flex-basis would size the
+   control's *height*: `flex: 1 1 320px` from .ts-input stretched every select
+   into a 320px-tall box. Height comes from the control, width from the row. */
+.ts-field-block .ts-input,
+.ts-field-block select {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 520px;
+  height: 30px;
+}
+
+.ts-field-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ts-stat { font-size: 12px; opacity: .65; margin-left: auto; }
+
+.ts-field-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: .68;
+}
+
+.ts-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+/* Retention uses three short fields side by side; they are too small to be
+   worth a full row each, and stacking them hid how they interact. */
+.ts-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.ts-input-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* A checkbox with a name and a one-line reason. The default label stacked the
+   box, a word and inline markup into one undifferentiated line. */
+.ts-check-list { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+
+.ts-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(128, 128, 128, .2);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ts-check:hover { background: rgba(128, 128, 128, .07); }
+.ts-check input { margin: 2px 0 0; flex: 0 0 auto; }
+.ts-check-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ts-check-label { font-weight: 500; }
+.ts-check-hint { font-size: 12px; opacity: .68; line-height: 1.45; }
+
+.ts-location-table { max-width: none; }
+.ts-location-table th { width: 150px; }
+.ts-data-table th { width: 220px; }
 
 /* Collapsible panel used on the New template page to separate the two import
    shortcuts from the Source XML editor. A bordered box with a clear heading
@@ -863,6 +981,13 @@ require_once __DIR__ . '/src/bootstrap.php';
   min-height: 240px;
 }
 
+/* Focus is shown on the frame. The textarea inside is transparent, so it must
+   never paint a ring of its own (see .ts-code-input:focus). */
+.ts-code:focus-within {
+  border-color: rgba(47, 127, 209, .7);
+  box-shadow: 0 0 0 2px rgba(47, 127, 209, .25);
+}
+
 .ts-code-gutter {
   flex: 0 0 auto;
   min-width: 46px;
@@ -910,6 +1035,14 @@ require_once __DIR__ . '/src/bootstrap.php';
   border: 0;
   border-radius: 0;
   background: transparent;
+  /* Unraid's own rule paints a focused textarea with the theme's focus colour.
+     It is more specific than a bare class selector, so the transparent
+     background above was dropped the moment the editor got focus and the
+     textarea's solid fill hid the painted text behind it — the editor looked
+     empty exactly while being edited. Re-asserting transparency, with the
+     extra specificity to win, keeps the painted layer visible. */
+  background-color: transparent !important;
+  box-shadow: none;
   color: transparent;
   caret-color: currentColor;
   min-height: 240px;
@@ -917,6 +1050,15 @@ require_once __DIR__ . '/src/bootstrap.php';
   overflow: auto;
   white-space: pre;
   overflow-wrap: normal;
+}
+
+/* The focus ring belongs to the frame, not to the transparent textarea, or the
+   theme's outline would draw a second box inside the code frame. */
+.ts-code-input:focus,
+.ts-code-input:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background-color: transparent !important;
 }
 
 .ts-code-input::selection {
@@ -1282,20 +1424,57 @@ require_once __DIR__ . '/src/bootstrap.php';
   display: none;
 }
 
-.ts-preview-xml {
-  margin: 0;
+/* Numbered preview: the gutter and the XML share one scroll box, so the
+   numbers cannot drift out of step with the lines they label. */
+.ts-preview-code {
+  display: flex;
+  align-items: stretch;
   flex: 1 1 auto;
   min-height: 140px;
   overflow: auto;
+  border: 1px solid rgba(128, 128, 128, .25);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .1);
+}
+
+.ts-preview-gutter {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  opacity: .45;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .22);
+}
+
+.ts-preview-xml {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
-  background: rgba(128, 128, 128, .1);
-  border: 1px solid rgba(128, 128, 128, .25);
-  border-radius: 5px;
+  background: none;
+  border: 0;
+  border-radius: 0;
   padding: 10px;
+}
+
+.ts-preview-line {
+  display: block;
+  min-height: 1.5em;
+}
+
+.ts-preview-line.is-target {
+  background: rgba(47, 127, 209, .18);
+  box-shadow: inset 2px 0 0 #2f7fd1;
 }
 
 .ts-diff-line {
@@ -1606,7 +1785,16 @@ require_once __DIR__ . '/src/bootstrap.php';
     input.addEventListener('scroll', syncScroll);
     paint();
 
-    return { paint: paint, input: input };
+    // Programmatic value changes (Format XML, an imported file) fire no `input`
+    // event, so the painted layer kept the old text. Because the textarea's own
+    // glyphs are transparent, the editor then looked unchanged — or blank.
+    // `setValue` is the single writer for those callers.
+    function setValue(next) {
+      input.value = next;
+      paint();
+    }
+
+    return { paint: paint, input: input, setValue: setValue };
   }
 
   var codeEditor = codeEditorInit();
@@ -1705,6 +1893,17 @@ require_once __DIR__ . '/src/bootstrap.php';
   setSaveState('clean');
 
   root.addEventListener('click', function (event) {
+    // A finding inside the preview dialog scrolls within the dialog, not in the
+    // editor behind it: the dialog is modal, so jumping behind it would move a
+    // document the reader cannot see.
+    var previewJump = event.target.closest('[data-preview-line]');
+    if (previewJump) {
+      event.preventDefault();
+      var dialog = previewJump.closest('dialog');
+      var pre = dialog && dialog.querySelector('[data-source-preview-xml]');
+      jumpPreviewTo(pre, parseInt(previewJump.getAttribute('data-preview-line'), 10));
+      return;
+    }
     var jump = event.target.closest('[data-line-jump]');
     if (!jump) {
       return;
@@ -1916,10 +2115,22 @@ require_once __DIR__ . '/src/bootstrap.php';
       byConfig[id].attributes[attribute] = input.value;
     });
 
-    // Only entries that already exist have an id in the document. A card added
-    // in the browser is not part of the order list: the server appends it.
-    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
-      payload.order.push(entry.getAttribute('data-config-entry'));
+    // Walk the cards in their on-screen order and describe each one as either
+    // an existing id or a token for an entry this payload adds. One list, so
+    // the server can place a copy where it was dropped instead of appending it:
+    // before this, the preview showed the new entry at the end of the file no
+    // matter where the user had put it.
+    var addIndex = 0;
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry], [data-new-entry]'), function (card) {
+      if (card.hasAttribute('data-removed-entry')) {
+        return;
+      }
+      if (card.hasAttribute('data-new-entry')) {
+        payload.order.push('new:' + addIndex);
+        addIndex++;
+        return;
+      }
+      payload.order.push(card.getAttribute('data-config-entry'));
     });
 
     Array.prototype.forEach.call(form.querySelectorAll('[data-removed-entry]'), function (entry) {
@@ -2216,7 +2427,13 @@ require_once __DIR__ . '/src/bootstrap.php';
       });
       issues.hidden = list.length === 0;
 
-      dlg.querySelector('[data-preview-xml]').textContent = data.xml || '';
+      // Same numbered rendering as the source preview: this dialog is where a
+      // reordered or copied entry is checked, so the lines must be countable.
+      paintNumberedLines(
+        dlg.querySelector('[data-preview-xml]'),
+        dlg.querySelector('[data-preview-gutter]'),
+        data.xml || ''
+      );
       // Applying an unchanged or invalid document is either pointless or
       // refused, so do not offer it.
       dlg.querySelector('[data-preview-apply]').disabled = !data.valid || !data.changed;
@@ -2764,6 +2981,52 @@ require_once __DIR__ . '/src/bootstrap.php';
     }
   }
 
+  /**
+   * Paint numbered lines into a preview <pre> plus its gutter.
+   *
+   * A preview is where "…on line 7" is read, so the numbers have to be there;
+   * and a finding has to be clickable, because counting to line 7 by eye is
+   * exactly the work the number was meant to save. Lines are addressable
+   * elements rather than one text node so a click can scroll to one.
+   */
+  function paintNumberedLines(pre, gutter, text, highlightLine) {
+    if (!pre) {
+      return;
+    }
+    pre.replaceChildren();
+    var lines = String(text).split('\n');
+    // A trailing newline is not an extra line of content.
+    if (lines.length > 1 && lines[lines.length - 1] === '') {
+      lines.pop();
+    }
+    lines.forEach(function (line, index) {
+      var row = document.createElement('span');
+      row.className = 'ts-preview-line' + (highlightLine === index + 1 ? ' is-target' : '');
+      row.setAttribute('data-line', String(index + 1));
+      row.textContent = line;
+      pre.appendChild(row);
+    });
+    if (gutter) {
+      gutter.textContent = '';
+      var numbers = '';
+      for (var i = 1; i <= lines.length; i++) {
+        numbers += i + '\n';
+      }
+      gutter.textContent = numbers;
+    }
+  }
+
+  /** Scroll a numbered preview to a line and flash it. */
+  function jumpPreviewTo(pre, line) {
+    if (!pre) {
+      return;
+    }
+    var row = pre.querySelector('[data-line="' + line + '"]');
+    if (row && row.scrollIntoView) {
+      row.scrollIntoView({ block: 'center' });
+    }
+  }
+
   // Source XML preview: validate the current textarea and show the indented
   // form the save would write, without writing anything.
   function sourcePreview() {
@@ -2790,11 +3053,24 @@ require_once __DIR__ . '/src/bootstrap.php';
       list.forEach(function (issue) {
         var item = document.createElement('li');
         item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        // A finding that names a line becomes a jump target inside the dialog,
+        // where the numbers are; it does not reach back to the editor.
+        if (typeof issue.line === 'number' && issue.line > 0) {
+          var jump = document.createElement('button');
+          jump.type = 'button';
+          jump.className = 'ts-line-jump';
+          jump.textContent = 'line ' + issue.line;
+          jump.setAttribute('data-preview-line', String(issue.line));
+          item.appendChild(jump);
+        }
         issues.appendChild(item);
       });
       issues.hidden = list.length === 0;
 
-      dlg.querySelector('[data-source-preview-xml]').textContent = data.xml || xml;
+      var pre = dlg.querySelector('[data-source-preview-xml]');
+      var gutter = dlg.querySelector('[data-source-preview-gutter]');
+      paintNumberedLines(pre, gutter, data.xml || xml);
+
       dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
     });
@@ -2824,8 +3100,23 @@ require_once __DIR__ . '/src/bootstrap.php';
         setFlash('Cannot format: ' + (first ? first.message : 'the XML is not valid.'), 'error');
         return;
       }
-      form.elements.xml.value = data.xml || xml;
-      setFlash('XML formatted.', 'ok');
+      var formatted = data.xml || xml;
+      // Through the editor when there is one, so the painted layer and the
+      // gutter are redrawn. Assigning `.value` alone left the visible (painted)
+      // copy stale, which is why Format appeared to do nothing.
+      var target = codeEditor && codeEditor.input === form.elements.xml ? codeEditor : null;
+      if (target) {
+        target.setValue(formatted);
+      } else {
+        form.elements.xml.value = formatted;
+      }
+      form.elements.xml.dispatchEvent(new Event('input', { bubbles: true }));
+      setFlash(
+        formatted === xml
+          ? 'Already formatted — nothing to change.'
+          : 'XML formatted: ' + formatted.split('\n').length + ' lines.',
+        'ok'
+      );
     });
   }
 
@@ -3097,8 +3388,13 @@ require_once __DIR__ . '/src/bootstrap.php';
         schema: vf.elements.schema.checked ? '1' : '0',
         unraidCompatibility: vf.elements.unraidCompatibility.checked ? '1' : '0',
         bestPractices: vf.elements.bestPractices.checked ? '1' : '0',
-        bestPracticePolicy: vf.elements.bestPracticePolicy.value
-      }, function () { setFlash('Advanced validation settings saved.', 'success'); });
+        bestPracticePolicy: vf.elements.bestPracticePolicy.value,
+        validationProfile: vf.elements.validationProfile.value
+      }, function (data) {
+        var on = vf.querySelectorAll('input[type="checkbox"]:checked').length;
+        setFlash('Validation saved: ' + (data.validationProfile || 'compatibility')
+          + ' profile, ' + on + ' additional check(s) on.', 'ok');
+      });
       return;
     }
     if (action === 'advanced-validation') { runAdvancedValidation(button); return; }
@@ -3109,11 +3405,9 @@ require_once __DIR__ . '/src/bootstrap.php';
       if (!sf) { return; }
       if (typeof sf.reportValidity === 'function' && !sf.reportValidity()) { return; }
       request('settings-save', {
-        defaultAppdataPath: sf.elements.defaultAppdataPath.value.trim(),
-        validationProfile: sf.elements.validationProfile.value
-      }, function (data) {
-        var saved = (data && data.settings) || {};
-        setFlash('New template defaults saved. Validation: ' + (saved.validationProfile || 'compatibility') + '.', 'ok');
+        defaultAppdataPath: sf.elements.defaultAppdataPath.value.trim()
+      }, function () {
+        setFlash('Default appdata path saved. New templates use it; existing files are unchanged.', 'ok');
       });
       return;
     }
@@ -3950,6 +4244,14 @@ final class Router
         return $this->validator->validateAdvanced($opened['document'], $settings);
     }
 
+    /**
+     * Save the whole Validation group: the profile (strictness) and the layers.
+     *
+     * They are one decision and now share one form and one button. Two actions
+     * meant two writes and two "saved" messages for what the page presents as
+     * a single panel — and inviting a user to set a profile and forget the
+     * layers (or the reverse) produced a state neither section described.
+     */
     private function saveValidationSettings(array $input): array
     {
         $layers = [];
@@ -3958,7 +4260,17 @@ final class Router
             if (!in_array($value, ['0', '1', 0, 1], true)) throw new TemplateStudioException('INVALID_REQUEST', 'Validation layer setting is invalid.', ['reason' => 'validation-settings']);
             $layers[$key] = (string)$value === '1';
         }
-        return ['settings' => (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->save(['layers' => $layers, 'bestPracticePolicy' => $input['bestPracticePolicy'] ?? null])];
+        $validation = (new \TemplateStudio\Service\ValidationSettingsStore($this->fs))->save([
+            'layers' => $layers,
+            'bestPracticePolicy' => $input['bestPracticePolicy'] ?? null,
+        ]);
+
+        $settings = new SettingsStore($this->fs);
+        $profile = $input['validationProfile'] ?? $settings->get()['validationProfile'];
+        $saved = $settings->save(['validationProfile' => $profile]);
+        $this->log->record('validation-settings-save', ['profile' => $saved['validationProfile']]);
+
+        return ['settings' => $validation, 'validationProfile' => $saved['validationProfile']];
     }
 
     /**
@@ -4561,12 +4873,19 @@ final class Router
         ];
     }
 
+    /**
+     * Save the New-template defaults group.
+     *
+     * The validation profile moved out of here and into the Validation group:
+     * it is a property of how a document is checked, not of what a new file
+     * starts as, and having it in both places was the duplication the page
+     * showed. `save()` keeps the existing profile when the key is absent.
+     */
     private function saveSettings(array $input): array
     {
         $store = new SettingsStore($this->fs);
         $saved = $store->save([
             'defaultAppdataPath' => $input['defaultAppdataPath'] ?? null,
-            'validationProfile'  => $input['validationProfile'] ?? null,
         ]);
         $this->log->record('settings-save', [
             'profile' => $saved['validationProfile'],
@@ -6322,7 +6641,15 @@ final class TemplateValidator
         return $findings;
     }
 
-    /** Four-layer, value-redacted diagnostics. Rules are conservative and never probe the host. */
+    /**
+     * Layer diagnostics: checks that run *in addition to* the profile.
+     *
+     * This used to call validate() again inside the compatibility layer, which
+     * meant every profile error appeared twice (once from the profile, once
+     * restated under "Unraid Compatibility") and, when the configured profile
+     * was strict, the layer judged by the wrong rules. A layer now reports only
+     * what the profile does not already cover, so one problem is one finding.
+     */
     public function validateAdvanced(TemplateDocument $doc, array $settings): array
     {
         $enabled = $settings['layers'] ?? [];
@@ -6345,8 +6672,11 @@ final class TemplateValidator
             foreach ($singletonCounts as $tag => $count) if ($count > 1) $add('schema', 'error', 'duplicate-singleton', strtolower($tag), 'A singleton container element is repeated.');
         }
         if ($layers['unraidCompatibility']['enabled']) {
-            $base = $this->validate($doc, self::PROFILE_COMPATIBILITY);
-            foreach ($base['errors'] as $finding) $add('unraidCompatibility', 'error', (string)$finding['code'], (string)($finding['field'] ?? 'container'), (string)$finding['message']);
+            // Deliberately no validate() call here. The profile already judged
+            // these rules and its findings are shown above this panel; calling
+            // it again restated each one under a second heading and, with a
+            // strict profile configured, judged by different rules. Only the
+            // checks the profile does not make belong to this layer.
             $network = trim((string)($doc->container()['network'] ?? ''));
             if ($network !== '' && (preg_match('/[\x00-\x20]/', $network) || !preg_match('/^[A-Za-z0-9_.:-]+$/', $network))) $add('unraidCompatibility', 'error', 'network-invalid', 'network', 'Network contains an invalid value.');
             foreach ($doc->configs() as $entry) {
@@ -9528,7 +9858,10 @@ final class TemplateEditor
     /** Mutate the retained DOM without serialising it. */
     public function applyDocument(TemplateDocument $doc, array $payload): void
     {
-        $unknown = array_diff(array_keys($payload), ['container', 'values', 'attributes', 'add', 'remove', 'order']);
+        $unknown = array_diff(
+            array_keys($payload),
+            ['container', 'values', 'attributes', 'add', 'remove', 'order']
+        );
         if ($unknown !== []) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Unknown field group.', ['groups' => array_values($unknown)]);
         }
@@ -9567,19 +9900,24 @@ final class TemplateEditor
             $removed[(string)$id] = true;
         }
 
+        $added = [];
         foreach ($this->listOf($payload, 'add') as $new) {
-            $this->addConfig($doc, (array)($new['attributes'] ?? []), (string)($new['value'] ?? ''));
+            $added[] = $this->addConfig($doc, (array)($new['attributes'] ?? []), (string)($new['value'] ?? ''));
         }
 
         if ($this->attachedConfigs($doc) > self::MAX_CONFIGS) {
             throw new TemplateStudioException('INVALID_REQUEST', 'Too many Config entries.', ['limit' => self::MAX_CONFIGS]);
         }
 
+        // `new:<n>` tokens let a browser place a freshly added entry where the
+        // user put it (a copy sits below its source, not at the end). Without
+        // them the server could only append, so the preview showed a different
+        // order from the one on screen. A payload with no order at all (an API
+        // client adding one entry) still appends, as before.
         $order = $this->listOf($payload, 'order');
         if ($order !== []) {
-            $this->reorder($doc, $order, $nodes, $removed);
+            $this->reorder($doc, $order, $nodes, $removed, $added);
         }
-
     }
 
     /* ------------------------------------------------------------------ */
@@ -9680,8 +10018,9 @@ final class TemplateEditor
      * @param list<mixed> $orderIds
      * @param array<string,\DOMElement> $nodes id => element, from configNodes()
      * @param array<string,true> $removed ids removed earlier in this payload
+     * @param list<\DOMElement> $added elements this payload appended, in payload order
      */
-    private function reorder(TemplateDocument $doc, array $orderIds, array $nodes, array $removed): void
+    private function reorder(TemplateDocument $doc, array $orderIds, array $nodes, array $removed, array $added = []): void
     {
         $elements = $this->configElements($doc);
         if (count($elements) < 2) {
@@ -9696,21 +10035,34 @@ final class TemplateEditor
             if (isset($removed[$raw])) {
                 continue; // removed by this same payload: nothing to place
             }
+            if (str_starts_with($raw, 'new:')) {
+                // An entry added by this same payload has no file id yet; the
+                // token addresses it by position in `add`.
+                $index = substr($raw, 4);
+                if (!ctype_digit($index) || !isset($added[(int)$index])) {
+                    throw new TemplateStudioException('INVALID_REQUEST', 'An added-entry reference does not match the payload.', ['id' => $raw]);
+                }
+                $element = $added[(int)$index];
+                if (isset($requested[spl_object_id($element)])) {
+                    throw new TemplateStudioException('INVALID_REQUEST', 'An added entry is listed twice in the order.', ['id' => $raw]);
+                }
+                $requested[spl_object_id($element)] = $element;
+                continue;
+            }
             if (!isset($nodes[$raw])) {
                 throw new TemplateStudioException('NOT_FOUND', 'That Config entry is not part of this template.', ['id' => $raw]);
             }
-            if (isset($requested[$raw])) {
+            if (isset($requested[spl_object_id($nodes[$raw])])) {
                 throw new TemplateStudioException('INVALID_REQUEST', 'A Config id is listed twice in the order.', ['id' => $raw]);
             }
-            $requested[$raw] = true;
+            $requested[spl_object_id($nodes[$raw])] = $nodes[$raw];
         }
 
         // Target sequence: the requested entries, then the rest as they stand.
-        $target = [];
+        $target = array_values($requested);
         $claimed = [];
-        foreach (array_keys($requested) as $id) {
-            $target[] = $nodes[$id];
-            $claimed[spl_object_id($nodes[$id])] = true;
+        foreach ($target as $element) {
+            $claimed[spl_object_id($element)] = true;
         }
         foreach ($elements as $element) {
             if (!isset($claimed[spl_object_id($element)])) {
@@ -9784,7 +10136,7 @@ final class TemplateEditor
         $node->setAttribute($attribute, $value);
     }
 
-    private function addConfig(TemplateDocument $doc, array $attributes, string $value): void
+    private function addConfig(TemplateDocument $doc, array $attributes, string $value): \DOMElement
     {
         $name = (string)($attributes['Name'] ?? '');
         $target = (string)($attributes['Target'] ?? '');
@@ -9825,6 +10177,7 @@ final class TemplateEditor
             $element->appendChild($dom->createTextNode($value));
         }
         $root->appendChild($element);
+        return $element;
     }
 
     private function assertText(string $value, string $what): void
@@ -10009,6 +10362,8 @@ final class TemplateWriter
     public function validationResult(TemplateDocument $doc, string $profile = TemplateValidator::PROFILE_COMPATIBILITY): array
     {
         $result = $this->validator->validate($doc, $profile);
+        // Layers add findings the profile does not make. They no longer restate
+        // the profile's own errors, so the merge below needs no de-duplication.
         $advanced = $this->validator->validateAdvanced($doc, (new ValidationSettingsStore($this->fs))->get());
         $result['advancedValidation'] = $advanced;
         foreach ($advanced['layers'] as $layer) foreach ($layer['findings'] as $finding) {
@@ -10581,7 +10936,7 @@ final class PageView
             . '<input type="hidden" name="view" value="list">'
             . '<input class="ts-input ts-search" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<label class="ts-filter-label" for="ts-filter-status">Status</label>'
-            . '<select class="ts-input ts-filter" id="ts-filter-status" name="status" aria-label="Filter by validation status">'
+            . '<select class="ts-input ts-filter ts-filter-status" id="ts-filter-status" name="status" aria-label="Filter by validation status">'
             . '<option value=""' . ($status === '' ? ' selected' : '') . '>Any status</option>';
         foreach ([
             'ok'        => 'OK',
@@ -10596,7 +10951,7 @@ final class PageView
         }
         $html .= '</select>'
             . '<label class="ts-filter-label" for="ts-filter-origin">Origin</label>'
-            . '<select class="ts-input ts-filter" id="ts-filter-origin" name="origin" aria-label="Filter by origin">'
+            . '<select class="ts-input ts-filter ts-filter-origin" id="ts-filter-origin" name="origin" aria-label="Filter by origin">'
             . '<option value=""' . ($origin === '' ? ' selected' : '') . '>Any origin</option>'
             . '<option value="user"' . ($origin === 'user' ? ' selected' : '') . '>User</option>'
             . '<option value="system"' . ($origin === 'system' ? ' selected' : '') . '>System</option>'
@@ -10653,7 +11008,7 @@ final class PageView
                 . '<th class="ts-select-col"><input type="checkbox" data-batch-select-all aria-label="Select all editable templates on this page"'
                 . ($hasWritableRows ? '' : ' disabled') . '></th>'
                 . '<th class="ts-col-template">Template</th><th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
-                . '<th class="ts-col-category">Category</th><th class="ts-col-configs">Configs</th>'
+                . '<th class="ts-col-category">Category</th>'
                 . '<th class="ts-col-status">Status</th><th class="ts-col-modified">Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
@@ -10859,21 +11214,21 @@ final class PageView
         }
 
         $repository = (string)$row['repository'];
-        // FR-001 asks for category and configuration count in the list. The
-        // category is a whitespace-separated path list ("MediaApp:Video Tools:"),
-        // so it is shown as written and clamped to one line like the repository.
+        // FR-001 asks for the category, shown as written (a whitespace-separated
+        // path list) and clamped to one line like the repository. The clamp
+        // lives on a wrapper, never on the cell: `display: block` on a <td>
+        // removes the cell from the table box and tears the row apart — that is
+        // what put stray rules under Repository and Category.
         $category = trim((string)($row['category'] ?? ''));
-        $configs  = (int)($row['configCount'] ?? 0);
         return '<tr>'
             . '<td class="ts-select-col">' . $selection . '</td>'
             . '<td><div class="ts-name ts-ellipsis" title="' . self::esc($name) . '">' . $title . '</div>'
             . '<div class="ts-muted ts-mono ts-ellipsis" title="' . self::esc($filename) . '">' . self::esc($filename) . '</div>'
             . ($badgeSystem . $badgeSource) . '</td>'
             . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc(strtoupper($row['origin'])) . '</span></td>'
-            . '<td class="ts-mono ts-ellipsis ts-center" title="' . self::esc($repository) . '">' . self::esc($repository) . '</td>'
-            . '<td class="ts-ellipsis" title="' . self::esc($category) . '">'
-            . ($category !== '' ? self::esc($category) : '<span class="ts-muted">&mdash;</span>') . '</td>'
-            . '<td class="ts-nowrap ts-center">' . ($configs > 0 ? (string)$configs : '<span class="ts-muted">&mdash;</span>') . '</td>'
+            . '<td class="ts-mono"><div class="ts-ellipsis" title="' . self::esc($repository) . '">' . self::esc($repository) . '</div></td>'
+            . '<td><div class="ts-ellipsis" title="' . self::esc($category) . '">'
+            . ($category !== '' ? self::esc($category) : '<span class="ts-muted">&mdash;</span>') . '</div></td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
@@ -11063,51 +11418,164 @@ final class PageView
 
     private static function settingsView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log, \TemplateStudio\Fs\FilesystemAdapter $fs): string
     {
+        $disabled = $csrf === null ? ' disabled' : '';
+        $settings = (new SettingsStore($fs))->get();
+        $validation = (new \TemplateStudio\Service\ValidationSettingsStore($fs))->get();
+
+        $html = '<section class="ts-section"><p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; Templates</a></p>'
+            . self::noticeBanner($get);
+
+        // Grouped by the question a user is asking, not by which class happens
+        // to store the value. The page used to be eight flat sections of equal
+        // weight, so "move my backups" and "which profile validates a save"
+        // looked like the same kind of decision.
+        $html .= '<div class="ts-settings">';
+
+        $html .= self::settingsGroup(
+            'Validation',
+            'How strictly a template is checked, and which extra checks run on top of that.',
+            self::validationSettingsSection($disabled, $settings, $validation)
+        );
+
+        $html .= self::settingsGroup(
+            'Templates',
+            'Defaults for a template you are about to create. Nothing here rewrites a file that already exists.',
+            self::templateSettingsPanel($disabled, $fs)
+        );
+
+        $html .= self::settingsGroup(
+            'Backups',
+            'Where versions are kept, how many survive, and how to reclaim the space they use.',
+            self::retentionSection($backup, $disabled)
+                . self::backupLocationPanel($catalog, $backup, $csrf, $disabled, $fs)
+        );
+
+        $html .= self::settingsGroup(
+            'Plugin data',
+            'Everything this plugin keeps outside the template folder, and how to clear it.',
+            self::pluginDataPanel($catalog, $backup, $log, $csrf),
+            true
+        );
+
+        $html .= '</div>';
+        return $html;
+    }
+
+    /**
+     * One titled group of settings.
+     *
+     * The heading and its one-line purpose are what give the page a hierarchy:
+     * without them every control sat at the same level and the page read as a
+     * wall of similar-looking form rows.
+     */
+    private static function settingsGroup(string $title, string $purpose, string $body, bool $danger = false): string
+    {
+        return '<section class="ts-settings-group' . ($danger ? ' ts-settings-group-danger' : '') . '">'
+            . '<header class="ts-settings-head"><h2 class="ts-settings-title">' . self::esc($title) . '</h2>'
+            . '<p class="ts-settings-purpose">' . self::esc($purpose) . '</p></header>'
+            . '<div class="ts-settings-body">' . $body . '</div>'
+            . '</section>';
+    }
+
+    /**
+     * Validation, as one group.
+     *
+     * "Validation strictness" and "Advanced validation" were two sections with
+     * two save buttons and no stated relationship, which read as a duplicate:
+     * one picks *how strict the pass is*, the other picks *which extra passes
+     * run*. They are one decision, so they share a panel and a save.
+     */
+    private static function validationSettingsSection(string $disabled, array $settings, array $validation): string
+    {
+        $html = '<form id="ts-validation-settings" class="ts-editor ts-form">';
+
+        $html .= '<div class="ts-field-block">'
+            . '<label class="ts-label" for="ts-validation-profile">Strictness of the main check</label>'
+            . '<select class="ts-input" id="ts-validation-profile" name="validationProfile"' . $disabled . '>';
+        foreach ([
+            'compatibility' => 'Compatibility — tolerant, warns about unusual values (default)',
+            'strict'        => 'Strict — Template Studio policy, blocks more saves',
+        ] as $value => $label) {
+            $html .= '<option value="' . $value . '"'
+                . ($settings['validationProfile'] === $value ? ' selected' : '') . '>' . self::esc($label) . '</option>';
+        }
+        $html .= '</select>'
+            . '<p class="ts-field-help">Decides the severity of every save, Apply and validation request that does not '
+            . 'name a profile itself. Strict rules are this plugin\'s policy, not an Unraid requirement.</p></div>';
+
+        $html .= '<div class="ts-field-block">'
+            . '<span class="ts-label">Additional checks</span>'
+            . '<p class="ts-field-help">Each enabled layer runs in addition to the main check above. They are reported '
+            . 'separately, so a finding is never counted twice.</p>'
+            . '<div class="ts-check-list">';
+        foreach ([
+            'xmlSyntax'           => ['XML syntax', 'Well-formedness, already guaranteed by the parser.'],
+            'schema'              => ['Schema', 'Root element and singleton container children.'],
+            'unraidCompatibility' => ['Unraid compatibility', 'Network shape, port numbers and absolute container paths.'],
+            'bestPractices'       => ['Best practices', 'Notes about duplicates, sensitive host paths and floating tags.'],
+        ] as $key => [$label, $hint]) {
+            $checked = !empty($validation['layers'][$key]) ? ' checked' : '';
+            $html .= '<label class="ts-check"><input type="checkbox" name="' . $key . '"' . $checked . $disabled . '>'
+                . '<span class="ts-check-text"><span class="ts-check-label">' . self::esc($label) . '</span>'
+                . '<span class="ts-check-hint">' . self::esc($hint) . '</span></span></label>';
+        }
+        $html .= '</div></div>';
+
+        $html .= '<div class="ts-field-block">'
+            . '<label class="ts-label" for="ts-validation-policy">Best practices severity</label>'
+            . '<select class="ts-input" id="ts-validation-policy" name="bestPracticePolicy"' . $disabled . '>'
+            . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory — report, never block</option>'
+            . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block — treat as errors</option></select>'
+            . '<p class="ts-field-help">Only affects the Best practices layer. Ignored when that layer is switched off.</p></div>';
+
+        $html .= '<div class="ts-form-actions">'
+            . '<button class="ts-btn ts-btn-new" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation</button>'
+            . '</div>';
+
+        return $html . '</form>';
+    }
+
+    /** Retention policy, as one block inside the Backups group. */
+    private static function retentionSection(BackupManager $backup, string $disabled): string
+    {
         $settings = $backup->retentionSettings();
         $stats = $backup->retentionStats();
-        $disabled = $csrf === null ? ' disabled' : '';
-        $html = '<section class="ts-section"><p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; Templates</a></p>'
-            . self::noticeBanner($get) . '<h2 class="ts-title">Backup retention</h2>'
-            . '<p class="ts-muted">Automatic cleanup always keeps each template’s newest backup, including the only recovery version of a deleted template. Locked versions are never removed automatically.</p>';
+
+        $html = '<div class="ts-field-block">'
+            . '<div class="ts-field-head"><span class="ts-label">Retention policy</span>'
+            . '<span class="ts-stat">' . (int)$stats['versions'] . ' versions · '
+            . self::esc(self::bytes((int)$stats['bytes'])) . ' of ' . self::esc(self::bytes((int)$stats['bytesLimit']))
+            . ' · ' . (int)$stats['locked'] . ' protected</span></div>'
+            . '<p class="ts-field-help">Automatic cleanup always keeps each template\'s newest backup, including the only '
+            . 'recovery version of a deleted template. Locked versions are never removed automatically.</p>';
         if (isset($settings['warning'])) {
             $html .= '<p class="ts-note ts-note-warn">' . self::esc($settings['warning']) . '</p>';
         }
-        $html .= '<p class="ts-muted">Current history: ' . (int)$stats['versions'] . ' versions, '
-            . self::esc(self::bytes((int)$stats['bytes'])) . ' of ' . self::esc(self::bytes((int)$stats['bytesLimit']))
-            . ' used, ' . (int)$stats['locked'] . ' protected.</p>';
         if ($stats['overLimit']) {
             $html .= '<p class="ts-note ts-note-warn">' . ($settings['mode'] === 'forever'
                 ? 'The history is above the flash safety cap because Keep forever disables automatic cleanup.'
                 : 'Protected and newest recovery versions exceed the flash safety cap. They were kept; review locked backups or choose an explicit cleanup.') . '</p>';
         }
-        $html .= '<form id="ts-backup-settings" class="ts-editor">'
-            . '<label class="ts-label" for="ts-retention-mode">Retention policy</label>'
+        $html .= '<form id="ts-backup-settings" class="ts-editor ts-form">'
+            . '<div class="ts-field-grid">'
+            . '<div class="ts-field-block"><label class="ts-label" for="ts-retention-mode">Policy</label>'
             . '<select class="ts-input" id="ts-retention-mode" name="mode"' . $disabled . '>';
         foreach (['count' => 'By backup count', 'age' => 'By age', 'mixed' => 'Count + age', 'forever' => 'Keep forever'] as $value => $label) {
             $html .= '<option value="' . $value . '"' . ($settings['mode'] === $value ? ' selected' : '') . '>' . $label . '</option>';
         }
-        $html .= '</select><label class="ts-label" for="ts-retention-count">Keep newest N backups per template</label>'
-            . '<input class="ts-input" id="ts-retention-count" name="count" type="number" min="1" max="500" value="' . (int)$settings['count'] . '"' . $disabled . '>'
-            . '<label class="ts-label" for="ts-retention-days">Keep backups newer than this many days</label>'
-            . '<input class="ts-input" id="ts-retention-days" name="days" type="number" min="1" max="3650" value="' . (int)$settings['days'] . '"' . $disabled . '>'
-            . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
+        $html .= '</select></div>'
+            . '<div class="ts-field-block"><label class="ts-label" for="ts-retention-count">Newest N per template</label>'
+            . '<input class="ts-input" id="ts-retention-count" name="count" type="number" min="1" max="500" value="' . (int)$settings['count'] . '"' . $disabled . '></div>'
+            . '<div class="ts-field-block"><label class="ts-label" for="ts-retention-days">Newer than N days</label>'
+            . '<input class="ts-input" id="ts-retention-days" name="days" type="number" min="1" max="3650" value="' . (int)$settings['days'] . '"' . $disabled . '></div>'
+            . '</div>'
+            . '<p class="ts-field-help">Count and age together use an OR rule: keep the newest N backups or any backup '
+            . 'within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever '
+            . 'disables automatic cleanup and can use additional flash space.</p>'
+            . '<div class="ts-form-actions">'
             . '<button class="ts-btn ts-btn-new" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
-            . '</form></section>';
-        $validation = (new \TemplateStudio\Service\ValidationSettingsStore($fs))->get();
-        $html .= '<section class="ts-section"><h2 class="ts-title">Advanced validation</h2>'
-            . '<p class="ts-muted">Checks XML structure, Unraid compatibility and recommended practices. Best Practices are advisory unless changed to block.</p>'
-            . '<form id="ts-validation-settings" class="ts-editor">';
-        foreach (['xmlSyntax' => 'XML Syntax', 'schema' => 'Schema', 'unraidCompatibility' => 'Unraid Compatibility', 'bestPractices' => 'Best Practices'] as $key => $label) {
-            $checked = !empty($validation['layers'][$key]) ? ' checked' : '';
-            $html .= '<label class="ts-label"><input type="checkbox" name="' . $key . '"' . $checked . $disabled . '> ' . $label . '</label>';
-        }
-        $html .= '<label class="ts-label" for="ts-validation-policy">Best Practices policy</label><select class="ts-input" id="ts-validation-policy" name="bestPracticePolicy"' . $disabled . '>'
-            . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
-            . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
-            . '<button class="ts-btn ts-btn-new" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
-        $html .= self::templateSettingsPanel($disabled, $fs);
-        $html .= self::backupLocationPanel($catalog, $backup, $csrf, $disabled, $fs);
-        $html .= self::pluginDataPanel($catalog, $backup, $log, $csrf);
+            . '</div></form></div>';
+
         return $html;
     }
 
@@ -11122,32 +11590,20 @@ final class PageView
     private static function templateSettingsPanel(string $disabled, \TemplateStudio\Fs\FilesystemAdapter $fs): string
     {
         $settings = (new SettingsStore($fs))->get();
-        $html = '<section class="ts-section"><h2 class="ts-title">New template defaults</h2>'
-            . '<p class="ts-muted">Applied when you create a template or add a Path entry. Existing templates are not rewritten.</p>';
+        $html = '<form id="ts-template-settings" class="ts-editor ts-form">';
         if (isset($settings['warning'])) {
             $html .= '<p class="ts-note ts-note-warn">' . self::esc($settings['warning']) . '</p>';
         }
-        $html .= '<form id="ts-template-settings" class="ts-editor">'
+        $html .= '<div class="ts-field-block">'
             . '<label class="ts-label" for="ts-appdata-path">Default appdata path</label>'
-            . '<input class="ts-input" id="ts-appdata-path" name="defaultAppdataPath" type="text" maxlength="200"'
+            . '<input class="ts-input ts-input-mono" id="ts-appdata-path" name="defaultAppdataPath" type="text" maxlength="200"'
             . ' value="' . self::esc($settings['defaultAppdataPath']) . '"' . $disabled . '>'
-            . '<p class="ts-muted">A host path prefix under <code>/mnt/</code>. A new template\'s Appdata entry becomes '
+            . '<p class="ts-field-help">A host path prefix under <code>/mnt/</code>. A new template\'s Appdata entry becomes '
             . '<code>&lt;prefix&gt;/&lt;container name&gt;</code>. This is text placed into the template: the plugin never '
-            . 'reads, creates or checks that directory.</p>'
-            . '<label class="ts-label" for="ts-validation-profile">Validation strictness</label>'
-            . '<select class="ts-input" id="ts-validation-profile" name="validationProfile"' . $disabled . '>';
-        foreach ([
-            'compatibility' => 'Compatibility — tolerant, warnings for unusual values',
-            'strict'        => 'Strict — Template Studio policy, blocks more saves',
-        ] as $value => $label) {
-            $html .= '<option value="' . $value . '"'
-                . ($settings['validationProfile'] === $value ? ' selected' : '') . '>' . self::esc($label) . '</option>';
-        }
-        $html .= '</select>'
-            . '<p class="ts-muted">Applied to every save, field apply and validation request that does not carry an explicit profile. '
-            . 'Strict rules are this plugin\'s policy, not an Unraid requirement.</p>'
-            . '<button class="ts-btn ts-btn-new" type="button" data-action="settings-save"' . $disabled . '>Save defaults</button>'
-            . '</form></section>';
+            . 'reads, creates or checks that directory.</p></div>'
+            . '<div class="ts-form-actions">'
+            . '<button class="ts-btn ts-btn-new" type="button" data-action="settings-save"' . $disabled . '>Save template defaults</button>'
+            . '</div></form>';
         return $html;
     }
 
@@ -11165,34 +11621,39 @@ final class PageView
         $current  = $settings['backupLocation'];
         $stats    = $backup->retentionStats();
 
-        $html = '<section class="ts-section"><h2 class="ts-title">Backup location</h2>'
-            . '<p class="ts-muted">Where backup versions are written. Flash survives a cache-disk failure and needs no array, '
+        $html = '<div class="ts-field-block">'
+            . '<span class="ts-label">Where versions are written</span>'
+            . '<p class="ts-field-help">Flash survives a cache-disk failure and needs no array, '
             . 'but is FAT32 with limited write endurance; appdata has room and endurance but needs the array started.</p>'
-            . '<table class="ts-table ts-summary"><tbody>';
+            . '<table class="ts-table ts-summary ts-location-table"><tbody>';
         foreach (SettingsStore::LOCATIONS as $value => $root) {
-            $html .= '<tr><th scope="row">' . ($value === $current ? '<strong>' . self::esc(ucfirst($value)) . ' (current)</strong>' : self::esc(ucfirst($value))) . '</th>'
+            $currentMark = $value === $current
+                ? ' <span class="ts-badge ts-badge-user">current</span>'
+                : '';
+            $html .= '<tr><th scope="row">' . self::esc(ucfirst($value)) . $currentMark . '</th>'
                 . '<td class="ts-mono ts-wrap">' . self::esc($root) . '</td></tr>';
         }
         $html .= '</tbody></table>'
-            . '<p class="ts-muted">History now: ' . (int)$stats['versions'] . ' version(s), '
+            . '<p class="ts-field-help">History now: ' . (int)$stats['versions'] . ' version(s), '
             . self::esc(self::bytes((int)$stats['bytes'])) . ' in the current location.</p>';
 
-        $html .= '<form id="ts-backup-location" class="ts-editor">'
+        $html .= '<form id="ts-backup-location" class="ts-editor ts-form">'
+            . '<div class="ts-field-block">'
             . '<label class="ts-label" for="ts-backup-location-select">Move history to</label>'
             . '<select class="ts-input" id="ts-backup-location-select" name="location"' . $disabled . '>';
         foreach (SettingsStore::LOCATIONS as $value => $root) {
             $html .= '<option value="' . $value . '"' . ($value === $current ? ' selected' : '') . '>'
                 . self::esc(ucfirst($value)) . ' — ' . self::esc($root) . '</option>';
         }
-        $html .= '</select>'
-            . '<div class="ts-actions">'
+        $html .= '</select></div>'
+            . '<div class="ts-form-actions">'
             . '<button class="ts-btn" type="button" data-action="backup-location-preview"' . $disabled . '>Check this move</button>'
             . '<button class="ts-btn ts-btn-danger" type="button" data-action="backup-location-move"' . $disabled . '>Move history</button>'
             . '</div>'
             . '<div class="ts-validation" data-backup-location-result aria-live="polite"></div>'
-            . '<p class="ts-note">A move copies every backup, re-reads each file to verify it, saves the new location, and only '
-            . 'then removes the old copies. If any step fails, the previous location and all restore points stay as they were.</p>'
-            . '</form></section>';
+            . '<p class="ts-field-help">A move copies every backup, re-reads each file to verify it, saves the new location, '
+            . 'and only then removes the old copies. If any step fails, the previous location and all restore points stay as they were.</p>'
+            . '</form></div>';
 
         return $html;
     }
@@ -11216,10 +11677,10 @@ final class PageView
         $orphans  = (int)$summary['orphanVersions'];
         $live     = (int)$summary['liveVersions'];
 
-        $html = '<section class="ts-section"><h2 class="ts-title">Plugin data</h2>'
-            . '<p class="ts-muted">Uninstalling keeps everything this plugin stored on flash, so a deleted template stays restorable. '
-            . 'That also means these panels come back after a reinstall. Clear them here if the state should not carry over.</p>'
-            . '<table class="ts-table ts-summary"><tbody>'
+        $html = '<p class="ts-field-help">Uninstalling keeps everything this plugin stored on flash, so a deleted template '
+            . 'stays restorable. That also means these panels come back after a reinstall. Clear them here if the state '
+            . 'should not carry over.</p>'
+            . '<table class="ts-table ts-summary ts-data-table"><tbody>'
             . '<tr><th scope="row">Backups of deleted templates</th><td>'
             . (int)$summary['orphanTemplates'] . ' template(s), ' . $orphans . ' version(s), ' . self::esc(self::bytes((int)$summary['orphanBytes']))
             . '</td></tr>'
@@ -11230,14 +11691,14 @@ final class PageView
             . '<tr><th scope="row">Local settings files</th><td>' . (int)$summary['settings'] . '</td></tr>'
             . '</tbody></table>';
 
-        $html .= '<div class="ts-actions">'
+        $html .= '<div class="ts-form-actions">'
             . '<button class="ts-btn ts-btn-danger" type="button" data-action="purge-plugin-data" data-scope="orphans"' . $disabled
             . '>Clear deleted backups, log and settings</button>'
             . '<button class="ts-btn ts-btn-danger" type="button" data-action="purge-plugin-data" data-scope="all"' . $disabled
             . '>Clear all backups, log and settings</button>'
             . '</div>'
-            . '<p class="ts-note">Templates themselves live in dockerMan and are never touched. '
-            . 'Clearing is permanent: a backup that is gone cannot bring a deleted template back.</p></section>';
+            . '<p class="ts-field-help">Templates themselves live in dockerMan and are never touched. '
+            . 'Clearing is permanent: a backup that is gone cannot bring a deleted template back.</p>';
 
         return $html;
     }
@@ -11684,7 +12145,8 @@ final class PageView
             . '<h3 class="ts-dialog-title">Preview · nothing is written</h3>'
             . '<p class="ts-dialog-body ts-preview-status" data-preview-status></p>'
             . '<ul class="ts-preview-issues" data-preview-issues hidden></ul>'
-            . '<pre class="ts-preview-xml" data-preview-xml></pre>'
+            . '<div class="ts-preview-code"><div class="ts-preview-gutter" aria-hidden="true" data-preview-gutter></div>'
+            . '<pre class="ts-preview-xml" data-preview-xml></pre></div>'
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
             . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
@@ -11717,6 +12179,10 @@ final class PageView
      * re-parsed and re-indented by the server, plus the validation result.
      * Lives in the shell (like the field preview) because the source <form>
      * cannot nest a second form.
+     *
+     * The XML is shown with a line-number gutter: a preview is where a finding
+     * like "duplicate-config-name on line 7" is read, and without numbers the
+     * reader has to count lines by hand.
      */
     private static function sourcePreviewDialog(): string
     {
@@ -11725,7 +12191,8 @@ final class PageView
             . '<h3 class="ts-dialog-title">Preview · Source XML</h3>'
             . '<p class="ts-dialog-body ts-preview-status" data-source-preview-status></p>'
             . '<ul class="ts-preview-issues" data-source-preview-issues hidden></ul>'
-            . '<pre class="ts-preview-xml" data-source-preview-xml></pre>'
+            . '<div class="ts-preview-code"><div class="ts-preview-gutter" aria-hidden="true" data-source-preview-gutter></div>'
+            . '<pre class="ts-preview-xml" data-source-preview-xml></pre></div>'
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
             . '</div>'

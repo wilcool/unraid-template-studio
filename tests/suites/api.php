@@ -331,12 +331,12 @@ $page = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup);
 TsTest::ok('list page renders', str_contains($page, 'Template Studio'));
 TsTest::ok('list page carries the CSRF token', str_contains($page, 'data-csrf="csrf-test"'));
 TsTest::ok('list page has the search form', str_contains($page, 'name="search"'));
-// FR-001 asks the list to show category and configuration count. The column
-// was once removed for layout reasons; it is back, with fixed widths, so this
-// asserts the requirement rather than the old shape.
-TsTest::ok('list page shows Category and Configs columns',
-    str_contains($page, 'ts-col-category') && str_contains($page, 'ts-col-configs')
-    && str_contains($page, '>Category</th>') && str_contains($page, '>Configs</th>'));
+// FR-001 asks the list to show the category. The Configs column was shown for
+// a while and then dropped by user request: the count is already in the row
+// summary on the edit page, and in the list it only cost width.
+TsTest::ok('list page shows the Category column and no Configs column',
+    str_contains($page, 'ts-col-category') && str_contains($page, '>Category</th>')
+    && !str_contains($page, 'ts-col-configs') && !str_contains($page, '>Configs</th>'));
 TsTest::ok('list page renders user-template batch controls', str_contains($page, 'data-batch-item')
     && str_contains($page, 'data-action="batch-delete"')
     && str_contains($page, 'data-action="batch-category-add"')

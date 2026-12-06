@@ -97,11 +97,18 @@
   white-space: nowrap;
 }
 
+/* Toolbar selects size to their content, not to a shared 170px track: Origin
+   offers three short options and looked absurdly wide next to Status, which
+   needs room for "Needs attention (any problem)". */
 .ts-filter {
-  flex: 0 1 170px;
-  min-width: 130px;
-  max-width: 220px;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 104px;
+  max-width: 240px;
 }
+
+.ts-filter-status { min-width: 210px; }
+.ts-filter-origin { min-width: 118px; }
 
 .ts-toolbar {
   display: flex;
@@ -388,7 +395,7 @@
   margin: 0;
 }
 
-.ts-table-list { min-width: 1120px; table-layout: fixed; }
+.ts-table-list { min-width: 1040px; table-layout: fixed; }
 
 .ts-table th,
 .ts-table td {
@@ -439,14 +446,15 @@
 
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
-   very long repository string truncates instead of stretching its column. */
-.ts-col-template { width: 200px; }
+   very long repository string truncates instead of stretching its column.
+   The sum leaves a flexible remainder for Template, so the table fits the
+   panel instead of overflowing and pushing Actions out of view. */
+.ts-col-template { width: 190px; }
 .ts-col-repository { width: 210px; }
-.ts-col-category { width: 150px; }
-.ts-col-configs { width: 70px; }
-.ts-col-origin { width: 80px; }
-.ts-col-status { width: 90px; }
-.ts-col-modified { width: 105px; }
+.ts-col-category { width: 190px; }
+.ts-col-origin { width: 78px; }
+.ts-col-status { width: 86px; }
+.ts-col-modified { width: 104px; }
 
 .ts-badge {
   display: inline-block;
@@ -495,6 +503,124 @@
 .ts-flash-warn { color: #b7791f; font-weight: 600; }
 
 .ts-title { margin: 2px 0 4px; font-size: 19px; letter-spacing: -.01em; }
+
+/* Settings: four titled groups instead of a flat column of sections.
+   Each group is a card with its own header, so a page of eight similar form
+   rows reads as four decisions rather than one long form. */
+.ts-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 820px;
+  margin-top: 12px;
+}
+
+.ts-settings-group {
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .035);
+  overflow: hidden;
+}
+
+.ts-settings-head {
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(128, 128, 128, .2);
+  background: rgba(128, 128, 128, .06);
+}
+
+.ts-settings-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.005em;
+}
+
+.ts-settings-purpose {
+  margin: 2px 0 0;
+  font-size: 12px;
+  opacity: .7;
+}
+
+.ts-settings-body { padding: 14px 16px; }
+
+/* A destructive group is marked at the edge rather than by shouting: the
+   heading stays legible, the consequence lives in the help text. */
+.ts-settings-group-danger { border-color: rgba(192, 57, 43, .35); }
+.ts-settings-group-danger .ts-settings-head { background: rgba(192, 57, 43, .07); }
+.ts-settings-group-danger .ts-settings-title { color: #c0392b; }
+
+.ts-form { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+
+.ts-field-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+/* Inside a field block the stack is vertical, so a flex-basis would size the
+   control's *height*: `flex: 1 1 320px` from .ts-input stretched every select
+   into a 320px-tall box. Height comes from the control, width from the row. */
+.ts-field-block .ts-input,
+.ts-field-block select {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 520px;
+  height: 30px;
+}
+
+.ts-field-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ts-stat { font-size: 12px; opacity: .65; margin-left: auto; }
+
+.ts-field-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: .68;
+}
+
+.ts-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+/* Retention uses three short fields side by side; they are too small to be
+   worth a full row each, and stacking them hid how they interact. */
+.ts-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.ts-input-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* A checkbox with a name and a one-line reason. The default label stacked the
+   box, a word and inline markup into one undifferentiated line. */
+.ts-check-list { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+
+.ts-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(128, 128, 128, .2);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ts-check:hover { background: rgba(128, 128, 128, .07); }
+.ts-check input { margin: 2px 0 0; flex: 0 0 auto; }
+.ts-check-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ts-check-label { font-weight: 500; }
+.ts-check-hint { font-size: 12px; opacity: .68; line-height: 1.45; }
+
+.ts-location-table { max-width: none; }
+.ts-location-table th { width: 150px; }
+.ts-data-table th { width: 220px; }
 
 /* Collapsible panel used on the New template page to separate the two import
    shortcuts from the Source XML editor. A bordered box with a clear heading
@@ -584,6 +710,13 @@
   min-height: 240px;
 }
 
+/* Focus is shown on the frame. The textarea inside is transparent, so it must
+   never paint a ring of its own (see .ts-code-input:focus). */
+.ts-code:focus-within {
+  border-color: rgba(47, 127, 209, .7);
+  box-shadow: 0 0 0 2px rgba(47, 127, 209, .25);
+}
+
 .ts-code-gutter {
   flex: 0 0 auto;
   min-width: 46px;
@@ -631,6 +764,14 @@
   border: 0;
   border-radius: 0;
   background: transparent;
+  /* Unraid's own rule paints a focused textarea with the theme's focus colour.
+     It is more specific than a bare class selector, so the transparent
+     background above was dropped the moment the editor got focus and the
+     textarea's solid fill hid the painted text behind it — the editor looked
+     empty exactly while being edited. Re-asserting transparency, with the
+     extra specificity to win, keeps the painted layer visible. */
+  background-color: transparent !important;
+  box-shadow: none;
   color: transparent;
   caret-color: currentColor;
   min-height: 240px;
@@ -638,6 +779,15 @@
   overflow: auto;
   white-space: pre;
   overflow-wrap: normal;
+}
+
+/* The focus ring belongs to the frame, not to the transparent textarea, or the
+   theme's outline would draw a second box inside the code frame. */
+.ts-code-input:focus,
+.ts-code-input:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background-color: transparent !important;
 }
 
 .ts-code-input::selection {
@@ -1003,20 +1153,57 @@
   display: none;
 }
 
-.ts-preview-xml {
-  margin: 0;
+/* Numbered preview: the gutter and the XML share one scroll box, so the
+   numbers cannot drift out of step with the lines they label. */
+.ts-preview-code {
+  display: flex;
+  align-items: stretch;
   flex: 1 1 auto;
   min-height: 140px;
   overflow: auto;
+  border: 1px solid rgba(128, 128, 128, .25);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .1);
+}
+
+.ts-preview-gutter {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  opacity: .45;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .22);
+}
+
+.ts-preview-xml {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
-  background: rgba(128, 128, 128, .1);
-  border: 1px solid rgba(128, 128, 128, .25);
-  border-radius: 5px;
+  background: none;
+  border: 0;
+  border-radius: 0;
   padding: 10px;
+}
+
+.ts-preview-line {
+  display: block;
+  min-height: 1.5em;
+}
+
+.ts-preview-line.is-target {
+  background: rgba(47, 127, 209, .18);
+  box-shadow: inset 2px 0 0 #2f7fd1;
 }
 
 .ts-diff-line {
