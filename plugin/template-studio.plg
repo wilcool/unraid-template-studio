@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.06.170221">
+<!ENTITY version    "2026.12.06.173415">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,69 +15,9 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.06.170221
-Added — Community Applications submission metadata
-- `plugins/template-studio.xml` — the CA plugin wrapper (name, author,
-  overview, `PluginURL`, support, project, read-me, category, `MinVer`, icon,
-  license). Every value points at this repository; no placeholder link is left.
-- `ca_profile.xml` — the repository profile CA requires before a submission
-  can be finalized, with a non-empty `&lt;Profile&gt;`, the same icon and the
-  canonical web page.
-- `tests/suites/community_apps.php` — 37 assertions that mirror the CA
-  Validate/Scan rules: both files parse, the profile and overview are
-  reviewable, the icon URL resolves to a committed PNG, `PluginURL`, `MinVer`,
-  `Support` and `Project` are byte-identical to the `.plg`, the version in
-  `plugin/VERSION` matches the manifest and appears in this file, and none of
-  the CA starter placeholders survive. `php tests/run.php community_apps` runs
-  that suite alone.
-- CI runs the suite in the PHP 8.2/8.3/8.4 matrix, so a metadata drift fails
-  the build instead of the submission.
-
-Build — the `.plg` changelog is generated, not written
-- `plugin/make-plg.sh` reads `&lt;CHANGES&gt;` from `CHANGELOG.md`. It extracts the
-  one section matching `plugin/VERSION` and nothing else: `[Unreleased]` never
-  ships, history never ships, and a missing, empty or misnamed section stops the
-  build with the list of sections that do exist. XML metacharacters in the
-  changelog are escaped, so a sentence that mentions `&lt;FILE Name="..."&gt;` can no
-  longer break the manifest.
-- Local builds still work. A `VERSION=` override with no CHANGELOG section
-  borrows `[Unreleased]`, so a throwaway build no longer needs a changelog entry
-  of its own, while a release build must match a section exactly.
-- The `.plg` is written to a temp file and renamed after it parses as XML, so
-  a failed build can never leave a half-written manifest where `plugin install`
-  would pick it up.
-
-CI — one release pipeline, tested like code
-- `.github/scripts/date_release.py` plans the release: it parses
-  `origin/main..origin/develop`, separates release-producing commits from
-  docs/test/build/ci/chore/style, archives `[Unreleased]` under the new date
-  version, regenerates the `.plg`, and refuses to publish a version that is not
-  strictly newer than `plugin/VERSION` or a day that already has a tag or
-  Release. `--dry-run` prints the plan and writes nothing.
-- Empty-body commits are no longer invisible. `git()` stripped whitespace,
-  and Python counts `\x1f`/`\x1e` as whitespace, so the record separators were
-  deleted and every commit without a body disappeared from the range - the
-  automation would have found "nothing to publish" on almost every run.
-- `GITHUB_OUTPUT` uses the block form for multi-line values; the one-line
-  `key=value` form made the runner reject the file, taking the PR body with it.
-- `.github/workflows/daily-release.yml` gains a `dry_run` input, refreshes an
-  existing automation PR instead of duplicating it, and pushes with
-  `--force-with-lease` so it cannot overwrite commits it did not create.
-- `.github/workflows/publish-release.yml` only publishes when
-  `plugin/VERSION` actually changed in the push. A docs-only sync that touches
-  `CHANGELOG.md` is no longer mistaken for a release, and the CHANGELOG section,
-  the `.plg` version and its `&lt;CHANGES&gt;` block are validated before a tag exists.
-- `tests/release/test_release_automation.py` - 44 tests over commit parsing,
-  CHANGELOG-to-`.plg` extraction, and `prepare` in throwaway git repositories
-  with a bare `origin`: release, sync, postponed, duplicate tag, duplicate
-  section and dry-run. They also check that every `steps.&lt;id&gt;.outputs` and
-  `inputs.&lt;name&gt;` a workflow uses is actually declared, since a typo there
-  resolves to an empty string instead of an error. CI runs them in a
-  `release automation` job.
-
+### 2026.12.06.173415
 Fixed
-- docs: document that the GitHub App has to be installed, not just created
-- ci: merge an already-clean release PR instead of failing the run
+- release: commit the release on develop so both branches stay in step
 </CHANGES>
 
 <!--
