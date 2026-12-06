@@ -145,7 +145,18 @@ jobs:
 
           # Auto-merge waits for the required checks; a red CI leaves the PR
           # open, it never bypasses them.
-          if ! gh pr merge "$PR_URL" --auto --merge; then
+          #
+          # GitHub refuses `--auto` when the PR is already mergeable: it answers
+          # "Pull request is in clean status" and exits non-zero. That is not a
+          # failure - it means every gate has already passed - so it is handled
+          # explicitly. Requiring the auto-merge call to succeed used to turn a
+          # perfectly mergeable PR into a red run with no PR merged.
+          if gh pr merge "$PR_URL" --auto --merge; then
+            echo "auto-merge enabled; checks gate the merge"
+          elif gh pr merge "$PR_URL" --merge; then
+            # Already clean: merge now, through the same rule set.
+            echo "PR was already mergeable; merged directly"
+          else
             echo "::error::Could not enable auto-merge on $PR_URL."
             echo "::error::Check repository settings: 'Allow auto-merge' must be on, and the main ruleset must list the CI checks as required."
             exit 1

@@ -143,10 +143,19 @@ changelog entry for it. A release cannot slip through that path:
 These are repository settings, not code. None of them can be applied by a
 workflow run:
 
-1. **GitHub App** `unraid-template-studio-release-bot`: install it on the
-   `wilcool` account, grant it `unraid-template-studio` only, permissions
-   `Contents: read and write`, `Pull requests: read and write`,
-   `Metadata: read-only`, then generate a private key.
+1. **GitHub App** `unraid-template-studio-release-bot`: create it, set
+   permissions `Contents: read and write`, `Pull requests: read and write`,
+   `Metadata: read-only`, generate a private key - and then **install it on the
+   repository**. Creating the App and storing its credentials is not enough:
+   without an installation, `actions/create-github-app-token` fails at the very
+   first step with
+
+   ```
+   Not Found - /rest/apps/apps#get-a-repository-installation-for-the-authenticated-app
+   ```
+
+   The two settings are separate screens and the failure does not say which one
+   is missing, so check the installation first when the token step goes red.
 2. **Actions secrets**: `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`. Paste
    the key as-is; never put it in the repository, an issue or a chat.
 3. **Allow auto-merge** in *Settings → General → Pull Requests*.
