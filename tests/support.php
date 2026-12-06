@@ -65,14 +65,68 @@ final class TsTest
         echo "  SKIP  " . $label . "\n";
     }
 
+    /*
+     * Fixtures on disk carry a `.xml.fixture` suffix, not `.xml`.
+     *
+     * The Community Apps submission scan walks every *.xml file in the
+     * repository and treats it as a Docker template, so a fixture stored as
+     * `malformed-unclosed.xml` is reported to CA as a broken app and
+     * `plex.xml` as a duplicate of binhex's Plex. The suffix keeps the corpus
+     * byte-identical while making it invisible to that scan.
+     *
+     * Callers keep using the logical name (`path-only.xml`) so assertions and
+     * failure messages read the same as before.
+     */
+    public const FIXTURE_SUFFIX = '.fixture';
+
     public static function fixture(string $name): string
     {
-        return self::root() . '/tests/fixtures/xml/' . $name;
+        return self::resolveFixture(self::root() . '/tests/fixtures/xml/' . $name);
     }
 
     public static function realWorld(string $name): string
     {
-        return self::root() . '/tests/fixtures/xml/real-world/' . $name;
+        // Accept both `plex.xml` and `real-world/plex.xml`.
+        $path = str_contains($name, '/')
+            ? self::root() . '/tests/fixtures/xml/' . $name
+            : self::root() . '/tests/fixtures/xml/real-world/' . $name;
+
+        return self::resolveFixture($path);
+    }
+
+    private static function resolveFixture(string $path): string
+    {
+        if (!is_file($path) && is_file($path . self::FIXTURE_SUFFIX)) {
+            return $path . self::FIXTURE_SUFFIX;
+        }
+
+        return $path;
+    }
+
+    /**
+     * Every fixture as logical filename => on-disk path.
+     *
+     * Iterates the corpus in sorted order so a failing run names the same file
+     * on every machine, and keys by the logical name so tests can index into
+     * the result with `$byName['plex.xml']`.
+     *
+     * @return array<string, string>
+     */
+    public static function corpus(): array
+    {
+        $suffix = '/*.xml' . self::FIXTURE_SUFFIX;
+        $files  = array_merge(
+            glob(self::root() . '/tests/fixtures/xml' . $suffix) ?: [],
+            glob(self::root() . '/tests/fixtures/xml/real-world' . $suffix) ?: []
+        );
+        sort($files);
+
+        $corpus = [];
+        foreach ($files as $file) {
+            $corpus[basename($file, self::FIXTURE_SUFFIX)] = $file;
+        }
+
+        return $corpus;
     }
 
     /** Isolated writable directory, removed by cleanup(). */

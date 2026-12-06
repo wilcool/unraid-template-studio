@@ -12,26 +12,26 @@ use TemplateStudio\Domain\TemplateValidator;
 $parser    = new TemplateParser();
 $validator = new TemplateValidator();
 
-$corpus = array_merge(
-    glob(TsTest::root() . '/tests/fixtures/xml/*.xml') ?: [],
-    glob(TsTest::root() . '/tests/fixtures/xml/real-world/*.xml') ?: []
-);
+// Logical filename => path. Fixtures are stored as `*.xml.fixture` so the CA
+// submission scan does not read them as Docker templates; see TsTest::corpus().
+$corpus = TsTest::corpus();
 
 TsTest::section('parser: corpus');
 
 $parseable = [];
-foreach ($corpus as $file) {
-    $name = basename($file);
+foreach ($corpus as $name => $file) {
     if (str_contains($name, 'malformed')) {
         TsTest::throwsCode(
             $name . ' rejected as VALIDATION_FAILED',
             'VALIDATION_FAILED',
-            fn() => $parser->parseFile($file)
+            fn() => $parser->parseFile($file, $name)
         );
         continue;
     }
     try {
-        $doc = $parser->parseFile($file);
+        // Pass the logical name: the fixture on disk is `*.xml.fixture`, but
+        // the document (and its model) should carry the template's real name.
+        $doc = $parser->parseFile($file, $name);
         $parseable[$name] = $doc;
         TsTest::ok($name . ' parses', true);
     } catch (\Throwable $e) {

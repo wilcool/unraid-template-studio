@@ -5,6 +5,33 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+### Fixed — Community Applications scan findings
+- **Test fixtures no longer register as Docker apps.** CA scans the repository
+  recursively and treats every `*.xml` as a submittable app, so the 16-file
+  corpus in `tests/fixtures/xml/` was reported as 10 unpullable `example/…`
+  images, 3 `template_parse_failed` (the deliberately broken `malformed`/`xxe`
+  inputs), 2 duplicate Docker apps (`airtrail-db` on `postgres:16-alpine`,
+  `plex` on `ghcr.io/binhex/arch-plex`) and 1 `not_unraid_application`
+  (`empty-template`, whose empty `Name`/`Repository` is the point of the test).
+  All fixtures are now stored as `*.xml.fixture`: byte-identical, invisible to
+  the scan, still addressed by logical name through `TsTest::fixture()` and
+  `TsTest::corpus()`. Expected scan result is now 1 plugin, 0 Docker apps.
+- **Repository icon follows the CA starter layout.** `ca_profile.xml` pointed
+  `<Icon>` at the plugin's installed PNG, which the scan flags as not matching
+  the starter layout. Added `icon.svg` at the repository root — a vector redraw
+  of the same mark, geometry measured from the shipped PNG — and pointed the
+  profile at it. `plugins/template-studio.xml` keeps the PNG, because that is
+  the image Unraid renders in the Plugins row, so both surfaces still agree.
+
+### Added
+- **`community_apps` guard against stray XML.** The suite now fails if any
+  `*.xml` exists outside `ca_profile.xml` and `plugins/*.xml`, and asserts the
+  fixture corpus is still present under its `.xml.fixture` names — the failure
+  mode above cannot silently return.
+- **`docs/COMMUNITY_APPS.md` §1a** maps each of the 14 findings to its cause and
+  records the rule (CA has no include-list) so the next XML file is added
+  deliberately.
+
 ## [2026.12.06.173415]
 ### Fixed
 - **release:** commit the release on develop so both branches stay in step

@@ -16,7 +16,14 @@ What you can do with it:
 
 Unknown XML nodes, attributes and comments are preserved, every modifying operation is recoverable from a backup, and unmounting the plugin keeps your templates and backups on the flash drive.</Profile>
 
-  <Icon>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png</Icon>
+  <!--
+    Repository icon. CA's starter layout expects the repository icon at the
+    repository root as icon.svg, and the scan flags a profile icon that does
+    not follow it. The plugin's own listing in plugins/template-studio.xml
+    keeps using the PNG the plugin installs, because that is what Unraid shows
+    in the Plugins row.
+  -->
+  <Icon>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/icon.svg</Icon>
 
   <WebPage>https://github.com/wilcool/unraid-template-studio</WebPage>
 </CommunityApplications>

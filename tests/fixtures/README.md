@@ -5,6 +5,25 @@ Per `docs/XML_SPEC.md` §9: no real credentials, tokens or private registry
 credentials. All files are synthetic except `real-world/`, which is copied
 verbatim from public template repositories and contains no secrets.
 
+## Why every file ends in `.xml.fixture`
+
+CA's submission scan walks the repository recursively and treats **every**
+`*.xml` as a submittable app — there is no include-list. Stored as plain `.xml`,
+this corpus produced 14 findings on a repository with no actual defect:
+
+| Stored as | CA reported |
+| --- | --- |
+| `clean-multi-config.xml`, `path-only.xml`, … (10 files) | Docker apps with unpullable `example/…:latest` images |
+| `malformed-unclosed.xml`, `xxe-probe.xml`, `xxe-network-probe.xml` | `template_parse_failed` |
+| `real-world/airtrail-db.xml`, `real-world/plex.xml` | duplicate Docker apps (`postgres:16-alpine`, `ghcr.io/binhex/arch-plex`) |
+| `empty-template.xml` | `not_unraid_application` |
+
+Renaming to `*.xml.fixture` keeps every byte — so the parser, serializer and XXE
+coverage is untouched — while making the files invisible to that scan. Tests
+address them by logical name: `TsTest::fixture('path-only.xml')` resolves to
+`path-only.xml.fixture` on disk, and `TsTest::corpus()` returns
+`logical name => path`. See `docs/COMMUNITY_APPS.md` §1a.
+
 ## Synthetic fixtures
 
 | File | Purpose |
