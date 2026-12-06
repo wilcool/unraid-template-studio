@@ -5,6 +5,7 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+## [2026.12.06.170030]
 ### Added — Community Applications submission metadata
 - **`plugins/template-studio.xml`** — the CA plugin wrapper (name, author,
   overview, `PluginURL`, support, project, read-me, category, `MinVer`, icon,
@@ -63,6 +64,9 @@ All notable changes are documented here. Versions are the build time in
   `inputs.<name>` a workflow uses is actually declared, since a typo there
   resolves to an empty string instead of an error. CI runs them in a
   `release automation` job.
+
+### Fixed
+- **docs:** document that the GitHub App has to be installed, not just created
 
 ## [2026.12.06.142629]
 
