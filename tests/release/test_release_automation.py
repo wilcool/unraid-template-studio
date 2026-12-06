@@ -657,14 +657,10 @@ class PrepareTests(SandboxTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "true")
-        self.assertTrue(output["branch"].startswith("automation/sync-"))
+        self.assertEqual(output["branch"], "automation/sync")
         self.assertEqual(self.sandbox.version_on_disk(), BASE_VERSION)
         self.assertNotIn(
             f"## [{RELEASE_VERSION}]", self.sandbox.changelog_on_disk()
-        )
-        self.assertIn(
-            RELEASE_DAY.replace(".", "-"),
-            output["branch"],
         )
         self.assertIn(
             "docs",
@@ -672,6 +668,100 @@ class PrepareTests(SandboxTestCase):
                 line for line in result.stdout.splitlines()
             ),
         )
+
+    def test_unreleased_notes_are_archived_once_not_twice(self):
+        """develop's [Unreleased] and the parsed commits describe the same work.
+
+        Without a back-sync develop's [Unreleased] is never emptied, so it is
+        still full of the notes for the commits being released. Concatenating
+        both would print every change twice in one section.
+        """
+
+        self.sandbox.commit("feat: add the shared thing")
+
+        result, _ = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        changelog = self.sandbox.changelog_on_disk()
+        section = changelog.split(f"## [{RELEASE_VERSION}]", 1)[1].split(
+            "## [", 1
+        )[0]
+
+        self.assertEqual(
+            section.count("- Queued change from the unreleased section"),
+            1,
+            section,
+        )
+        self.assertEqual(section.count("### Added"), 1, section)
+        # The bullet the commits contributed is still there.
+        self.assertIn("- add the shared thing", section)
+
+    def test_release_branch_is_develop_plus_one_commit(self):
+        """develop owns the version, so main takes it by a full merge.
+
+        The branch must be a single release commit on top of develop - no merge
+        commit, no file excluded - which is what lets `develop -> main` be a
+        plain full merge instead of a partial one.
+        """
+
+        self.sandbox.commit("feat: add the shared thing")
+
+        result, _ = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        parents = self.sandbox.git(
+            "rev-list", "--parents", "-1", "automation/release"
+        ).split()
+
+        # One parent: a plain commit, not a merge of main into develop.
+        self.assertEqual(len(parents), 2, parents)
+
+        self.assertEqual(
+            self.sandbox.git(
+                "rev-list", "--count", "origin/develop..automation/release"
+            ).strip(),
+            "1",
+        )
+
+        subject = self.sandbox.git(
+            "log", "-1", "--format=%s", "automation/release"
+        ).strip()
+
+        self.assertEqual(subject, f"chore(release): {RELEASE_VERSION}")
+
+        # develop itself is untouched: the release is only proposed. The
+        # worktree is on the automation branch, so check the branch directly.
+        self.assertEqual(
+            self.sandbox.git("show", "origin/develop:plugin/VERSION").strip(),
+            BASE_VERSION,
+        )
+
+    def test_merging_the_branch_into_main_takes_develops_version(self):
+        """A full merge must move main's VERSION forward, not skip it."""
+
+        self.sandbox.commit("feat: add the shared thing")
+
+        result, _ = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        self.sandbox.git("checkout", "-q", "main")
+        self.sandbox.git("merge", "--no-ff", "--no-edit", "automation/release")
+
+        self.assertEqual(
+            (self.sandbox.root / "plugin/VERSION").read_text(
+                encoding="utf-8"
+            ).strip(),
+            RELEASE_VERSION,
+        )
+
+        changelog = self.sandbox.changelog_on_disk()
+        self.assertIn(f"## [{RELEASE_VERSION}]", changelog)
+        self.assertIn("- add the shared thing", changelog)
+
+        self.sandbox.git("checkout", "-q", "develop")
 
     def test_release_updates_version_changelog_and_plg(self):
         self.sandbox.commit("feat: add the shared thing")
@@ -682,7 +772,7 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(output["create_pr"], "true")
         self.assertEqual(output["version"], RELEASE_VERSION)
         self.assertEqual(output["tag"], "v" + RELEASE_VERSION)
-        self.assertTrue(output["branch"].startswith("automation/release-"))
+        self.assertEqual(output["branch"], "automation/release")
 
         self.assertIn(output["branch"], self.sandbox.branches())
         self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
@@ -726,30 +816,54 @@ class PrepareTests(SandboxTestCase):
         self.assertIn("\n", output["body"])
         self.assertIn("Required CI checks must pass", output["body"])
 
-    def test_release_is_postponed_for_the_same_version(self):
+    def test_an_equal_version_is_allowed_because_the_tag_is_the_key(self):
+        """Idempotency is the tag, not the value already in VERSION.
+
+        develop's VERSION is stale without a back-sync, so it can legitimately
+        equal the build time being stamped. What must not happen twice is the
+        tag; that is checked against origin, not against VERSION.
+        """
+
         self.sandbox.write("plugin/VERSION", RELEASE_VERSION + "\n")
         self.sandbox.git("commit", "-am", "chore: pin the version")
         self.sandbox.git("push", "origin", "develop")
-        self.sandbox.commit("feat: an unpublishable instant")
+        self.sandbox.commit("feat: first publish of this instant")
 
         result, output = self.sandbox.prepare()
 
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(output["create_pr"], "false")
-        self.assertIn("Release postponed", output["reason"])
-        self.assertIn("strictly newer", output["reason"])
-        self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output["create_pr"], "true")
+        self.assertEqual(output["tag"], f"v{RELEASE_VERSION}")
 
-    def test_release_refused_for_future_version(self):
+        # The same instant again is refused by the tag check, not by VERSION.
+        self.sandbox.git("tag", f"v{RELEASE_VERSION}", "main")
+        self.sandbox.git("push", "origin", f"v{RELEASE_VERSION}")
+        self.sandbox.commit("feat: second publish of the same instant")
+
+        again, output = self.sandbox.prepare()
+
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual(output["create_pr"], "false")
+        self.assertIn("already exists", output["reason"])
+
+    def test_a_future_version_fails_instead_of_postponing_forever(self):
+        """Silently postponing every run is the failure mode to avoid.
+
+        A hand-written future VERSION used to make the job report "postponed"
+        day after day with no release and no error. Failing names the problem
+        while it is still a one-line fix.
+        """
+
         self.sandbox.write("plugin/VERSION", "2999.01.01.000000\n")
         self.sandbox.git("commit", "-am", "chore: pin a future version")
         self.sandbox.git("push", "origin", "develop")
         self.sandbox.commit("feat: blocked by the future version")
 
-        _, output = self.sandbox.prepare()
+        result, _ = self.sandbox.prepare()
 
-        self.assertEqual(output["create_pr"], "false")
-        self.assertIn("Release postponed", output["reason"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("in the future", result.stderr)
+        self.assertIn("2999.01.01.000000", result.stderr)
 
     def test_legacy_date_only_version_is_upgraded_not_trusted(self):
         """2026.12.06 must count as older than 2026.12.06.143000."""
@@ -766,17 +880,36 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(output["create_pr"], "true")
         self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
 
-    def test_a_tag_from_earlier_today_blocks_a_second_release(self):
+    def test_a_second_release_on_the_same_day_is_allowed(self):
+        """There is no once-a-day cap: only the build time has to be newer."""
+
         self.sandbox.git("tag", f"v{RELEASE_DAY}.030000", "main")
         self.sandbox.git("push", "origin", f"v{RELEASE_DAY}.030000")
-        self.sandbox.commit("feat: already released today")
+        self.sandbox.commit("feat: ship again the same day")
+
+        result, output = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output["create_pr"], "true")
+        self.assertEqual(output["version"], RELEASE_VERSION)
+        self.assertEqual(output["tag"], f"v{RELEASE_VERSION}")
+        self.assertNotIn("already shipped", output.get("reason", ""))
+
+    def test_a_second_release_needs_a_version_newer_than_the_latest_tag(self):
+        """develop's VERSION is stale without a back-sync, the tag is not."""
+
+        # main already published a build that is newer than what develop has,
+        # so develop's own VERSION cannot be used as the high-water mark.
+        self.sandbox.git("tag", f"v2999.01.01.000000", "main")
+        self.sandbox.git("push", "origin", "v2999.01.01.000000")
+        self.sandbox.commit("feat: blocked by the published tag")
 
         result, output = self.sandbox.prepare()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "false")
-        self.assertIn("already shipped as", output["reason"])
-        self.assertIn(f"v{RELEASE_DAY}.030000", output["reason"])
+        self.assertIn("Release postponed", output["reason"])
+        self.assertIn("v2999.01.01.000000", output["reason"])
 
     def test_a_foreign_tag_with_the_same_prefix_does_not_block(self):
         """v2026.12.06-hotfix is not a release of 2026.12.06."""
@@ -818,7 +951,7 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "false")
         self.assertEqual(output["dry_run"], "true")
-        self.assertIn("would create branch", result.stdout)
+        self.assertIn("would create automation/release", result.stdout)
 
         self.assertEqual(self.sandbox.version_on_disk(), before_version)
         self.assertEqual(self.sandbox.changelog_on_disk(), before_changelog)

@@ -4,10 +4,11 @@ name: Publish Date-based Release
 # first thing this workflow does is prove that plugin/VERSION actually moved:
 # only a push that changes the date version publishes a tag and a Release.
 #
-# Publish = create vYYYY.MM.DD.HHMMSS, publish the CHANGELOG section as Release
-# notes, then open a main -> develop back-sync PR that is merged through the
-# normal PR and CI path. The tag is the idempotency key: an existing tag or
-# Release is never overwritten.
+# Publish = create vYYYY.MM.DD.HHMMSS and publish the CHANGELOG section as
+# Release notes. There is no main -> develop back-sync and none is needed:
+# develop owns the version and advances it in the release commit, so develop is
+# never behind main. The tag is the idempotency key: an existing tag or Release
+# is never overwritten.
 
 on:
   push:
@@ -35,7 +36,6 @@ jobs:
 
     permissions:
       contents: write
-      pull-requests: write
 
     steps:
       - name: Create GitHub App token
@@ -52,13 +52,13 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      - name: Fetch develop
+      - name: Configure Git
         run: |
           set -euo pipefail
           git config user.name "template-studio-release[bot]"
           git config user.email \
             "template-studio-release[bot]@users.noreply.github.com"
-          git fetch origin develop --tags
+          git fetch origin --tags
 
       # A docs-only sync PR also touches CHANGELOG.md sometimes, so reacting to
       # the path filter alone would publish the same version twice. Comparing
@@ -158,53 +158,6 @@ jobs:
           gh release create "$TAG" \
             --title "$VERSION" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
-
-      - name: Back-sync main into develop
-        if: steps.gate.outputs.release == 'true'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          TAG: ${{ steps.gate.outputs.tag }}
-        run: |
-          set -euo pipefail
-
-          if [ "$(git rev-list --count origin/develop..origin/main)" = "0" ]; then
-            echo "::notice::develop already contains main; no back-sync PR needed"
-            exit 0
-          fi
-
-          PR_URL=$(gh pr list \
-            --base develop \
-            --head main \
-            --state open \
-            --json url \
-            --jq '.[0].url // empty')
-
-          BODY=$(printf '%s\n' \
-            "Synchronise the released version back into develop." \
-            "" \
-            "- \`plugin/VERSION\` ($TAG)" \
-            "- \`CHANGELOG.md\`" \
-            "- \`plugin/template-studio.plg\`" \
-            "" \
-            "Required CI checks must pass before this merge; nothing here bypasses them.")
-
-          if [ -z "$PR_URL" ]; then
-            PR_URL=$(gh pr create \
-              --base develop \
-              --head main \
-              --title "chore(sync): back-sync $TAG into develop" \
-              --body "$BODY")
-          else
-            gh pr edit "$PR_URL" \
-              --title "chore(sync): back-sync $TAG into develop" \
-              --body "$BODY"
-          fi
-
-          if ! gh pr merge "$PR_URL" --auto --merge; then
-            echo "::error::Could not enable auto-merge on the back-sync PR $PR_URL."
-            echo "::error::If it conflicts, resolve it by hand: develop must absorb the released VERSION, CHANGELOG and .plg."
-            exit 1
-          fi
 
       - name: Skipped, not a release push
         if: steps.gate.outputs.release != 'true'

@@ -8,7 +8,17 @@ name: Daily Develop Release PR
 #     rebuilds the .plg;
 #   - only docs/test/build/ci/chore/style commits -> open a plain sync PR that
 #     changes no version, no CHANGELOG and no .plg;
-#   - nothing pending, or today's release already exists -> do nothing.
+#   - nothing pending, or that same PR is already up to date -> do nothing.
+#
+# There is no once-a-day cap: several releases may ship on one day, each with
+# its own build time. The automation branch has a fixed name, so a rerun
+# refreshes the pending PR instead of opening a competing one.
+#
+# develop owns the version: the release branch is develop plus one commit, and
+# the PR into main is a full merge of it, so nothing is excluded. No file is
+# special-cased and no main -> develop back-sync is needed - develop's VERSION
+# advances with each release, so the two branches never drift apart.
+#
 # The job never merges by bypassing checks: it only enables auto-merge, so the
 # required CI checks still gate the merge.
 
@@ -87,11 +97,23 @@ jobs:
           BRANCH: ${{ steps.prepare.outputs.branch }}
         run: |
           set -euo pipefail
-          # Track the branch so --force-with-lease can tell "the branch we
-          # created" from "someone else moved it".
-          git fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" \
-            || echo "note: $BRANCH does not exist yet"
-          git push --force-with-lease origin "HEAD:refs/heads/$BRANCH"
+
+          # The branch is regenerated from main+develop on every run, so
+          # overwriting it is intended. Pin the lease to the exact commit read
+          # just now: that only closes the race between this read and the push.
+          # It does not, and cannot, protect against divergence that existed
+          # before the read - which is why this branch is automation-owned.
+          if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" \
+              >/dev/null 2>&1; then
+            EXPECTED="$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
+          else
+            EXPECTED=""
+            echo "note: $BRANCH does not exist yet; creating it"
+          fi
+
+          git push \
+            --force-with-lease="refs/heads/$BRANCH:$EXPECTED" \
+            origin "HEAD:refs/heads/$BRANCH"
 
       - name: Create or update Pull Request
         if: steps.prepare.outputs.create_pr == 'true'

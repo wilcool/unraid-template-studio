@@ -5,9 +5,9 @@ Template Studio releases are cut by GitHub Actions, not by hand. A release is
 `YYYY.MM.DD.HHMMSS` - and never SemVer.
 
 ```
-develop ──daily job──▶ automation/release-YYYY-MM-DD ──PR──▶ main ──▶ vYYYY.MM.DD.HHMMSS
-   ▲                                                          │
-   └───────────── back-sync PR (main → develop) ◀──────────────┘
+develop ──daily job──▶ automation/release (develop + 1 release commit) ──full merge──▶ main ──▶ vYYYY.MM.DD.HHMMSS
+   ▲                                                                                     │
+   └──────────────── normal merge when develop next needs main ──────────────────────────┘
 ```
 
 ## Version rules
@@ -18,8 +18,9 @@ develop ──daily job──▶ automation/release-YYYY-MM-DD ──PR──▶
 | Tag | `vYYYY.MM.DD.HHMMSS` |
 | Release title | `YYYY.MM.DD.HHMMSS` |
 | Timezone | `Asia/Shanghai` (`date_release.py` reads it, never UTC) |
-| One per day | any `v<date>*` tag on `origin` blocks a second release that day |
-| Monotonic | the new version must be **strictly greater** than `plugin/VERSION` |
+| Releases per day | **unlimited** — each release gets its own build time |
+| Monotonic | the new version must be **strictly greater than the newest released tag** |
+| Idempotency | the tag — one build time is never published twice |
 | Local dev build | `VERSION=$(date +%Y.%m.%d.%H%M%S) bash plugin/make-plg.sh` (never committed) |
 
 The time part is not decoration. Unraid only offers an update when the version
@@ -27,10 +28,24 @@ string changes, so two builds on one day must not share a value; that is why
 `make-plg.sh` has always stamped `%H%M%S`. Release builds and local builds use
 the same form - there is no separate "dev version" syntax.
 
-`plugin/VERSION` is written by the automation only. On `develop` it means "the
-last released build", not "the next one" - do not bump it in a feature branch.
-A value in the future postpones every release until that date passes, and the
-daily job then only reports `Release postponed`.
+There is **no one-release-a-day limit**. Several releases may ship on the same
+day; what the automation refuses is a build time that is not strictly newer than
+everything already tagged, and republishing one build time twice.
+
+`plugin/VERSION` is written by the automation only, and **`develop` owns it**.
+Each release commit advances develop's value, and the pull request into `main`
+is a full merge of that branch - no file is excluded, no value is skipped, so
+`main` simply takes develop's version. Because develop advances with every
+release, the two branches never drift apart and there is nothing to back-sync;
+when develop next needs something from main, it is a normal `git merge main`.
+
+The monotonicity check uses the **tag set on origin** rather than
+`plugin/VERSION` because a tag records what actually shipped: a hand edit to
+VERSION afterwards would otherwise look like a publishable value.
+
+A value in the future compared with the current build time is a hard error, not
+a postponement. Silently reporting `Release postponed` every day while nothing
+ships is the failure mode this replaced.
 
 Version ordering is compared numerically, part by part
 (`2026.12.06.090000 < 2026.12.06.100000`), never as strings. A legacy
@@ -62,14 +77,23 @@ committed `.plg` matches `plugin/VERSION` and its CHANGELOG section).
 ```text
 pending commits in origin/main..origin/develop?
   none                         -> do nothing
-  release-producing            -> automation/release-YYYY-MM-DD + PR into main
-  docs/test/build/ci/chore     -> automation/sync-YYYY-MM-DD  + PR into main
+  release-producing            -> automation/release + PR into main
+  docs/test/build/ci/chore     -> automation/sync    + PR into main
 ```
 
-The release branch name carries the date only, so re-running the job the same
-day refreshes the existing PR instead of opening a second one. Both paths
-enable auto-merge with a merge commit. Checks still gate the merge: a red CI
-leaves the PR open.
+Both branches are **develop plus nothing else**: a release branch is develop
+with one extra commit that stamps the version, archives `[Unreleased]` and
+rebuilds the `.plg`; a sync branch is develop as it stands. The pull request
+into `main` is therefore a **full merge** - every file, including
+`plugin/VERSION`, comes from develop. Nothing is excluded or special-cased.
+
+The branch name is fixed (`automation/release`, `automation/sync`), not dated.
+Releases may happen several times a day, and a dated name would leave yesterday's
+release PR open while a second branch rewrote the same three files. A fixed name
+means a rerun refreshes the pending PR instead of racing it.
+
+Both paths enable auto-merge with a merge commit. Checks still gate the merge: a
+red CI leaves the PR open.
 
 Manual run with `dry_run=true` prints the plan (commits, decision, candidate
 version) and creates nothing - no branch, no commit, no tag, no Release.
@@ -83,16 +107,19 @@ This is what separates a release PR from a docs-only sync that also touches
 1. validate the CHANGELOG section and that the `.plg` declares this version and
    carries a non-empty `<CHANGES>`;
 2. create `vYYYY.MM.DD.HHMMSS` if it does not exist (never overwrite);
-3. create the GitHub Release, notes taken from the CHANGELOG section;
-4. open (or refresh) the `main → develop` back-sync PR and enable auto-merge.
+3. create the GitHub Release, notes taken from the CHANGELOG section.
+
+There is **no back-sync step**, and none is needed: develop owns the version
+and moves it forward in the release commit itself, so develop is never behind
+main in the first place. `publish-release` therefore needs no
+`pull-requests: write`.
 
 A push that lowers or repeats `plugin/VERSION` is refused with a warning: no
-tag, no Release. The one-release-a-day rule lives in the daily planner, not
-here, because that is the only place that *chooses* a version.
+tag, no Release.
 
 Both automation workflows authenticate with a GitHub App token, not
 `GITHUB_TOKEN`: events caused by `GITHUB_TOKEN` do not start new workflows, so
-the chain release PR → publish → back-sync would break.
+the chain release PR → publish would break.
 
 ## `make-plg.sh` and `<CHANGES>`
 
@@ -135,12 +162,13 @@ workflow run:
 
 | Symptom | Cause |
 | --- | --- |
-| `Release postponed: ... must be strictly newer` | `plugin/VERSION` is now or in the future; wait, or correct the value |
-| `Release postponed: ... already shipped as ...` | that calendar day is already published; the next release waits for tomorrow |
+| `must be strictly newer than everything already published` | the build time is older than or equal to the newest tag on origin; wait, or check the runner clock |
+| `is in the future compared with` | `plugin/VERSION` was hand-edited to a future date; correct it on develop |
+| `already exists; refusing to republish` | that build time is already tagged; nothing is wrong, this run is a duplicate |
 | `No pending commits` | `main` already contains everything in `develop` |
-| `CHANGELOG.md has no '## [x]' section` | the version and the changelog disagree |
+| `already has a section for ...` | develop pre-wrote a CHANGELOG section for a version the automation is about to generate; delete it and let the release write it |
+| the release PR shows conflicts | develop and main diverged and were not merged; merge `main` into `develop` and let auto-merge retry. The automation never resolves conflicts by side |
 | `did not move forward` in the publish log | `plugin/VERSION` went backwards on `main`; no tag was created |
-| back-sync PR conflicts | `develop` edited `CHANGELOG.md`/`plugin/VERSION` by hand; resolve by keeping the released values |
 | auto-merge error | *Allow auto-merge* is off, or the checks are not selected in the ruleset |
 
 ## Local commands

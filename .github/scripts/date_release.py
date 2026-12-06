@@ -9,6 +9,18 @@ load-bearing: Unraid only offers an update when the version string changes, so
 two builds - or two releases - on the same day must not share a value. SemVer
 is deliberately not used: a release is "the state of develop at that moment".
 
+There is no "one release per day" rule. The only ordering invariant is that a
+release must be strictly newer than every release tag already on origin, which
+a build-time version satisfies by construction and which keeps working when
+several releases ship in one day.
+
+develop owns the version, and main receives it by a full merge. A release is
+one commit on top of develop that stamps plugin/VERSION, archives [Unreleased]
+and rebuilds the .plg; the pull request into main is then a plain merge of that
+branch - no file is excluded, skipped or resolved by side. Because develop's
+VERSION advances with every release, develop never drifts behind main and no
+main -> develop back-sync is needed.
+
 Conventional Commits:
   feat, fix, perf, refactor, revert      -> release
   docs, test, build, ci, chore, style    -> no release on their own
@@ -17,18 +29,21 @@ Conventional Commits:
 Commands:
   prepare --base origin/main --head origin/develop [--dry-run]
       Decide whether today's state of develop is a release, a plain sync, or
-      nothing to do. On a release it writes plugin/VERSION, archives the
-      [Unreleased] CHANGELOG section under the new version, regenerates the
-      .plg and commits all three on an automation/release-YYYY-MM-DD branch.
-      Everything is reported through GITHUB_OUTPUT; the workflow owns pushing.
+      nothing to do. On a release it branches from develop, writes
+      plugin/VERSION, archives the [Unreleased] CHANGELOG section under the new
+      version, regenerates the .plg and commits all three as one release commit
+      on an automation/release branch. Everything is reported through
+      GITHUB_OUTPUT; the workflow owns pushing.
 
   notes --version YYYY.MM.DD.HHMMSS --output FILE
       Extract that version's CHANGELOG section as GitHub Release notes.
 
 Safety rules implemented here (not in the workflows, so they hold for every
 caller):
-  - never publish a version that is not strictly newer than plugin/VERSION
-  - never publish twice for one calendar day (a v<date>* tag already exists)
+  - never publish a version that is not strictly newer than every release tag
+    already on origin, and never one older than plugin/VERSION
+  - never publish twice for one build time (the tag is the idempotency key);
+    there is no per-day cap, several releases may ship in a day
   - never duplicate a CHANGELOG section
   - never touch plugin/VERSION on the non-release sync path
   - --dry-run performs no write, no branch, no commit, no tag
@@ -60,6 +75,8 @@ ROOT = Path(
 
 VERSION_FILE = ROOT / "plugin/VERSION"
 CHANGELOG_FILE = ROOT / "CHANGELOG.md"
+
+
 
 # A release version is the build time, YYYY.MM.DD.HHMMSS, in Asia/Shanghai.
 # The legacy date-only form is still *read* from plugin/VERSION so an old
@@ -289,8 +306,9 @@ def read_version():
 def get_commits(base, head):
     """Commits reachable from head but not from base.
 
-    Merge commits are excluded: back-sync merges carry no intents of their own
-    and would otherwise show up as unparseable commits on every run.
+    Merge commits are excluded: they carry no intent of their own, so a manual
+    merge into develop would otherwise show up as an unparseable commit on every
+    run.
     """
     raw = git_raw(
         "log",
@@ -443,6 +461,17 @@ def split_changelog(content):
 
 
 def update_changelog(version, generated):
+    """Archive [Unreleased] under ``version`` and leave a clean [Unreleased].
+
+    develop is the version authority, so this always runs against develop's own
+    copy of the file: the ``[Unreleased]`` body on disk is exactly the prose
+    this release has to ship.
+
+    ``generated`` (built from the commit subjects) overlaps with that body by
+    design - both describe the same commits - so the two are merged and
+    deduplicated rather than concatenated. Emitting both would list every
+    change twice in one release section.
+    """
     if not CHANGELOG_FILE.is_file():
         raise RuntimeError(f"Missing CHANGELOG file: {CHANGELOG_FILE}")
 
@@ -456,13 +485,7 @@ def update_changelog(version, generated):
 
     header, unreleased, older = split_changelog(content)
 
-    sections = [
-        section
-        for section in (unreleased, generated)
-        if section
-    ]
-
-    release_content = "\n\n".join(sections)
+    release_content = merge_blocks(unreleased, generated)
 
     if not release_content:
         raise RuntimeError(
@@ -486,6 +509,46 @@ def update_changelog(version, generated):
     return release_content
 
 
+def merge_blocks(*sources):
+    """Join ``###``-grouped prose, merging same-heading blocks and deduping.
+
+    Order matters: hand-written notes first, then whatever the commits add that
+    the notes did not already cover. Two ``### Added`` blocks become one, with
+    duplicate bullets collapsed, so a release section never shows the same
+    heading twice.
+    """
+    order = []
+    groups = {}
+
+    for source in sources:
+        for block in split_blocks(source or ""):
+            lines = [line for line in block.splitlines() if line.strip()]
+
+            if not lines:
+                continue
+
+            heading = lines[0].strip()
+            body = lines[1:]
+
+            if heading not in groups:
+                order.append(heading)
+                groups[heading] = []
+
+            for line in body:
+                key = normalise_text(line)
+
+                if key and key not in {normalise_text(x) for x in groups[heading]}:
+                    groups[heading].append(line.rstrip())
+
+    parts = []
+
+    for heading in order:
+        body = groups[heading]
+        parts.append(heading if not body else heading + "\n" + "\n".join(body))
+
+    return "\n\n".join(parts).strip()
+
+
 def tags_matching(pattern):
     """Tag names on origin that match a ref glob, peeled entries removed."""
     raw = git_raw("ls-remote", "--tags", "origin", pattern)
@@ -504,17 +567,31 @@ def tags_matching(pattern):
     return names
 
 
-def releases_on(day):
-    """Tags already published for one Shanghai calendar day.
+def published_versions():
+    """Every release version already tagged on origin, newest last.
 
-    "At most one release a day" used to be two equal date strings. A version
-    now carries its time, so the tag set is the actual record of what shipped.
+    "At most one release a day" used to be the rule, and it was enforced by
+    looking for a tag with the same date. Several releases per day are allowed
+    now, so the date part identifies nothing: the set of tags is the record of
+    what shipped, and a new build time is unique by construction. This list is
+    therefore only used to prove monotonicity - and it has to be read from the
+    tags rather than from plugin/VERSION, because main is no longer back-synced
+    into develop: develop's VERSION stops advancing the moment the first
+    release lands on main.
+
+    Tags that are not exactly vYYYY.MM.DD[.HHMMSS] are ignored: an annotated
+    tag's peeled ^{} entry is already filtered by tags_matching, and a
+    hand-made v2026.12.06-hotfix is not a release.
     """
-    return sorted(
-        tag
-        for tag in tags_matching(f"refs/tags/v{day}*")
-        if re.fullmatch(rf"v{re.escape(day)}(?:\.\d{{1,6}})?", tag)
-    )
+    versions = []
+
+    for tag in tags_matching("refs/tags/v*"):
+        version = tag[1:]
+
+        if READABLE_VERSION_PATTERN.fullmatch(version):
+            versions.append(version)
+
+    return sorted(versions, key=version_key)
 
 
 def tag_exists(tag):
@@ -591,12 +668,14 @@ def report_unparsed(unparsed):
         warn(f"  {sha[:8]} {subject}")
 
 
-def plan_markdown(today, version, current_version, publishable, parsed, unparsed):
+def plan_markdown(today, version, current_version, publishable, parsed, unparsed,
+                  latest_tag):
     lines = [
         "## Release plan",
         "",
         f"- Today (Asia/Shanghai): `{today}`",
-        f"- plugin/VERSION: `{current_version}`",
+        f"- plugin/VERSION on develop: `{current_version}`",
+        f"- Newest released tag: `{latest_tag or 'none'}`",
         f"- Release version if approved: `{version}`",
         f"- Pending commits: {len(parsed) + len(unparsed)}",
         f"- Decision: {'release' if publishable else 'sync only'}",
@@ -619,6 +698,28 @@ def plan_markdown(today, version, current_version, publishable, parsed, unparsed
         ])
 
     return "\n".join(lines)
+
+
+def normalise_text(text):
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip()
+
+
+def split_blocks(body):
+    """Split an [Unreleased] body into ``###``-headed blocks, order kept."""
+    blocks = []
+    current = []
+
+    for line in body.splitlines():
+        if line.startswith("### ") and current:
+            blocks.append("\n".join(current))
+            current = [line]
+        else:
+            current.append(line)
+
+    if current:
+        blocks.append("\n".join(current))
+
+    return [block for block in blocks if block.strip()]
 
 
 def prepare(args):
@@ -647,6 +748,13 @@ def prepare(args):
 
     publishable = needs_release(commits)
 
+    # develop owns the version, so VERSION and the tags advance together and
+    # either one is a valid high-water mark. The tags are still checked because
+    # they are what actually shipped: a tag can exist while VERSION was edited
+    # by hand afterwards.
+    released = published_versions()
+    latest_tag = f"v{released[-1]}" if released else ""
+
     plan = plan_markdown(
         today,
         version,
@@ -654,45 +762,16 @@ def prepare(args):
         publishable,
         parsed,
         unparsed,
+        latest_tag,
     )
 
     if publishable:
-        if version_key(version) <= version_key(current_version):
-            reason = (
-                f"Release postponed: plugin/VERSION is {current_version} but "
-                f"this run would stamp {version}. A release must be strictly "
-                "newer."
-            )
-            warn(reason)
-            set_output(
-                create_pr="false",
-                dry_run=str(args.dry_run).lower(),
-                reason=reason,
-                plan=plan,
-            )
-            set_summary(f"## Release plan\n\n{reason}\n")
-            return
-
-        shipped = releases_on(today)
-
-        if shipped:
-            reason = (
-                f"Release postponed: {today} already shipped as {shipped[-1]}. "
-                "At most one release per calendar day; later commits stay on "
-                "develop until tomorrow."
-            )
-            warn(reason)
-            set_output(
-                create_pr="false",
-                dry_run=str(args.dry_run).lower(),
-                reason=reason,
-                plan=plan,
-            )
-            set_summary(f"## Release plan\n\n{reason}\n")
-            return
-
+        # There is deliberately no "one release a day" cap: several releases may
+        # ship on one day, each with its own build time.
         tag = f"v{version}"
 
+        # The tag is the idempotency key, so it is checked first: republishing
+        # the exact same instant is a "this already shipped", not a "too old".
         if tag_exists(tag):
             reason = f"Tag {tag} already exists; refusing to republish it."
             warn(reason)
@@ -717,21 +796,42 @@ def prepare(args):
             set_summary(f"## Release plan\n\n{reason}\n")
             return
 
-        release_content = generate_changelog(commits)
-
-        if not release_content and not split_changelog(
-            CHANGELOG_FILE.read_text(encoding="utf-8")
-        )[1]:
+        # A VERSION dated in the future is not a release that has happened, it
+        # is a hand edit that would make every run look "older than published"
+        # forever. Fail instead of silently withholding releases day after day:
+        # only a human can decide whether that value was a typo or an intent.
+        if not released and version_key(current_version) > version_key(version):
             raise RuntimeError(
-                "Nothing to publish: no categorised commits and an empty "
-                "[Unreleased] section would produce an empty CHANGELOG entry"
+                f"plugin/VERSION is {current_version}, which is in the future "
+                f"compared with this run's build time {version}. No release can "
+                "ever be strictly newer than it. Correct the value on develop; "
+                "it records the last build, it does not reserve a future one."
             )
 
-        branch = "automation/release-" + today.replace(".", "-")
+        if released and version_key(version) <= version_key(released[-1]):
+            reason = (
+                f"Release postponed: the newest released tag is {latest_tag} "
+                f"but this run would stamp {version}. A release must be "
+                "strictly newer than everything already published."
+            )
+            warn(reason)
+            set_output(
+                create_pr="false",
+                dry_run=str(args.dry_run).lower(),
+                reason=reason,
+                plan=plan,
+            )
+            set_summary(f"## Release plan\n\n{reason}\n")
+            return
+
+        release_content = generate_changelog(commits)
+
+        branch = "automation/release"
 
         if args.dry_run:
             log(plan)
-            log(f"dry-run: would create branch {branch} and PR into main")
+            log(f"dry-run: would create {branch} from {args.head}, bump "
+                f"plugin/VERSION to {version} and open a PR into main")
             set_output(
                 create_pr="false",
                 dry_run="true",
@@ -748,7 +848,11 @@ def prepare(args):
             return
 
         # From here on the worktree is mutated; the workflow pushes afterwards.
+        # The branch is develop plus one release commit, and the PR into main is
+        # a plain full merge of it: develop carries the version, so main simply
+        # takes develop's value. Nothing is skipped or special-cased.
         git("checkout", "-B", branch, args.head)
+        git("reset", "--hard", "HEAD")
 
         VERSION_FILE.write_text(version + "\n", encoding="utf-8")
 
@@ -781,14 +885,17 @@ def prepare(args):
             plan=plan,
             body=(
                 f"Automated release for {version}.\n\n"
-                f"- Updates `plugin/VERSION` to `{version}` (from "
-                f"`{current_version}`).\n"
+                f"- Branched from `develop` and bumps `plugin/VERSION` "
+                f"`{current_version}` -> `{version}` (newest tag "
+                f"`{latest_tag or 'none'}`).\n"
                 "- Archives the `[Unreleased]` CHANGELOG section under the new "
-                "version and keeps a fresh empty `[Unreleased]`.\n"
+                "version and leaves a fresh empty `[Unreleased]`.\n"
                 "- Regenerates `plugin/template-studio.plg`, whose `<CHANGES>` "
                 "block is read from that CHANGELOG section.\n"
-                f"- After merge, `v{version}` and the GitHub Release are created "
-                "on main, then main is back-synced into develop.\n\n"
+                "- The merge into `main` is a full merge of `develop`: develop "
+                "owns the version, so nothing is excluded from it.\n"
+                f"- After merge, `v{version}` and the GitHub Release are "
+                "created on main.\n\n"
                 "Required CI checks must pass before the merge."
             ),
         )
@@ -800,13 +907,15 @@ def prepare(args):
         )
         return
 
-    # Non-release commits: synchronise develop into main without touching the
-    # version, the CHANGELOG or the .plg.
-    branch = "automation/sync-" + today.replace(".", "-")
+    # Non-release commits: carry develop's code into main without publishing.
+    # The three generated files are unchanged, so they merge as plain content -
+    # develop already holds the released values.
+    branch = "automation/sync"
 
     if args.dry_run:
         log(plan)
-        log(f"dry-run: would create sync branch {branch} (version unchanged)")
+        log(f"dry-run: would create sync branch {branch} from {args.head} "
+            f"(no release)")
         set_output(
             create_pr="false",
             dry_run="true",
@@ -817,12 +926,12 @@ def prepare(args):
         )
         set_summary(
             f"## Release plan\n\n{plan}\n\nDry run: a plain sync PR would be "
-            f"opened from `{branch}` into main. Version stays "
-            f"`{current_version}`.\n"
+            f"opened from `{branch}` into main. No release is published.\n"
         )
         return
 
     git("checkout", "-B", branch, args.head)
+    git("reset", "--hard", "HEAD")
 
     set_output(
         create_pr="true",
@@ -833,41 +942,64 @@ def prepare(args):
         plan=plan,
         body=(
             f"Daily synchronisation of non-release changes ({today}).\n\n"
-            "No release-producing Conventional Commit was found, so this PR "
-            "changes no version, no CHANGELOG section and no `.plg`.\n\n"
-            f"`plugin/VERSION` stays `{current_version}`.\n\n"
+            "No release-producing Conventional Commit was found, so nothing is "
+            "published: no tag, no GitHub Release.\n\n"
+            f"`plugin/VERSION` stays `{current_version}`; `CHANGELOG.md` and "
+            "`plugin/template-studio.plg` are unchanged.\n\n"
             "Required CI checks must pass before the merge."
         ),
     )
 
     log(plan)
-    log(f"prepared sync branch {branch}; plugin/VERSION untouched")
+    log(f"prepared sync branch {branch}; no release")
     set_summary(
         f"## Release plan\n\n{plan}\n\nPrepared `{branch}` as a plain sync PR. "
-        f"Version stays `{current_version}`.\n"
+        "No release is published.\n"
     )
 
 
 def extract_section(content, version):
+    """Body of the ``## [version]`` section, matched the way make-plg.sh does.
+
+    The heading must *start* with ``## [version]``; trailing prose such as
+    ``## [2026.12.05] — Phase 1 service layer`` is allowed. Requiring an exact
+    heading used to disagree with make-plg.sh, so a section could pass
+    ``verify`` (which only inspects the generated .plg) and then fail here while
+    Release notes were being extracted.
+
+    Two sections for one version are an error, not a silent first-match: they
+    make the notes ambiguous and mean a release was archived twice.
+    """
     marker = f"## [{version}]"
 
-    lines = content.splitlines()
-
+    sections = []
     collected = []
     inside = False
 
-    for line in lines:
-        if line.strip() == marker:
-            inside = True
-            continue
+    for line in content.splitlines():
+        if line.startswith("## ["):
+            if inside:
+                sections.append("\n".join(collected).strip())
+                collected = []
+                inside = False
 
-        if inside and re.match(r"^## \[", line):
-            break
+            if line.startswith(marker):
+                inside = True
+            continue
 
         if inside:
             collected.append(line)
 
-    return "\n".join(collected).strip()
+    if inside:
+        sections.append("\n".join(collected).strip())
+
+    if len(sections) > 1:
+        raise RuntimeError(
+            f"CHANGELOG.md has {len(sections)} sections headed '{marker}'; "
+            "release notes would be ambiguous. Keep exactly one."
+        )
+
+    return sections[0] if sections else ""
 
 
 def release_notes(args):
