@@ -1,0 +1,166 @@
+name: Publish Date-based Release
+
+# Runs after a push to main. Most pushes to main are plain syncs, so the very
+# first thing this workflow does is prove that plugin/VERSION actually moved:
+# only a push that changes the date version publishes a tag and a Release.
+#
+# Publish = create vYYYY.MM.DD.HHMMSS and publish the CHANGELOG section as
+# Release notes. There is no main -> develop back-sync and none is needed:
+# develop owns the version and advances it in the release commit, so develop is
+# never behind main. The tag is the idempotency key: an existing tag or Release
+# is never overwritten.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - plugin/VERSION
+      - plugin/template-studio.plg
+      - CHANGELOG.md
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Serialise publishes so two pushes cannot create the same tag twice.
+  group: template-studio-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Configure Git
+        run: |
+          set -euo pipefail
+          git config user.name "template-studio-release[bot]"
+          git config user.email \
+            "template-studio-release[bot]@users.noreply.github.com"
+          git fetch origin --tags
+
+      # A docs-only sync PR also touches CHANGELOG.md sometimes, so reacting to
+      # the path filter alone would publish the same version twice. Comparing
+      # plugin/VERSION before and after the push is what separates a release
+      # from a sync.
+      - name: Is this push a release
+        id: gate
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          CURRENT=$(tr -d '[:space:]' < plugin/VERSION)
+
+          if ! [[ "$CURRENT" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{6}$ ]]; then
+            echo "::error::plugin/VERSION on main is not a YYYY.MM.DD.HHMMSS build version: '$CURRENT'"
+            exit 1
+          fi
+
+          echo "version=$CURRENT" >> "$GITHUB_OUTPUT"
+          echo "tag=v$CURRENT" >> "$GITHUB_OUTPUT"
+
+          release=true
+
+          if [ -n "${BEFORE_SHA}" ] \
+            && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+
+            if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              PREVIOUS=$(git show "${BEFORE_SHA}:plugin/VERSION" 2>/dev/null \
+                | tr -d '[:space:]' || true)
+
+              if [ -z "$PREVIOUS" ]; then
+                echo "note: plugin/VERSION did not exist before this push"
+              elif [ "$PREVIOUS" = "$CURRENT" ]; then
+                release=false
+                echo "::notice::plugin/VERSION stayed at $CURRENT; sync push, nothing to publish"
+              elif [ "$(printf '%s\n%s\n' "$PREVIOUS" "$CURRENT" | sort -V | head -1)" = "$CURRENT" ]; then
+                # sort -V compares numerically, so 2026.12.06.090000 is older
+                # than 2026.12.06.100000; string compare would get that wrong.
+                release=false
+                echo "::warning::plugin/VERSION did not move forward ($PREVIOUS -> $CURRENT); refusing to publish"
+              else
+                echo "release: $PREVIOUS -> $CURRENT"
+              fi
+            else
+              echo "::warning::commit $BEFORE_SHA is unavailable; treating this as a release push"
+            fi
+          fi
+
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      # Validate before the tag exists: a missing or empty CHANGELOG section
+      # must fail here, not after a tag has been pushed.
+      - name: Validate release data
+        if: steps.gate.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          python3 .github/scripts/date_release.py notes \
+            --version "$VERSION" \
+            --output "$RUNNER_TEMP/release-notes.md"
+
+          python3 .github/scripts/date_release.py verify \
+            --version "$VERSION"
+
+      - name: Create Git Tag
+        if: steps.gate.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::notice::Tag $TAG already exists; leaving it untouched"
+            exit 0
+          fi
+
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: Create GitHub Release
+        if: steps.gate.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          VERSION: ${{ steps.gate.outputs.version }}
+          TAG: ${{ steps.gate.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists; leaving it untouched"
+            exit 0
+          fi
+
+          gh release create "$TAG" \
+            --title "$VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
+
+      - name: Skipped, not a release push
+        if: steps.gate.outputs.release != 'true'
+        env:
+          VERSION: ${{ steps.gate.outputs.version }}
+        run: echo "plugin/VERSION is $VERSION and did not change; no tag, no Release."

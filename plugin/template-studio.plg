@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.07">
+<!ENTITY version    "2026.12.06.142629">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,24 +15,24 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.07
-- Template list with search, origin tags, status and pagination.
-- Create, duplicate, edit and delete templates; deletion keeps a recoverable
-  backup, and a Deleted templates panel restores or forgets it.
-- Source XML editor with safe round-trip parsing: unknown nodes, attributes,
-  comments and namespaces survive save.
-- Field editor that sends change sets, with Preview before Apply and diff
-  against another template.
-- Automatic backup before every write, with per-version restore and delete,
-  integrity checks, keep locks and count/age/mixed/keep-forever retention.
-- Docker Compose import, batch delete, multi-level validation (syntax,
-  semantics, compatibility) and configurable validation settings.
-- JSON API with CSRF form-field validation, request size limits and logs that
-  redact masked values.
-- Community Applications metadata: plugins/template-studio.xml and
-  ca_profile.xml.
-- Uninstall removes plugin code only; user templates, backups and logs under
-  /boot/config/plugins/template-studio are kept.
+### 2026.12.06.142629
+Build — the version carries its build time again
+- `plugin/VERSION` is `YYYY.MM.DD.HHMMSS`, the form `make-plg.sh` used
+  before the pure-date experiment: `2026.12.06.142629`, not `2026.12.06`.
+  Unraid only offers an update when the version string changes, so the time
+  part is what lets two builds on one day be distinguishable - and it is now
+  the same for release and local builds.
+- `date_release.py` compares versions numerically, part by part, so
+  `2026.12.06.090000` is older than `2026.12.06.100000`; a legacy date-only
+  value is still read (and warned about) instead of failing the run.
+- "One release a day" is checked against the tag set (`v&lt;date&gt;*` on
+  `origin`) instead of two equal date strings, and the tag is
+  `vYYYY.MM.DD.HHMMSS`.
+- `make-plg.sh` keeps local builds working: a `VERSION=` override that has
+  no CHANGELOG section borrows the unreleased section for `&lt;CHANGES&gt;` with a
+  note, while a release build (VERSION untouched) still demands its exact
+  section.
+  `date_release.py verify` rejects any `.plg` that is not exactly this version.
 </CHANGES>
 
 <!--

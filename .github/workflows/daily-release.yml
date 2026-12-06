@@ -1,0 +1,158 @@
+name: Daily Develop Release PR
+
+# Once a day, look at origin/main..origin/develop and decide between three
+# outcomes:
+#   - a release-producing Conventional Commit exists -> open (or refresh) a
+#     release PR into main that bumps plugin/VERSION to the Shanghai build
+#     time (YYYY.MM.DD.HHMMSS), archives the [Unreleased] CHANGELOG section and
+#     rebuilds the .plg;
+#   - only docs/test/build/ci/chore/style commits -> open a plain sync PR that
+#     changes no version, no CHANGELOG and no .plg;
+#   - nothing pending, or that same PR is already up to date -> do nothing.
+#
+# There is no once-a-day cap: several releases may ship on one day, each with
+# its own build time. The automation branch has a fixed name, so a rerun
+# refreshes the pending PR instead of opening a competing one.
+#
+# develop owns the version: the release branch is develop plus one commit, and
+# the PR into main is a full merge of it, so nothing is excluded. No file is
+# special-cased and no main -> develop back-sync is needed - develop's VERSION
+# advances with each release, so the two branches never drift apart.
+#
+# The job never merges by bypassing checks: it only enables auto-merge, so the
+# required CI checks still gate the merge.
+
+on:
+  schedule:
+    # Cron is UTC. 19:00 UTC is 03:00 Asia/Shanghai on the *next* calendar
+    # day, so the run always stamps the day it is running in Shanghai - never
+    # the UTC date. date_release.py also reads Asia/Shanghai itself, so a
+    # manual run at any hour is still correct.
+    - cron: "0 19 * * *"
+
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only analyse and print the plan (no branch, commit, tag or Release)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never let two daily runs race on the same automation branch.
+  group: template-studio-daily-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Configure Git
+        run: |
+          set -euo pipefail
+          git config user.name "template-studio-release[bot]"
+          git config user.email \
+            "template-studio-release[bot]@users.noreply.github.com"
+          git fetch origin main develop --tags
+
+      - name: Prepare release or sync branch
+        id: prepare
+        env:
+          # gh is needed to detect an already published Release.
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: |
+          set -euo pipefail
+          args=(prepare --base origin/main --head origin/develop)
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          python3 .github/scripts/date_release.py "${args[@]}"
+
+      - name: Push automation branch
+        if: steps.prepare.outputs.create_pr == 'true'
+        env:
+          BRANCH: ${{ steps.prepare.outputs.branch }}
+        run: |
+          set -euo pipefail
+
+          # The branch is regenerated from main+develop on every run, so
+          # overwriting it is intended. Pin the lease to the exact commit read
+          # just now: that only closes the race between this read and the push.
+          # It does not, and cannot, protect against divergence that existed
+          # before the read - which is why this branch is automation-owned.
+          if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" \
+              >/dev/null 2>&1; then
+            EXPECTED="$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
+          else
+            EXPECTED=""
+            echo "note: $BRANCH does not exist yet; creating it"
+          fi
+
+          git push \
+            --force-with-lease="refs/heads/$BRANCH:$EXPECTED" \
+            origin "HEAD:refs/heads/$BRANCH"
+
+      - name: Create or update Pull Request
+        if: steps.prepare.outputs.create_pr == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_BRANCH: ${{ steps.prepare.outputs.branch }}
+          PR_TITLE: ${{ steps.prepare.outputs.title }}
+          PR_BODY: ${{ steps.prepare.outputs.body }}
+        run: |
+          set -euo pipefail
+
+          PR_URL=$(gh pr list \
+            --base main \
+            --head "$PR_BRANCH" \
+            --state open \
+            --json url \
+            --jq '.[0].url // empty')
+
+          if [ -z "$PR_URL" ]; then
+            PR_URL=$(gh pr create \
+              --base main \
+              --head "$PR_BRANCH" \
+              --title "$PR_TITLE" \
+              --body "$PR_BODY")
+          else
+            # Same purpose, already open: refresh it instead of duplicating.
+            gh pr edit "$PR_URL" --title "$PR_TITLE" --body "$PR_BODY"
+          fi
+
+          # Auto-merge waits for the required checks; a red CI leaves the PR
+          # open, it never bypasses them.
+          if ! gh pr merge "$PR_URL" --auto --merge; then
+            echo "::error::Could not enable auto-merge on $PR_URL."
+            echo "::error::Check repository settings: 'Allow auto-merge' must be on, and the main ruleset must list the CI checks as required."
+            exit 1
+          fi
+
+      - name: Nothing to do
+        if: steps.prepare.outputs.create_pr != 'true'
+        env:
+          REASON: ${{ steps.prepare.outputs.reason }}
+        run: echo "${REASON:-No release or sync branch was prepared.}"

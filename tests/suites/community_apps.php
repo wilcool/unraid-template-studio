@@ -126,7 +126,7 @@ $versionFile = trim((string)@file_get_contents('plugin/VERSION'));
 TsTest::section('community apps: release version');
 
 TsTest::ok('the plg declares a version', $version !== '');
-TsTest::ok('the version uses the YYYY.MM.DD release form', preg_match('/^\d{4}\.\d{2}\.\d{2}(\.\d+)?$/', $version) === 1, $version);
+TsTest::ok('the version is the YYYY.MM.DD.HHMMSS build time', preg_match('/^\d{4}\.\d{2}\.\d{2}\.\d{6}$/', $version) === 1, $version);
 TsTest::ok('plugin/VERSION matches the plg version (single source of truth)', $versionFile === $version, $versionFile . ' vs ' . $version);
 TsTest::ok('CHANGELOG.md records this version', str_contains((string)file_get_contents('CHANGELOG.md'), '## [' . $version . ']'));
 

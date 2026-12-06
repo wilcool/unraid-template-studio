@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 
@@ -77,6 +77,52 @@ jobs:
       # MinVer, icon URL, stray placeholder) fails here, not in the portal.
       - name: CA metadata contract
         run: php tests/run.php community_apps
+
+  # The release automation is code too: date_release.py decides what gets
+  # published, and make-plg.sh decides what users read in the update dialog.
+  # Both are exercised in throwaway git repositories - no tag, no Release and
+  # no merge is ever created here.
+  release-automation:
+    name: release automation
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install test dependency
+        run: python3 -m pip install --quiet --disable-pip-version-check pyyaml
+
+      - name: Python syntax
+        run: python3 -m compileall -q .github/scripts tests/release
+
+      - name: Workflow YAML syntax
+        run: |
+          set -euo pipefail
+          python3 -c "import glob, yaml; [yaml.safe_load(open(p, encoding='utf-8')) for p in sorted(glob.glob('.github/workflows/*.yml'))]; print('workflow yaml ok')"
+
+      - name: Shell syntax and ShellCheck
+        run: |
+          set -euo pipefail
+          bash -n plugin/make-plg.sh
+          shellcheck -S error plugin/make-plg.sh
+
+      - name: Release automation tests
+        run: python3 tests/release/test_release_automation.py
+
+      # The .plg that ships must be built from the CHANGELOG section of the
+      # version in plugin/VERSION - never empty, never carrying [Unreleased].
+      - name: Committed PLG matches CHANGELOG and VERSION
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < plugin/VERSION)"
+          python3 .github/scripts/date_release.py verify --version "$VERSION"
+          python3 .github/scripts/date_release.py notes --version "$VERSION" --output "$RUNNER_TEMP/notes.md"
 
   package:
     name: build artifacts

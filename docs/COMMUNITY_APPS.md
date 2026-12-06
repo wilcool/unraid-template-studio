@@ -79,9 +79,10 @@ These cannot be automated from this repository:
 
 ## 4. Release checklist (every version)
 
-1. Change `plugin/VERSION` (format `YYYY.MM.DD`).
+1. Change `plugin/VERSION` (format `YYYY.MM.DD.HHMMSS`, the build time in
+   `Asia/Shanghai` - the release automation does this, you normally do not).
 2. `bash plugin/make-plg.sh` and commit the regenerated `plugin/template-studio.plg`.
-3. Add the matching `## [YYYY.MM.DD]` section to `CHANGELOG.md` — the suite
+3. Add the matching `## [YYYY.MM.DD.HHMMSS]` section to `CHANGELOG.md` — the suite
    fails without it.
 4. `php tests/run.php` (672 assertions, 0 failures).
 5. Tag and publish a GitHub Release with the `.plg` attached (optional for CA,
