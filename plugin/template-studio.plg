@@ -2505,6 +2505,32 @@ require_once __DIR__ . '/src/bootstrap.php';
         });
       });
     }
+    if (action === 'purge-plugin-data') {
+      var scope = button.getAttribute('data-scope') === 'all' ? 'all' : 'orphans';
+      button.disabled = true;
+      confirmDialog({
+        title: scope === 'all' ? 'Clear all plugin data?' : 'Clear deleted backups, log and settings?',
+        body: scope === 'all'
+          ? 'Every backup version is removed from flash, including those of templates you can still edit, '
+            + 'together with the operation log and local settings. No template can be restored from a backup afterwards.'
+          : 'Backups of templates that no longer exist are removed, together with the operation log and local settings. '
+            + 'Templates that still exist keep all of their versions. The Deleted templates and Recent activity panels will be empty.',
+        confirmText: scope === 'all' ? 'Clear everything' : 'Clear',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('purge-plugin-data', {
+          scope: scope,
+          confirmed: '1'
+        }, function () {
+          go('?view=settings&notice=purgeddata');
+        });
+      });
+      return;
+    }
     if (action === 'purgedeleted') {
       var templateId = button.getAttribute('data-id');
       var forgetName = button.getAttribute('data-name') || 'this template';
@@ -2800,6 +2826,7 @@ use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateDiff;
@@ -2808,19 +2835,19 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
-        'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
+        'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
         'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
     ];
 
@@ -2869,6 +2896,7 @@ final class Router
             'preview'   => $this->previewFields($input),
             'deletebackup' => $this->deleteBackup($input),
             'purgedeleted' => $this->purgeDeleted($input),
+            'purge-plugin-data' => $this->purgePluginData($input),
             'batch-delete' => $this->batchDelete($input),
             'batch-category' => $this->batchCategory($input),
             'compose-preview' => $this->composePreview($input),
@@ -3112,6 +3140,43 @@ final class Router
     {
         $rows = (new RecoveryIndex($this->catalog, $this->backup))->rows();
         return ['rows' => $rows, 'counts' => ['total' => count($rows)]];
+    }
+
+    /**
+     * Clear the flash state this plugin keeps outside the template folder:
+     * backups, the operation log and local settings.
+     *
+     * Uninstall keeps all of it on purpose (rule 8: a deleted template is only
+     * recoverable through its backup), so the Deleted-templates and Recent
+     * activity panels come back populated after a reinstall. This is the
+     * explicit way to give that up. Two scopes:
+     *   orphans (default) — backups of templates that no longer exist, plus
+     *                       the log and settings. Live templates keep theirs.
+     *   all              — additionally every version of a live template,
+     *                       which drops all restore points.
+     *
+     * Destructive and unrecoverable, so it needs `confirmed=1` like every
+     * other deletion path.
+     */
+    private function purgePluginData(array $input): array
+    {
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Clearing plugin data requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+        $scope = $this->optionalString($input, 'scope') ?? PluginDataPurger::SCOPE_ORPHANS;
+        if (!in_array($scope, [PluginDataPurger::SCOPE_ORPHANS, PluginDataPurger::SCOPE_ALL], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown purge scope.', ['reason' => 'scope']);
+        }
+
+        $purger  = new PluginDataPurger($this->backup, $this->log, $this->catalog);
+        $removed = $purger->purge($scope);
+
+        return $removed + [
+            'summary'     => $purger->summary(),
+            'rows'        => (new RecoveryIndex($this->catalog, $this->backup))->rows(),
+            'activity'    => $this->log->tail(Config::PANEL_PAGE_SIZE),
+        ];
     }
 
     private function create(array $input): array
@@ -7186,6 +7251,248 @@ final class ComposeImporter
 ]]>
 </INLINE>
 </FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/PluginDataPurger.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Explicit "start from a clean slate" for everything this plugin keeps on
+ * flash: backup versions, the operation log and local settings.
+ *
+ * Uninstall deliberately keeps all of it (AGENTS.md rule 8, SECURITY.md §9):
+ * a deleted template is only restorable because its backup survived, and the
+ * activity panel is the audit trail of what changed. That also means the two
+ * panels under Templates ("Deleted templates" and "Recent activity") come back
+ * populated after a reinstall, which reads as leftover state from a plugin the
+ * user already removed. This class is the documented way to give that state up
+ * from inside the UI, behind the same explicit confirmation the per-template
+ * forget action requires.
+ *
+ * Two scopes, because they mean different things:
+ *   orphans  drop backups of templates that no longer exist, plus the log and
+ *            the local settings. Templates still in the folder keep their
+ *            versions, so rule 8 holds for everything the user can still see.
+ *   all      additionally drop the versions of live templates. That removes
+ *            every restore point; only an explicit, separate choice may do it.
+ *
+ * Nothing here accepts a path: every target is a fixed name under the plugin
+ * directory or the backup root, and each candidate is checked for symlinks and
+ * canonical containment before it is unlinked.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Catalog\TemplateCatalog;
+use TemplateStudio\Config;
+use TemplateStudio\Fs\BackupManager;
+use TemplateStudio\Fs\PathPolicy;
+
+final class PluginDataPurger
+{
+    public const SCOPE_ORPHANS = 'orphans';
+    public const SCOPE_ALL     = 'all';
+
+    /** Retention policy sits at the backup root, next to the version dirs. */
+    private const RETENTION_FILE = 'retention.json';
+
+    public function __construct(
+        private readonly BackupManager $backup,
+        private readonly AuditLog $log,
+        private readonly TemplateCatalog $catalog,
+        private readonly string $pluginDir = Config::PLUGIN_DIR,
+    ) {}
+
+    /**
+     * What a purge would remove, for the panel and the confirmation dialog.
+     *
+     * Counts are split by scope so the UI can state the consequence exactly:
+     * forgetting orphaned backups is not the same as dropping the versions of
+     * templates that are still editable.
+     *
+     * @return array{orphanTemplates:int,orphanVersions:int,orphanBytes:int,liveTemplates:int,liveVersions:int,liveBytes:int,logBytes:int,settings:int}
+     */
+    public function summary(): array
+    {
+        $out = [
+            'orphanTemplates' => 0, 'orphanVersions' => 0, 'orphanBytes' => 0,
+            'liveTemplates'   => 0, 'liveVersions'   => 0, 'liveBytes'   => 0,
+            'logBytes'        => 0, 'settings'       => 0,
+        ];
+
+        foreach ($this->backup->templateIds() as $id) {
+            $entries = $this->backup->list($id, false);
+            if ($entries === []) {
+                continue;
+            }
+            $live = $this->catalog->has($id);
+            $versions = count($entries);
+            $bytes = 0;
+            foreach ($entries as $entry) {
+                $bytes += (int)$entry['size'];
+            }
+            if ($live) {
+                $out['liveTemplates']++;
+                $out['liveVersions'] += $versions;
+                $out['liveBytes'] += $bytes;
+            } else {
+                $out['orphanTemplates']++;
+                $out['orphanVersions'] += $versions;
+                $out['orphanBytes'] += $bytes;
+            }
+        }
+
+        foreach ($this->logTargets() as $target) {
+            $size = @filesize($target['path']);
+            $out['logBytes'] += $size === false ? 0 : (int)$size;
+        }
+        foreach ($this->settingsTargets() as $target) {
+            if ($this->isRemovable($target['path'], $target['root'])) {
+                $out['settings']++;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Delete the plugin's flash state in one of the two scopes.
+     *
+     * The log is deleted and *not* written to afterwards. An earlier version
+     * recorded this action as a final line, on the theory that a purge should
+     * leave evidence of itself. On a real 7.4.1 box that defeated the whole
+     * point: one surviving line is enough for `AuditLog::tail()` to return a
+     * row, so the Recent activity panel came back after a reinstall and the
+     * plugin still looked like it had left state behind. A purge whose
+     * contract is "removes what uninstall keeps" has to leave nothing.
+     *
+     * The confirmation dialog is what records intent instead: the user reads
+     * the consequence and accepts it before the request is sent.
+     *
+     * @return array{scope:string,templates:int,versions:int,backupBytes:int,files:int,settingsBytes:int,freedBytes:int}
+     */
+    public function purge(string $scope): array
+    {
+        if (!in_array($scope, [self::SCOPE_ORPHANS, self::SCOPE_ALL], true)) {
+            throw new \TemplateStudio\Error\TemplateStudioException(
+                'INVALID_REQUEST',
+                'Unknown purge scope.',
+                ['reason' => 'scope']
+            );
+        }
+
+        $templates   = 0;
+        $versions    = 0;
+        $backupBytes = 0;
+        foreach ($this->backup->templateIds() as $id) {
+            if ($scope === self::SCOPE_ORPHANS && $this->catalog->has($id)) {
+                continue; // a live template keeps every version
+            }
+            $removed      = $this->backup->purge($id);
+            $templates++;
+            $versions    += (int)$removed['versions'];
+            $backupBytes += (int)$removed['bytes'];
+        }
+
+        $files = 0;
+        $settingsBytes = 0;
+        foreach (array_merge($this->settingsTargets(), $this->logTargets()) as $target) {
+            $size = $this->removeFile($target['path'], $target['root']);
+            if ($size !== null) {
+                $files++;
+                $settingsBytes += $size;
+            }
+        }
+
+        // Empty directories are harmless but make the next install look
+        // pre-populated; rmdir only ever succeeds on an empty one, so the
+        // backup root survives when a live template still has versions.
+        $backupRoot = $this->backup->root();
+        if (!is_link($backupRoot) && is_dir($backupRoot) && ($this->backup->templateIds() === [])) {
+            @rmdir($backupRoot);
+        }
+        $logDir = dirname($this->log->path());
+        if (!is_link($logDir)) {
+            @rmdir($logDir);
+        }
+
+        return [
+            'scope'         => $scope,
+            'templates'     => $templates,
+            'versions'      => $versions,
+            'backupBytes'   => $backupBytes,
+            'files'         => $files,
+            'settingsBytes' => $settingsBytes,
+            // One number the UI can quote: everything that left flash. On
+            // hardware the first version reported freedBytes=0B while removing
+            // eight versions, because the backup bytes were tracked separately.
+            'freedBytes'    => $backupBytes + $settingsBytes,
+        ];
+    }
+
+    /**
+     * Log files this plugin writes: the current one and its single rotation,
+     * so the list is fixed rather than a directory walk.
+     *
+     * @return list<array{path:string,root:string}>
+     */
+    private function logTargets(): array
+    {
+        $root = dirname($this->log->path());
+        return [
+            ['path' => $this->log->path(), 'root' => $root],
+            ['path' => $this->log->path() . '.1', 'root' => $root],
+        ];
+    }
+
+    /** @return list<array{path:string,root:string}> */
+    private function settingsTargets(): array
+    {
+        $targets = [
+            ['path' => $this->backup->root() . DIRECTORY_SEPARATOR . self::RETENTION_FILE, 'root' => $this->backup->root()],
+        ];
+        foreach (ValidationSettingsStore::FILES as $name) {
+            $targets[] = ['path' => $this->pluginDir . DIRECTORY_SEPARATOR . $name, 'root' => $this->pluginDir];
+        }
+        return $targets;
+    }
+
+    private function isRemovable(string $path, string $root): bool
+    {
+        if (is_link($path) || !is_file($path)) {
+            return false;
+        }
+        $realRoot = realpath($root);
+        $real     = realpath($path);
+        return $real !== false && $realRoot !== false && PathPolicy::isContainedIn($real, $realRoot);
+    }
+
+    /**
+     * Remove one regular file contained in $root.
+     *
+     * Returns the bytes it held, or null when nothing was removed — a refused
+     * symlink, a file outside the root, or a failed unlink.
+     */
+    private function removeFile(string $path, string $root): ?int
+    {
+        if (!$this->isRemovable($path, $root)) {
+            return null;
+        }
+        $real = realpath($path);
+        if ($real === false) {
+            return null;
+        }
+        $size = @filesize($real);
+        if (!@unlink($real)) {
+            return null;
+        }
+        return $size === false ? 0 : (int)$size;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
 <FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/RecoveryIndex.php">
 <INLINE>
 <![CDATA[
@@ -8377,7 +8684,13 @@ use TemplateStudio\Fs\FilesystemAdapter;
 /** Local, versioned settings for the optional advanced validation layers. */
 final class ValidationSettingsStore
 {
-    private const FILE = 'validation-settings.json';
+    /**
+     * Fixed-name settings files this store owns. Public so a data purge can
+     * name the same files instead of duplicating the literal.
+     */
+    public const FILES = ['validation-settings.json'];
+
+    private const FILE = self::FILES[0];
 
     public function __construct(private readonly FilesystemAdapter $fs) {}
 
@@ -8474,6 +8787,7 @@ use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
 
@@ -8496,7 +8810,7 @@ final class PageView
             $body = match ($view) {
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
-                'settings'    => self::settingsView($get, $backup, $csrf),
+                'settings'    => self::settingsView($get, $catalog, $backup, $csrf, $log),
                 'diagnostics' => self::diagnosticsView(),
                 default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
@@ -8974,7 +9288,7 @@ final class PageView
         return $html;
     }
 
-    private static function settingsView(array $get, BackupManager $backup, ?string $csrf): string
+    private static function settingsView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log): string
     {
         $settings = $backup->retentionSettings();
         $stats = $backup->retentionStats();
@@ -9018,6 +9332,52 @@ final class PageView
             . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
             . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
             . '<button class="ts-btn ts-btn-new" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
+        $html .= self::pluginDataPanel($catalog, $backup, $log, $csrf);
+        return $html;
+    }
+
+    /**
+     * "Clear plugin data".
+     *
+     * Uninstall removes code only, so backups, the operation log and settings
+     * survive on flash and both list-view panels come back populated after a
+     * reinstall. This panel is where a user chooses to drop them instead, with
+     * the counts spelled out so the consequence is visible before the click.
+     *
+     * Two buttons, because the scopes differ in what they cost the user:
+     * forgetting orphaned backups keeps every restore point of a template that
+     * still exists, while clearing everything drops those too.
+     */
+    private static function pluginDataPanel(TemplateCatalog $catalog, BackupManager $backup, AuditLog $log, ?string $csrf): string
+    {
+        $summary = (new PluginDataPurger($backup, $log, $catalog))->summary();
+        $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
+        $orphans  = (int)$summary['orphanVersions'];
+        $live     = (int)$summary['liveVersions'];
+
+        $html = '<section class="ts-section"><h2 class="ts-title">Plugin data</h2>'
+            . '<p class="ts-muted">Uninstalling keeps everything this plugin stored on flash, so a deleted template stays restorable. '
+            . 'That also means these panels come back after a reinstall. Clear them here if the state should not carry over.</p>'
+            . '<table class="ts-table ts-summary"><tbody>'
+            . '<tr><th scope="row">Backups of deleted templates</th><td>'
+            . (int)$summary['orphanTemplates'] . ' template(s), ' . $orphans . ' version(s), ' . self::esc(self::bytes((int)$summary['orphanBytes']))
+            . '</td></tr>'
+            . '<tr><th scope="row">Backups of existing templates</th><td>'
+            . (int)$summary['liveTemplates'] . ' template(s), ' . $live . ' version(s), ' . self::esc(self::bytes((int)$summary['liveBytes']))
+            . '</td></tr>'
+            . '<tr><th scope="row">Operation log</th><td>' . self::esc(self::bytes((int)$summary['logBytes'])) . '</td></tr>'
+            . '<tr><th scope="row">Local settings files</th><td>' . (int)$summary['settings'] . '</td></tr>'
+            . '</tbody></table>';
+
+        $html .= '<div class="ts-actions">'
+            . '<button class="ts-btn ts-btn-danger" type="button" data-action="purge-plugin-data" data-scope="orphans"' . $disabled
+            . '>Clear deleted backups, log and settings</button>'
+            . '<button class="ts-btn ts-btn-danger" type="button" data-action="purge-plugin-data" data-scope="all"' . $disabled
+            . '>Clear all backups, log and settings</button>'
+            . '</div>'
+            . '<p class="ts-note">Templates themselves live in dockerMan and are never touched. '
+            . 'Clearing is permanent: a backup that is gone cannot bring a deleted template back.</p></section>';
+
         return $html;
     }
 
@@ -9513,6 +9873,7 @@ final class PageView
             'backuplocked' => 'Backup protected from automatic cleanup.',
             'backupunlocked' => 'Backup protection removed.',
             'purged'        => 'Deleted template forgotten. Its backups were removed from flash.',
+            'purgeddata'    => 'Plugin data cleared. Backups, the operation log and local settings were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');
         if (!isset($messages[$notice])) {
@@ -9627,6 +9988,7 @@ require_once __DIR__ . '/Service/RecoveryIndex.php';
 require_once __DIR__ . '/Service/TemplateEditor.php';
 require_once __DIR__ . '/Service/TemplateDiff.php';
 require_once __DIR__ . '/Service/ValidationSettingsStore.php';
+require_once __DIR__ . '/Service/PluginDataPurger.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Service/ComposeImporter.php';
 require_once __DIR__ . '/Api/Csrf.php';

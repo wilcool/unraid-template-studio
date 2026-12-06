@@ -22,9 +22,9 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
   and `backup-settings` (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
-  `deletebackup`, `purgedeleted`, `batch-delete`, `batch-category`,
-  `compose-preview`, `compose-import`, `backup-create`, `backup-lock`, and
-  `backup-settings-save` (`POST` only).
+  `deletebackup`, `purgedeleted`, `purge-plugin-data`, `batch-delete`,
+  `batch-category`, `compose-preview`, `compose-import`, `backup-create`,
+  `backup-lock`, and `backup-settings-save` (`POST` only).
 - `batch-delete` and `batch-category` take an `items` JSON list of catalog
   IDs and expected revisions (maximum 50). Delete also requires
   `confirmed:"1"`; each file is backed up before deletion. Category edits take
@@ -74,6 +74,16 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   `forever` disables all automatic cleanup.
 - `recoverable` lists templates whose file is gone but whose backups remain,
   so a deletion is undone without touching the flash by hand (rule 8).
+- `purge-plugin-data` clears the state uninstall deliberately keeps:
+  `scope` (`orphans` default, or `all`) and `confirmed=1`. `orphans` removes
+  the backups of templates that no longer exist plus the operation log and the
+  local settings files; templates that still exist keep every version. `all`
+  additionally removes the versions of existing templates, dropping every
+  restore point. Template files themselves are never touched. It returns
+  `scope`, `templates`, `versions`, `backupBytes`, `files`, `freedBytes`, a
+  fresh `summary` and the remaining `rows`. The log file is deleted and not
+  rewritten, so `activity` returns an empty list afterwards — anything left
+  in it would make the "Recent activity" panel reappear after a reinstall.
 - `diff` compares a live template with one selected backup. It accepts only a
   catalog ID and a safe backup name, reads both snapshots, and never writes.
   It returns line operations (`same`, `added`, `removed`) plus counts. If

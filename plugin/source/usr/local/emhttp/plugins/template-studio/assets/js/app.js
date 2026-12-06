@@ -1374,6 +1374,32 @@
         });
       });
     }
+    if (action === 'purge-plugin-data') {
+      var scope = button.getAttribute('data-scope') === 'all' ? 'all' : 'orphans';
+      button.disabled = true;
+      confirmDialog({
+        title: scope === 'all' ? 'Clear all plugin data?' : 'Clear deleted backups, log and settings?',
+        body: scope === 'all'
+          ? 'Every backup version is removed from flash, including those of templates you can still edit, '
+            + 'together with the operation log and local settings. No template can be restored from a backup afterwards.'
+          : 'Backups of templates that no longer exist are removed, together with the operation log and local settings. '
+            + 'Templates that still exist keep all of their versions. The Deleted templates and Recent activity panels will be empty.',
+        confirmText: scope === 'all' ? 'Clear everything' : 'Clear',
+        danger: true
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) {
+          return;
+        }
+        request('purge-plugin-data', {
+          scope: scope,
+          confirmed: '1'
+        }, function () {
+          go('?view=settings&notice=purgeddata');
+        });
+      });
+      return;
+    }
     if (action === 'purgedeleted') {
       var templateId = button.getAttribute('data-id');
       var forgetName = button.getAttribute('data-name') || 'this template';

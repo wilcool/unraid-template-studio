@@ -5,6 +5,31 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+### Added — explicit purge of the state uninstall keeps
+- **Settings → Plugin data** clears what the uninstall deliberately leaves on
+  flash. Because `Method="remove"` only removes code (rule 8: a deleted
+  template is restorable only through its backup), a reinstall brought back a
+  populated "Deleted templates" panel and "Recent activity" log with no way to
+  drop them from the UI — they looked like leftovers of a plugin the user had
+  already removed.
+- Two scopes, because they cost the user different things. `orphans` (the
+  first button) removes the backups of templates that no longer exist plus the
+  operation log and local settings; templates still in the folder keep every
+  version. `all` additionally removes the versions of existing templates,
+  which drops every restore point, so it has its own button and confirmation.
+  Neither ever touches a template file.
+- **`PluginDataPurger`** owns the removal: fixed target names only, symlinked
+  or out-of-root files refused, empty directories dropped with `rmdir` so a
+  reinstall starts genuinely empty. The log is deleted and **not** rewritten.
+  The first version kept one `purge-plugin-data` audit line so the action would
+  not erase its own trail; on hardware that single line was enough for
+  `AuditLog::tail()` to return a row, so "Recent activity" still reappeared
+  after a reinstall. A purge that leaves a trace of itself is not a purge.
+- **`purge-plugin-data` API action** (`POST`, `confirmed=1`, `scope`) returns
+  the removed counts plus a fresh `summary` and the remaining recovery rows.
+- **`ValidationSettingsStore::FILES`** exposes the fixed settings file name so
+  the purger and the store cannot drift apart.
+
 ### Fixed — Community Applications scan findings
 - **Test fixtures no longer register as Docker apps.** CA scans the repository
   recursively and treats every `*.xml` as a submittable app, so the 16-file

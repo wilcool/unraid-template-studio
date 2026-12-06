@@ -23,6 +23,7 @@ use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Fs\FilesystemAdapter;
 use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateDiff;
@@ -31,19 +32,19 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
-        'deletebackup', 'purgedeleted', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
+        'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
         'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
     ];
 
@@ -92,6 +93,7 @@ final class Router
             'preview'   => $this->previewFields($input),
             'deletebackup' => $this->deleteBackup($input),
             'purgedeleted' => $this->purgeDeleted($input),
+            'purge-plugin-data' => $this->purgePluginData($input),
             'batch-delete' => $this->batchDelete($input),
             'batch-category' => $this->batchCategory($input),
             'compose-preview' => $this->composePreview($input),
@@ -335,6 +337,43 @@ final class Router
     {
         $rows = (new RecoveryIndex($this->catalog, $this->backup))->rows();
         return ['rows' => $rows, 'counts' => ['total' => count($rows)]];
+    }
+
+    /**
+     * Clear the flash state this plugin keeps outside the template folder:
+     * backups, the operation log and local settings.
+     *
+     * Uninstall keeps all of it on purpose (rule 8: a deleted template is only
+     * recoverable through its backup), so the Deleted-templates and Recent
+     * activity panels come back populated after a reinstall. This is the
+     * explicit way to give that up. Two scopes:
+     *   orphans (default) — backups of templates that no longer exist, plus
+     *                       the log and settings. Live templates keep theirs.
+     *   all              — additionally every version of a live template,
+     *                       which drops all restore points.
+     *
+     * Destructive and unrecoverable, so it needs `confirmed=1` like every
+     * other deletion path.
+     */
+    private function purgePluginData(array $input): array
+    {
+        $confirmed = $this->optionalString($input, 'confirmed');
+        if (!in_array($confirmed, ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Clearing plugin data requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+        $scope = $this->optionalString($input, 'scope') ?? PluginDataPurger::SCOPE_ORPHANS;
+        if (!in_array($scope, [PluginDataPurger::SCOPE_ORPHANS, PluginDataPurger::SCOPE_ALL], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown purge scope.', ['reason' => 'scope']);
+        }
+
+        $purger  = new PluginDataPurger($this->backup, $this->log, $this->catalog);
+        $removed = $purger->purge($scope);
+
+        return $removed + [
+            'summary'     => $purger->summary(),
+            'rows'        => (new RecoveryIndex($this->catalog, $this->backup))->rows(),
+            'activity'    => $this->log->tail(Config::PANEL_PAGE_SIZE),
+        ];
     }
 
     private function create(array $input): array

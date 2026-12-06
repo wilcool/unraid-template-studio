@@ -51,6 +51,26 @@ TsTest::ok('the plg declares Method="remove" so uninstall removes the code', str
 TsTest::ok('the remove block deletes the plugin directory', (bool)preg_match('/Method="remove".*?rm -rf \/usr\/local\/emhttp\/plugins\/template-studio/s', $plg));
 TsTest::ok('the remove block keeps the flash state directory', !(bool)preg_match('/Method="remove".*?rm -rf \/boot\/config\/plugins\/template-studio/s', $plg));
 
+/*
+ * Flash state survives an uninstall on purpose, so it has to be removable from
+ * inside the plugin instead. A `.plg` remove block cannot ask a question, and
+ * deleting every backup there would destroy the only recovery path for a
+ * deleted template — so the purge lives in the UI and these two guards keep it
+ * from drifting out of the page or the router.
+ */
+$purgerSrc = (string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/PluginDataPurger.php');
+TsTest::ok('the purge service is bundled', is_file('plugin/source/usr/local/emhttp/plugins/template-studio/src/Service/PluginDataPurger.php'));
+// Paths may appear only in private helpers; the public surface takes counts and
+// a scope keyword, so no caller can aim the purge at a directory of its choice.
+$publicSignatures = [];
+preg_match_all('/public function\s+\w+\s*\(([^)]*)\)/s', $purgerSrc, $publicSignatures);
+TsTest::ok('no public purge method accepts a path', !preg_grep('/\$(path|dir|root|file)\b/', $publicSignatures[1] ?? []));
+TsTest::ok('the purge refuses a symlinked target', str_contains($purgerSrc, 'is_link($path)'));
+TsTest::ok('the purge keeps live templates when the scope is orphans', str_contains($purgerSrc, 'SCOPE_ORPHANS') && str_contains($purgerSrc, '$this->catalog->has($id)'));
+TsTest::ok('the settings page offers the purge', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Ui/PageView.php'), 'data-action="purge-plugin-data"'));
+TsTest::ok('the purge is a confirmed POST action', str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/src/Api/Router.php'), "'purge-plugin-data'")
+    && str_contains((string)file_get_contents('plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js'), "request('purge-plugin-data'"));
+
 $embedded = substr_count($plg, '<FILE Name=');
 $sourceFiles = 0;
 $binaryFiles = 0;

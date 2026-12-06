@@ -90,6 +90,14 @@ Until then, install manually with one of the methods below.
 Uninstall removes plugin code only; your templates and backups under
 `/boot/config/plugins/template-studio/` are preserved.
 
+Because that state survives, reinstalling brings back the "Deleted
+templates" panel and the "Recent activity" log exactly as they were. To
+start clean, use **Settings → Plugin data**: one button clears backups of
+deleted templates together with the log and local settings, another also
+clears the versions of templates that still exist (which drops every
+restore point). Templates in dockerMan are never touched by either, and a
+cleared install shows neither panel after a reinstall.
+
 ### Build from source
 
 ``` bash

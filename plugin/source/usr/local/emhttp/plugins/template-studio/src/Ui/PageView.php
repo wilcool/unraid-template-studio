@@ -24,6 +24,7 @@ use TemplateStudio\Error\TemplateStudioException;
 use TemplateStudio\Factory;
 use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
+use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
 use TemplateStudio\Service\TemplateEditor;
 
@@ -46,7 +47,7 @@ final class PageView
             $body = match ($view) {
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
                 'new'         => self::newView($csrf),
-                'settings'    => self::settingsView($get, $backup, $csrf),
+                'settings'    => self::settingsView($get, $catalog, $backup, $csrf, $log),
                 'diagnostics' => self::diagnosticsView(),
                 default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
@@ -524,7 +525,7 @@ final class PageView
         return $html;
     }
 
-    private static function settingsView(array $get, BackupManager $backup, ?string $csrf): string
+    private static function settingsView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log): string
     {
         $settings = $backup->retentionSettings();
         $stats = $backup->retentionStats();
@@ -568,6 +569,52 @@ final class PageView
             . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
             . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
             . '<button class="ts-btn ts-btn-new" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
+        $html .= self::pluginDataPanel($catalog, $backup, $log, $csrf);
+        return $html;
+    }
+
+    /**
+     * "Clear plugin data".
+     *
+     * Uninstall removes code only, so backups, the operation log and settings
+     * survive on flash and both list-view panels come back populated after a
+     * reinstall. This panel is where a user chooses to drop them instead, with
+     * the counts spelled out so the consequence is visible before the click.
+     *
+     * Two buttons, because the scopes differ in what they cost the user:
+     * forgetting orphaned backups keeps every restore point of a template that
+     * still exists, while clearing everything drops those too.
+     */
+    private static function pluginDataPanel(TemplateCatalog $catalog, BackupManager $backup, AuditLog $log, ?string $csrf): string
+    {
+        $summary = (new PluginDataPurger($backup, $log, $catalog))->summary();
+        $disabled = $csrf === null ? ' disabled title="No CSRF token available"' : '';
+        $orphans  = (int)$summary['orphanVersions'];
+        $live     = (int)$summary['liveVersions'];
+
+        $html = '<section class="ts-section"><h2 class="ts-title">Plugin data</h2>'
+            . '<p class="ts-muted">Uninstalling keeps everything this plugin stored on flash, so a deleted template stays restorable. '
+            . 'That also means these panels come back after a reinstall. Clear them here if the state should not carry over.</p>'
+            . '<table class="ts-table ts-summary"><tbody>'
+            . '<tr><th scope="row">Backups of deleted templates</th><td>'
+            . (int)$summary['orphanTemplates'] . ' template(s), ' . $orphans . ' version(s), ' . self::esc(self::bytes((int)$summary['orphanBytes']))
+            . '</td></tr>'
+            . '<tr><th scope="row">Backups of existing templates</th><td>'
+            . (int)$summary['liveTemplates'] . ' template(s), ' . $live . ' version(s), ' . self::esc(self::bytes((int)$summary['liveBytes']))
+            . '</td></tr>'
+            . '<tr><th scope="row">Operation log</th><td>' . self::esc(self::bytes((int)$summary['logBytes'])) . '</td></tr>'
+            . '<tr><th scope="row">Local settings files</th><td>' . (int)$summary['settings'] . '</td></tr>'
+            . '</tbody></table>';
+
+        $html .= '<div class="ts-actions">'
+            . '<button class="ts-btn ts-btn-danger" type="button" data-action="purge-plugin-data" data-scope="orphans"' . $disabled
+            . '>Clear deleted backups, log and settings</button>'
+            . '<button class="ts-btn ts-btn-danger" type="button" data-action="purge-plugin-data" data-scope="all"' . $disabled
+            . '>Clear all backups, log and settings</button>'
+            . '</div>'
+            . '<p class="ts-note">Templates themselves live in dockerMan and are never touched. '
+            . 'Clearing is permanent: a backup that is gone cannot bring a deleted template back.</p></section>';
+
         return $html;
     }
 
@@ -1063,6 +1110,7 @@ final class PageView
             'backuplocked' => 'Backup protected from automatic cleanup.',
             'backupunlocked' => 'Backup protection removed.',
             'purged'        => 'Deleted template forgotten. Its backups were removed from flash.',
+            'purgeddata'    => 'Plugin data cleared. Backups, the operation log and local settings were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');
         if (!isset($messages[$notice])) {

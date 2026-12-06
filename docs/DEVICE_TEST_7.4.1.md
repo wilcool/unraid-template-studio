@@ -382,3 +382,88 @@ failed with "XML file doesn't exist or xml parse error" while re-reading the
 installed copy for a version check. The recovery was to back up the corrupt
 file, overwrite `/boot/config/plugins/template-studio.plg` with the fresh
 `.plg`, then `plugin install … forced`.
+
+## Plugin-data purge — CSRF and click-path verification (2026-12-06)
+
+Date: 2026-12-06
+Server: same `192.168.2.6` (`Tower`), Unraid `7.4.1`, PHP `8.4.28`
+Build: local `.plg`, 34 files embedded, installed with `plugin install`
+
+### What this round covered
+
+Uninstall keeps `/boot/config/plugins/template-studio` on purpose, so the
+"Deleted templates · restorable from backup" and "Recent activity" panels came
+back populated after a reinstall. A new **Settings → Plugin data** panel clears
+that state. This round exercised it over the real HTTP path — nginx → php-fpm
+→ `local_prepend.php` — not a CLI harness, using an authenticated WebGUI
+session cookie read from `/var/lib/php/sess_*` and matched to its `Host`.
+
+The device already held exactly the state being reported: 1 deleted template
+with 2 backup versions, 2 live templates with 8 versions, and a 77.9 KB log.
+
+### CSRF matrix (rejected paths change nothing)
+
+Every request went to `POST /plugins/template-studio/api.php`. State was
+re-read after each: 10 versions and 371 log lines throughout.
+
+| Request | Result |
+| --- | --- |
+| no `csrf_token` at all | `403 {"error":"missing csrf_token"}` from `local_prepend` |
+| wrong `csrf_token` | `403 {"error":"wrong csrf_token"}` from `local_prepend` |
+| correct token, form field only | `401 UNAUTHORIZED` from the plugin |
+| correct token, `X-TS-CSRF` header only | `403 {"error":"missing csrf_token"}` from `local_prepend` |
+| no session cookie | `302` to `/login` |
+| correct tokens but `GET` | `400 INVALID_REQUEST` ("This action requires POST.") |
+| correct tokens, no `confirmed` | `400 INVALID_REQUEST` (confirmation) |
+| correct tokens, `scope=nuke` | `400 INVALID_REQUEST` (Unknown purge scope.) |
+
+Rows 3 and 4 confirm the documented double-consumption: `local_prepend.php`
+validates the form field and then `unset()`s it, so the plugin's own check has
+nothing left; and the prepend refuses a header-only request unless the field is
+present too. A request must therefore carry both, which is what `app.js` sends.
+This is the behaviour `docs/API_SPEC.md` describes, now verified on the wire
+for this action rather than inferred from the shared code path.
+
+### Success paths
+
+| Scope | Response | Effect |
+| --- | --- | --- |
+| `orphans` | `templates=1 versions=2 backupBytes=2634 files=1 freedBytes=82365B` | deleted template's 2 versions gone, 8 live versions kept, log file and `logs/` directory removed |
+| `all` | `templates=2 versions=8 freedBytes=10035B` | remaining 8 versions gone, `backups/` removed with `rmdir`, 0 files left under the plugin config dir |
+
+After `orphans`, the list page rendered neither panel (`Deleted templates` 0,
+`Recent activity` 0). 22 user templates in `templates-user` were untouched
+throughout.
+
+### Uninstall → reinstall acceptance
+
+With a fully purged install: `plugin remove` → `plugin install`, then reload the
+list page.
+
+- `Deleted templates` panel: **0**
+- `Recent activity` panel: **0**
+- files under `/boot/config/plugins/template-studio`: **0**
+- user templates: **22**, unchanged
+
+This is the original complaint, verified end to end.
+
+### Defects this round found
+
+| # | Defect | Why off-device tests missed it |
+| --- | --- | --- |
+| 1 | The purge wrote one `purge-plugin-data` audit line after clearing the log, so "Recent activity" still reappeared after a reinstall. The action's whole contract is "remove what uninstall keeps"; leaving one row broke it. | The offline suite asserted the surviving line — it encoded the wrong requirement. `AuditLog::tail()` returns any non-empty file, and only a reinstall on a real box showed the panel. Removed: the log is deleted and not rewritten. |
+| 2 | `freedBytes` reported `0 B` while removing eight backup versions, because only settings/log bytes were summed into it. | Unit tests asserted `versions` and `backupBytes`, never the combined figure the UI quotes. `freedBytes` is now `backupBytes + settingsBytes` and `settingsBytes` is reported separately. |
+
+### Flash-level notes
+
+`plugin remove` deletes the code directory, and a subsequent
+`plugin install` of the **same version** is skipped ("not re-installing same
+plugin"), which leaves the plugin installed-but-codeless. Build a fresh
+`VERSION` before reinstalling, or remove the `.plg` first. This is the same
+version-check behaviour recorded in `docs/DEVELOPMENT.md` rule 4.
+
+Test artefacts were cleaned up: `/tmp/ts-*.plg` removed, the planted
+`template-studio-devtest.plg`/`ts-dev2.plg`/`ts-dev3.plg` entries removed, and
+the pre-test state restored from `/tmp/ts-state-backup-20261206-185128`
+(10 versions, 371 log lines, both panels rendering again) so the device was
+left as found apart from the installed plugin code.

@@ -95,6 +95,27 @@ Uninstall removes plugin code only. User templates, backups and settings
 must remain unless the user explicitly chooses a separate data purge
 action.
 
+That purge is **Settings → Plugin data**, and it is the only path that
+removes flash state. It requires a confirmed `POST`
+(`purge-plugin-data` with `confirmed=1`) and refuses symlinked targets and
+any path outside the plugin directory or the backup root. Two scopes:
+
+- `orphans` (default) — backups of templates that no longer exist, plus
+  the operation log and local settings. Existing templates keep every
+  version, so rule 8 still holds for everything still listed.
+- `all` — additionally the versions of existing templates. This removes
+  every restore point and is only reachable through its own button and
+  confirmation.
+
+The log is deleted like everything else and **not** written to afterwards.
+An earlier version recorded the purge as a final audit line, on the theory
+that it should leave evidence of itself. On a real 7.4.1 box that defeated
+the purpose: one surviving line is enough for `AuditLog::tail()` to return
+a row, so the "Recent activity" panel reappeared after a reinstall and the
+plugin still looked like it had left state behind. A purge whose contract
+is "remove what uninstall keeps" must remove all of it; the confirmation
+dialog records the user's intent instead.
+
 ## 10. Security acceptance tests
 
 -   Traversal filename rejected.

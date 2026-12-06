@@ -225,6 +225,15 @@ The plugin should be installable and removable through a PLG package.
 Uninstall must not delete user templates or backups unless the user
 explicitly requests a separate data purge.
 
+That purge is implemented in-plugin (`PluginDataPurger`,
+`POST purge-plugin-data`), not in the `.plg` remove block: a shell script
+running during `plugin remove` cannot ask a question, and deleting every
+backup silently would destroy the only recovery path for deleted
+templates. Because uninstall keeps `backups/`, `logs/` and the local
+settings, a reinstall shows a populated "Deleted templates" panel and
+"Recent activity" log; clearing them is a deliberate action from
+Settings → Plugin data.
+
 ## 9. Dependency policy
 
 MVP dependencies: - PHP runtime provided by Unraid - PHP DOM extension,

@@ -499,6 +499,108 @@ TsTest::throwsCode(
 $purgeUi = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log);
 TsTest::ok('the recovery panel offers a Delete action', str_contains($purgeUi, 'data-action="purgedeleted"'));
 
+/*
+ * "Clear plugin data".
+ *
+ * Uninstall keeps flash state on purpose (rule 8), so both list-view panels
+ * come back populated after a reinstall. This action is the explicit way to
+ * drop that state, and the two scopes must stay distinct: forgetting orphaned
+ * backups may never cost a live template its restore points.
+ */
+TsTest::section('api: clear plugin data');
+
+$orphanXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>api-orphan</Name><Repository>example/api-orphan</Repository><Network>bridge</Network></Container>';
+$orphan = $router->handle('POST', 'create', ['filename' => 'api-orphan.xml', 'xml' => $orphanXml]);
+$router->handle('POST', 'delete', ['id' => $orphan['id'], 'revision' => $orphan['revision'], 'confirmed' => '1']);
+
+$liveXml = '<?xml version="1.0"?><Container version="2">'
+    . '<Name>api-live</Name><Repository>example/api-live</Repository><Network>bridge</Network></Container>';
+$live = $router->handle('POST', 'create', ['filename' => 'api-live.xml', 'xml' => $liveXml]);
+$router->handle('POST', 'backup-create', ['id' => $live['id']]);
+
+$dataUi = PageView::render(['view' => 'settings'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('the settings page renders the plugin data panel', str_contains($dataUi, 'data-action="purge-plugin-data"'));
+TsTest::ok('both purge scopes are offered', str_contains($dataUi, 'data-scope="orphans"') && str_contains($dataUi, 'data-scope="all"'));
+
+TsTest::throwsCode(
+    'clearing plugin data requires confirmation',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'purge-plugin-data', ['scope' => 'orphans'])
+);
+TsTest::throwsCode(
+    'an unknown purge scope is rejected',
+    'INVALID_REQUEST',
+    fn() => $router->handle('POST', 'purge-plugin-data', ['scope' => 'everything', 'confirmed' => '1'])
+);
+TsTest::throwsCode(
+    'clearing plugin data requires POST',
+    'INVALID_REQUEST',
+    fn() => $router->handle('GET', 'purge-plugin-data', ['confirmed' => '1'])
+);
+
+$log->record('save', ['filename' => 'api-live.xml']);
+TsTest::ok('the log exists before the purge', is_file($logPath));
+
+$orphanPurge = $router->handle('POST', 'purge-plugin-data', ['scope' => 'orphans', 'confirmed' => '1']);
+TsTest::ok('the orphan scope forgot at least this deleted template', ($orphanPurge['templates'] ?? 0) >= 1);
+TsTest::ok('the orphan scope reports removed versions', ($orphanPurge['versions'] ?? 0) >= 1);
+TsTest::ok('the orphaned backups are gone', $router->handle('GET', 'backups', ['id' => $orphan['id']])['backups'] === []);
+TsTest::ok('a live template keeps its backups', $router->handle('GET', 'backups', ['id' => $live['id']])['backups'] !== []);
+TsTest::ok('the live template is still listed', in_array($live['id'], array_column($router->handle('GET', 'list', [])['templates'], 'id'), true));
+
+$activityAfter = $log->tail(50);
+TsTest::ok('every previous log entry is gone', $activityAfter === []);
+// A single surviving line would be enough for AuditLog::tail() to return a row,
+// which made the Recent activity panel reappear after a reinstall on hardware.
+TsTest::ok('no audit line survives the purge itself', !file_exists($logPath) && $activityAfter === []);
+TsTest::ok('the purge response names the empty recovery list',
+    ($orphanPurge['rows'] ?? null) === (new \TemplateStudio\Service\RecoveryIndex($catalog, $backup))->rows());
+
+$allPurge = $router->handle('POST', 'purge-plugin-data', ['scope' => 'all', 'confirmed' => '1']);
+TsTest::ok('the all scope drops the live template backups too', $router->handle('GET', 'backups', ['id' => $live['id']])['backups'] === []);
+TsTest::ok('the all scope leaves the template file itself alone', is_file($user . '/api-live.xml'));
+TsTest::ok('the all scope reports the discarded versions', ($allPurge['versions'] ?? 0) >= 1);
+// freedBytes must account for backup versions too: the first version reported
+// 0 B while removing eight of them, which made the response self-contradictory.
+TsTest::ok('freedBytes includes the removed backups',
+    ($allPurge['freedBytes'] ?? 0) >= ($allPurge['backupBytes'] ?? 0)
+    && ($allPurge['freedBytes'] ?? 0) > 0);
+TsTest::ok('the purge summary counts a live template separately from a deleted one',
+    isset($allPurge['summary']['liveTemplates']) && ($allPurge['summary']['orphanTemplates'] ?? -1) === 0);
+// Nothing survives, so neither panel can render a leftover: this is the defect
+// the on-device round found after the first version kept one audit line.
+TsTest::ok('the recovery panel is gone after clearing', !str_contains(PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log), 'Deleted templates'));
+TsTest::ok('the activity panel is gone after clearing', !str_contains(PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup, $log), 'Recent activity'));
+TsTest::ok('the purge leaves no log file behind', !file_exists($logPath) || filesize($logPath) === 0);
+
+/*
+ * The settings files live under the fixed plugin directory, which a test must
+ * never write to. Exercise the purger directly with a temporary root so the
+ * removal path is still covered.
+ */
+$purgeBase = TsTest::tempDir('purge');
+@mkdir($purgeBase . '/backups', 0700, true);
+@mkdir($purgeBase . '/logs', 0700, true);
+file_put_contents($purgeBase . '/backups/retention.json', "{\"version\":1}\n");
+file_put_contents($purgeBase . '/validation-settings.json', "{\"version\":1}\n");
+file_put_contents($purgeBase . '/logs/operations.jsonl', "{\"ts\":\"x\",\"action\":\"save\"}\n");
+file_put_contents($purgeBase . '/logs/operations.jsonl.1', "{\"ts\":\"x\",\"action\":\"save\"}\n");
+
+$purgeLog   = new AuditLog($purgeBase . '/logs/operations.jsonl');
+$purgeBack  = new BackupManager($purgeBase . '/backups');
+$purger     = new \TemplateStudio\Service\PluginDataPurger($purgeBack, $purgeLog, $catalog, $purgeBase);
+$purgeSummary = $purger->summary();
+TsTest::eq('the summary counts the settings files it would drop', 2, $purgeSummary['settings']);
+TsTest::ok('the summary counts the log bytes', $purgeSummary['logBytes'] > 0);
+
+$purger->purge(\TemplateStudio\Service\PluginDataPurger::SCOPE_ORPHANS);
+TsTest::ok('the retention policy is removed', !file_exists($purgeBase . '/backups/retention.json'));
+TsTest::ok('the validation settings are removed', !file_exists($purgeBase . '/validation-settings.json'));
+TsTest::ok('the rotated log is removed too', !file_exists($purgeBase . '/logs/operations.jsonl.1'));
+TsTest::ok('no log is rewritten after the purge', !file_exists($purgeBase . '/logs/operations.jsonl')
+    && $purgeLog->tail(10) === []);
+
 TsTest::section('api: structured field edit (apply)');
 
 $fieldsXml = '<?xml version="1.0"?><Container version="2">'
