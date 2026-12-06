@@ -33,7 +33,7 @@ mapping and response serialization.
 -   TemplateValidator: syntax and semantic validation.
 -   TemplateWriter: safe writes and conflict checks.
 -   BackupManager: snapshots, retention and restore.
--   ImportExportService: XML import/export and ZIP packaging.
+-   ImportExportService: XML import and single-file export.
 -   DiffService: compare versions.
 
 ### Filesystem adapter

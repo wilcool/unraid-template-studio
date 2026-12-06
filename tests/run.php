@@ -16,7 +16,7 @@ declare(strict_types=1);
 require __DIR__ . '/support.php';
 require __DIR__ . '/../plugin/source/usr/local/emhttp/plugins/template-studio/src/bootstrap.php';
 
-$suites = ['phase0', 'filesystem', 'parser', 'catalog', 'writer', 'api', 'diff', 'editor', 'compose', 'package', 'community_apps'];
+$suites = ['phase0', 'filesystem', 'parser', 'catalog', 'writer', 'api', 'diff', 'editor', 'compose', 'phase4', 'phase4ui', 'package', 'community_apps'];
 
 $only = $argv[1] ?? null;
 if ($only !== null) {

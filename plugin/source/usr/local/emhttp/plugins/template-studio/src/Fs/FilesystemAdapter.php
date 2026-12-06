@@ -26,12 +26,24 @@ final class FilesystemAdapter
     /** @var array<string,string> origin => root */
     private array $roots;
 
-    public function __construct(?array $roots = null)
+    /**
+     * @param array<string,string>|null $roots     origin => root, for tests
+     * @param string|null              $pluginDir  settings root; defaults to
+     *        Config::PLUGIN_DIR. Injectable so a test can exercise the settings
+     *        stores without writing to the real plugin directory.
+     */
+    public function __construct(?array $roots = null, private ?string $pluginDir = null)
     {
         $this->roots = $roots ?? [
             Config::ORIGIN_USER   => Config::USER_DIR,
             Config::ORIGIN_SYSTEM => Config::SYSTEM_DIR,
         ];
+    }
+
+    /** The settings root this adapter is bound to. */
+    public function pluginDir(): string
+    {
+        return $this->pluginDir ?? Config::PLUGIN_DIR;
     }
 
     public function root(string $origin): string
@@ -202,10 +214,9 @@ final class FilesystemAdapter
         if (!file_exists($path) && !is_link($path)) {
             return null;
         }
-        if (is_link(Config::PLUGIN_DIR) || is_link($path) || !is_file($path)) {
-            throw TemplateStudioException::pathNotAllowed('plugin-setting-path');
+        if (is_link($this->pluginDir()) || is_link($path) || !is_file($path)) {            throw TemplateStudioException::pathNotAllowed('plugin-setting-path');
         }
-        $root = realpath(Config::PLUGIN_DIR);
+        $root = realpath($this->pluginDir());
         $real = realpath($path);
         $size = @filesize($path);
         if ($root === false || $real === false || !PathPolicy::isContainedIn($real, $root) || $size === false || $size > $maxBytes) {
@@ -222,17 +233,17 @@ final class FilesystemAdapter
     public function writePluginSetting(string $filename, string $bytes): void
     {
         $path = $this->pluginSettingPath($filename);
-        if (is_link(Config::PLUGIN_DIR)) {
+        if (is_link($this->pluginDir())) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-root-symlink');
         }
-        if (!is_dir(Config::PLUGIN_DIR) && !@mkdir(Config::PLUGIN_DIR, 0755, true) && !is_dir(Config::PLUGIN_DIR)) {
+        if (!is_dir($this->pluginDir()) && !@mkdir($this->pluginDir(), 0755, true) && !is_dir($this->pluginDir())) {
             throw new TemplateStudioException('WRITE_FAILED', 'The plugin settings directory could not be created.');
         }
         if (is_link($path) || is_dir($path)) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-target');
         }
-        $root = realpath(Config::PLUGIN_DIR);
-        if ($root === false || dirname($path) !== Config::PLUGIN_DIR) {
+        $root = realpath($this->pluginDir());
+        if ($root === false || dirname($path) !== $this->pluginDir()) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-containment');
         }
         self::writeFileAtomic($path, $bytes);
@@ -240,10 +251,12 @@ final class FilesystemAdapter
 
     private function pluginSettingPath(string $filename): string
     {
-        if ($filename !== 'validation-settings.json') {
+        // Fixed names only, and one list in Config so a settings file cannot be
+        // added to a store without also being readable here and purgeable.
+        if (!in_array($filename, Config::SETTING_FILES, true)) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-name');
         }
-        return Config::PLUGIN_DIR . DIRECTORY_SEPARATOR . $filename;
+        return $this->pluginDir() . DIRECTORY_SEPARATOR . $filename;
     }
 
     /**

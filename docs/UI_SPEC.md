@@ -6,11 +6,11 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts, search, origin/status badges, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, XML textarea, Save/Preview/Duplicate/Download, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
-| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), move up/down, remove, Add an entry, Preview, Apply fields |
-| New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML |
-| Settings | `?view=settings` | backup retention policy and history usage |
+| Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, status and origin filters, origin/status badges, Category and Configs columns, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, save-state badge, XML editor with a line-number gutter and highlighting, Save/Format XML/Preview source XML/Advanced validation/Compare, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
+| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy, remove, Add an entry, Preview, Apply fields |
+| New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML whose Appdata default follows the configured prefix |
+| Settings | `?view=settings` | backup retention policy and history usage, advanced validation layers, new-template defaults (appdata prefix, validation strictness), backup location and history move, plugin data |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
 Progressive enhancement: list, summary, activity, XML and the fields form
@@ -63,10 +63,13 @@ read-only dialog shows added and removed XML lines, preserves unknown XML for
 inspection, and redacts Config defaults and text when either version contains
 a masked Config entry.
 
-Not built: drag-and-drop ordering, CodeMirror-class source
-editing, ZIP export, multi-select batch actions, and the read-only form
-approximation in §7. Sections 4+ describe the target design; where the
-implementation is narrower it is noted at the section.
+Not built: the read-only form approximation in §7 and CodeMirror-class
+source editing (the shipped editor has line numbers, XML highlighting and
+line-targeted findings, but no code folding, bracket matching or multi-cursor).
+Archive (ZIP) import and export are out of scope by design — XML is the only
+template format and it moves one file at a time. Sections 4+ describe the
+target design; where the implementation is narrower it is noted at the
+section.
 
 ## 1. Design principles
 
@@ -137,9 +140,11 @@ should include validation status and category when available.
 
 Each row shows drag handle, name, type, target, visibility and actions.
 
-Implemented as one collapsible card per entry: the summary shows name, type,
-target and the move up/down/remove controls; the body holds the eight
-documented attributes. Drag handles are not built.
+Implemented as one collapsible card per entry: the summary shows a drag
+handle, name, type, target and the copy / move up / move down / remove
+controls; the body holds the eight documented attributes. Dragging reorders
+saved entries, and the move buttons remain the keyboard and touch path — drag
+is never the only way (see §10).
 
 ### Field editor
 
@@ -212,18 +217,28 @@ shown is exactly the file written; the form approximation above is not built.
 
 ## 8. Save behavior
 
-States: - Clean - Dirty - Validating - Saving - Saved - Failed -
-Conflict
+States: - Clean - Dirty - Saving - Saved - Failed - Conflict
 
 Save must not proceed if XML is malformed. Semantic warnings may be
 allowed according to the selected validation profile. Show a diff or
 summary before overwriting when useful.
 
-Implemented: a successful Save navigates back to the template list with a
-"saved" notice; Apply, Restore and backup deletion use the same notice
-banner (`applied`, `restored`). Preview (§7) is the dry-run summary before an
-Apply — it reports `changed` against the normalised, indented serialisation,
-so a file that was only re-indented is not reported as a change.
+Implemented: the state is a badge beside the editor's file metadata. It reads
+Saved on load (the file on flash is clean by definition), turns to **Dirty**
+on the first edit of either the source textarea or a field, **Saving** while
+the request is in flight, then **Saved** or **Failed**. Unsaved edits arm
+`beforeunload`, so navigating away asks first. **Conflict**
+(`REVISION_CONFLICT`) is not folded into Failed: the draft is kept, nothing is
+retried, a note explains the file changed on flash, and one explicit button
+reloads it. `Validating` is not a separate state — Save validates inside the
+same request and reports through Failed with the concrete issues, so a user
+never sees a state that has no way out.
+
+A successful Save navigates back to the template list with a "saved" notice;
+Apply, Restore and backup deletion use the same notice banner (`applied`,
+`restored`). Preview (§7) is the dry-run summary before an Apply — it reports
+`changed` against the normalised, indented serialisation, so a file that was
+only re-indented is not reported as a change.
 
 ## 9. Masked fields
 

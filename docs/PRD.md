@@ -138,8 +138,9 @@ directory.
 
 ### FR-013 Export XML
 
-Users shall be able to download an individual template or a ZIP archive
-of selected templates.
+Users shall be able to download an individual template as a single `.xml`
+file. XML is the only export format: there is no archive/bundle export, so
+a download is always one template and never a package of several.
 
 ### FR-014 Backup
 
@@ -200,7 +201,31 @@ and manual backups - Restore and basic diff - Settings
 
 Excluded: - Compose conversion - GitHub synchronization - Community Apps
 publishing - Container lifecycle operations - Remote multi-host
-management
+management - Archive (ZIP) import or export: XML is the only template
+format and it moves one file at a time
+
+### 10.1 Requirement status (2026-12-06)
+
+Every FR below is implemented and covered by an automated suite; the
+on-device record is `docs/DEVICE_TEST_7.4.1.md`.
+
+| Requirement | Where it lives |
+| --- | --- |
+| FR-001 discovery (name, repository, category, config count, status, modified) | list view columns |
+| FR-002 search and filter by status | toolbar selects + `TemplateCatalog::FILTER_STATUSES` |
+| FR-003/004/005/006 create, edit, duplicate, delete | `TemplateWriter`, revision-checked |
+| FR-007 visual builder incl. copy and reorder | field editor; drag + up/down |
+| FR-008 Display/Required/Mask/Mode per type | field editor, type-specific visibility |
+| FR-009 source editor with highlighting, line numbers, diagnostics | `ts-code` editor + `TemplateDocument::lineFor()` |
+| FR-010 shared document, source-only fallback | `PageView` + `TemplateEditor` |
+| FR-011 validation with severity and location | `TemplateValidator`, four layers |
+| FR-012 import with preview | New template page |
+| FR-013 single-file export | `export` action (no archive) |
+| FR-014 backup and restore | `BackupManager` |
+| FR-015 diff vs backup or another template | `TemplateDiff` |
+| FR-016 audit log without values | `AuditLog` + activity panel |
+| FR-017 settings | `SettingsStore`: appdata prefix, backup location, strictness, retention |
+| FR-018 Compose import | `ComposeImporter` |
 
 ## 11. Success metrics
 

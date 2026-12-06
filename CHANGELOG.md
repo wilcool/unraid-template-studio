@@ -15,6 +15,110 @@ All notable changes are documented here. Versions are the build time in
 ### Documentation
 - **readme:** drop compatibility, testing, docs index and layout sections
 
+## [2026.12.06.202955]
+### Changed — the last PRD requirements are implemented, ZIP export withdrawn
+- **ZIP export and import are withdrawn from the spec, not postponed.** A
+  template is a single `.xml` file and the plugin now says so everywhere:
+  PRD FR-013, `API_SPEC` (the `POST /export/zip` endpoint is gone),
+  `SECURITY.md` §6, `ROADMAP`, `UI_SPEC` and the README. Archive handling
+  only exists to defend against archive path traversal, so removing the
+  feature removes that whole threat surface rather than leaving a control
+  documented for code that was never written.
+- **`list` accepts `status` and `origin` filters (FR-002).** The dashboard
+  cards are now links to the list they count, and the toolbar has real
+  select fields. Both the catalog and the router validate against an enum:
+  an unknown value widens the list instead of reaching the filter, so a
+  crafted `status=…` cannot become a second behaviour to reason about.
+  Filters are preserved across pagination — page 2 used to silently widen
+  back to the whole catalog.
+- **A Config entry can be copied (FR-007).** The copy button clones the card
+  in the browser and sends it through the same `add` path "Add an entry"
+  uses, so there is one write path, not two. The copy gets a `-copy` Name
+  because two entries with the same Name make the derived ids ambiguous.
+  A saved card has no Name control (its Name is in the summary), so the copy
+  synthesises one — without it the server refused the add.
+- **The source editor has line numbers and XML highlighting (FR-009).** A
+  gutter and a painted `<pre>` sit behind an unchanged `<textarea>`, which
+  keeps the caret, selection, undo stack, form submission and screen-reader
+  behaviour; the textarea's own glyphs are transparent so the painted copy is
+  what is seen. Highlighting escapes the whole document before adding spans,
+  so template content can never inject elements. Without JavaScript the
+  textarea is still the complete editor.
+- **Validation findings carry a source line.** `DOMNode::getLineNo()` gives
+  the real position libxml recorded during the parse, exposed as
+  `TemplateDocument::lineFor()` and attached to every profile and layer
+  finding. A finding that cannot be located reports `null` rather than a
+  guessed line, and the issue list renders a button that puts the caret on
+  that line.
+- **The list shows Category and Configs again (FR-001).** The column was
+  removed earlier for layout reasons; it is back with explicit widths and the
+  table's minimum width raised, so Actions cannot be pushed off screen.
+- **Save state is visible (UX §8).** clean → dirty → saving → saved →
+  failed → conflict, rendered as a badge beside the file metadata. Unsaved
+  edits arm `beforeunload`. `REVISION_CONFLICT` is handled on its own: the
+  draft is kept, nothing is retried, and one explicit action reloads the
+  current file — a generic "save failed" invite a blind retry that would
+  overwrite somebody else's change.
+- **Config entries can be dragged to reorder.** The up/down buttons stay and
+  are the documented fallback (UI_SPEC §10 forbids drag-only ordering, and it
+  is unusable by keyboard or touch). Only saved entries are draggable: a new
+  card is appended by the server, so dragging one into the middle would show
+  an order the write cannot honour.
+
+### Added — settings the PRD asked for (FR-017)
+- **Default appdata path.** A `/mnt/...` prefix that pre-fills a new
+  template's Appdata entry. It is validated as a path (no `..`, no control
+  characters, must start `/mnt/`) and then written as text — the plugin never
+  opens, creates or probes it, so a typo costs a wrong default, never a
+  filesystem access.
+- **Backup location, as an enum.** `flash` or `appdata`, both constants. A
+  dropdown of enumerated roots cannot be turned into an arbitrary write
+  target, which is what a path field would allow (AGENTS rule 3).
+  `BackupManager` resolves its root from the setting on construction;
+  an unreadable settings file falls back to flash, the location that works
+  without the array mounted.
+- **Moving the history is copy → verify → switch → delete.** Each file is
+  copied, re-read and hash-compared before the setting changes, and the old
+  tree is removed only after the new location is persisted. A failure in any
+  earlier step leaves the previous location and every restore point intact.
+- **Validation strictness.** `compatibility` or `strict`, applied to every
+  save/apply/validate that does not carry an explicit profile. It is surfaced
+  as "Template Studio policy, not an Unraid requirement", the same wording the
+  strict profile already uses.
+- **`settings.json` joined `Config::SETTING_FILES`.** FilesystemAdapter and
+  PluginDataPurger now read that one list, so a settings file cannot be added
+  in one place and forgotten in the other — the purge would otherwise leave
+  the new file behind.
+
+### Fixed
+- **A duplicate-config finding pointed at the wrong line.** The coarse field
+  `config.name` was mapped to the first `<Config>` element, so a duplicate on
+  the *second* entry sent the user to edit the first, valid one. Findings now
+  name the entry (`config.<id>`) and a coarse `config.*` field resolves to no
+  line at all — a wrong line is worse than none. Found on device; the offline
+  fixture was single-line, where every answer is line 1.
+- **The audit whitelist existed twice and had drifted.** `settings-save` logged
+  an `appdata` key that the writer's regex allowed and the reader's separate
+  array rejected, so the plugin failed its own audit assertion on a key it had
+  just written. The whitelist is now `AuditLog::CONTEXT_KEYS`, used by both the
+  writer and `Router::activity()`, and the writer additionally refuses any key
+  not on it.
+- **The backup-move preview reported appdata as not writable.** It checked only
+  `dirname()`, and `template-studio/` does not exist before the first move, so
+  a plainly writable share was reported unwritable. The check now walks up to
+  the first existing ancestor.
+- **`PageView::render()` read the global `Factory` for three settings
+  panels.** It took injected services for everything else, which made the
+  settings panels and the starter XML they feed untestable and let a test
+  write to the real plugin directory. The filesystem adapter is now injected
+  like the rest.
+
+### Tests
+- New suites `phase4` (43 assertions) and `phase4ui` (45): filter enums,
+  entry copy through the `add` path, line numbers, settings validation, a
+  real copy/switch/purge relocation in temporary roots, and the rendered
+  markup each feature binds to. Total: **818 assertions**.
+
 ## [2026.12.06.193854]
 ### Added — explicit purge of the state uninstall keeps
 - **Settings → Plugin data** clears what the uninstall deliberately leaves on

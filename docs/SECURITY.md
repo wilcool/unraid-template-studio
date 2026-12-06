@@ -4,8 +4,8 @@
 
 The plugin handles files that influence container configuration and may
 contain sensitive values. Threats include malicious uploaded XML, path
-traversal, CSRF, XSS, unauthorized file modification, ZIP Slip,
-concurrent writes, accidental deletion and secret leakage.
+traversal, CSRF, XSS, unauthorized file modification, concurrent writes,
+accidental deletion and secret leakage.
 
 ## 2. Trust boundaries
 
@@ -55,15 +55,13 @@ concurrent writes, accidental deletion and secret leakage.
 -   Do not expose stack traces, secrets or unrestricted filesystem
     paths.
 
-## 6. ZIP import controls
+## 6. Archive formats (out of scope)
 
--   Inspect archive entries before extraction.
--   Reject absolute paths, `..` traversal, symlinks and unexpected file
-    types.
--   Enforce entry count and expanded-size limits.
--   Extract only XML files into a controlled staging directory.
--   Validate all files before importing any, or clearly report
-    partial-import semantics.
+There is no ZIP or other archive packaging or extraction, for import or
+export. A template moves in and out of the plugin as exactly one `.xml` file
+(read in the browser for import, streamed by the API for export), so archive
+path traversal ("ZIP slip") cannot occur. Any future archive support must add
+that control before it ships, not after.
 
 ## 7. Secret handling
 
@@ -124,7 +122,8 @@ dialog records the user's intent instead.
 -   CSRF request rejected.
 -   Unauthenticated modification rejected.
 -   XSS payload rendered as text.
--   Malicious ZIP path rejected.
+-   Malicious ZIP path rejected. *(Not applicable: no archive support exists;
+    a template is always a single `.xml` file. See §6.)*
 -   Concurrent stale save rejected.
 -   Failed write preserves original file.
 -   Masked values absent from logs.

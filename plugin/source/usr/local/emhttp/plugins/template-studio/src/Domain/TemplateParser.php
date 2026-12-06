@@ -41,6 +41,71 @@ final class TemplateParser
 
     public const DISPLAY_VALUES = ['always', 'advanced', 'hidden'];
 
+    /**
+     * Element name => line number from the last successful parse.
+     *
+     * DOMNode::getLineNo() gives the real source position because libxml records
+     * it during the parse, so a validator finding can name the line the user
+     * has to look at (FR-009) without a second scan of the text.
+     *
+     * Rebuilt by every parseString() call, so a stale map can never be read.
+     * Keys: lower-case element name for container fields, and `Config:<id>`
+     * for each entry.
+     *
+     * @var array<string,int>
+     */
+    private array $lastLineMap = [];
+
+    /** @return array<string,int> */
+    public function lastLineMap(): array
+    {
+        return $this->lastLineMap;
+    }
+
+    /**
+     * Element name (and `Config[<id>]`) => source line, from one pass over the
+     * parsed DOM. libxml records the line during the parse, so this is the real
+     * position and needs no second scan of the text.
+     *
+     * Keys are lower-case element names for the singleton fields a validator
+     * can name, plus `Config:<config id>` so a per-entry finding points at its
+     * own line even when several <Config> elements exist.
+     *
+     * @return array<string,int>
+     */
+    private function buildLineMap(\DOMDocument $dom): array
+    {
+        $root = $dom->documentElement;
+        if ($root === null) {
+            return [];
+        }
+        $map = [];
+        $configIndex = 0;
+        foreach ($root->childNodes as $node) {
+            if (!$node instanceof \DOMElement) {
+                continue;
+            }
+            $line = $node->getLineNo();
+            if ($line <= 0) {
+                continue;
+            }
+            $tag = strtolower($node->nodeName);
+            if (!isset($map[$tag])) {
+                $map[$tag] = $line;
+            }
+            if ($node->nodeName === 'Config') {
+                $id = $this->configId(
+                    $node->getAttribute('Name'),
+                    $node->getAttribute('Target'),
+                    ($configIndex + 1) * 10
+                );
+                $map['Config:' . $id] = $line;
+                $configIndex++;
+            }
+        }
+        return $map;
+    }
+
     public function parseFile(string $path, ?string $filename = null): TemplateDocument
     {
         $size = @filesize($path);
@@ -89,6 +154,9 @@ final class TemplateParser
         $rawErrors = libxml_get_errors();
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
+        // Remembered so the DOM can carry it: a schema/compatibility finding
+        // then points at a line instead of only naming a field (FR-009).
+        $this->lastLineMap = $ok ? $this->buildLineMap($dom) : [];
 
         if (!$ok) {
             throw TemplateStudioException::validation(
@@ -193,7 +261,8 @@ final class TemplateParser
             array_values(array_unique($unknownElements)),
             $sourceOnly,
             $container,
-            $configs
+            $configs,
+            $this->lastLineMap
         );
     }
 

@@ -24,6 +24,110 @@ Fixed
 
 Documentation
 - readme: drop compatibility, testing, docs index and layout sections
+
+### 2026.12.06.202955
+Changed — the last PRD requirements are implemented, ZIP export withdrawn
+- ZIP export and import are withdrawn from the spec, not postponed. A
+  template is a single `.xml` file and the plugin now says so everywhere:
+  PRD FR-013, `API_SPEC` (the `POST /export/zip` endpoint is gone),
+  `SECURITY.md` §6, `ROADMAP`, `UI_SPEC` and the README. Archive handling
+  only exists to defend against archive path traversal, so removing the
+  feature removes that whole threat surface rather than leaving a control
+  documented for code that was never written.
+- `list` accepts `status` and `origin` filters (FR-002). The dashboard
+  cards are now links to the list they count, and the toolbar has real
+  select fields. Both the catalog and the router validate against an enum:
+  an unknown value widens the list instead of reaching the filter, so a
+  crafted `status=…` cannot become a second behaviour to reason about.
+  Filters are preserved across pagination — page 2 used to silently widen
+  back to the whole catalog.
+- A Config entry can be copied (FR-007). The copy button clones the card
+  in the browser and sends it through the same `add` path "Add an entry"
+  uses, so there is one write path, not two. The copy gets a `-copy` Name
+  because two entries with the same Name make the derived ids ambiguous.
+  A saved card has no Name control (its Name is in the summary), so the copy
+  synthesises one — without it the server refused the add.
+- The source editor has line numbers and XML highlighting (FR-009). A
+  gutter and a painted `&lt;pre&gt;` sit behind an unchanged `&lt;textarea&gt;`, which
+  keeps the caret, selection, undo stack, form submission and screen-reader
+  behaviour; the textarea's own glyphs are transparent so the painted copy is
+  what is seen. Highlighting escapes the whole document before adding spans,
+  so template content can never inject elements. Without JavaScript the
+  textarea is still the complete editor.
+- Validation findings carry a source line. `DOMNode::getLineNo()` gives
+  the real position libxml recorded during the parse, exposed as
+  `TemplateDocument::lineFor()` and attached to every profile and layer
+  finding. A finding that cannot be located reports `null` rather than a
+  guessed line, and the issue list renders a button that puts the caret on
+  that line.
+- The list shows Category and Configs again (FR-001). The column was
+  removed earlier for layout reasons; it is back with explicit widths and the
+  table's minimum width raised, so Actions cannot be pushed off screen.
+- Save state is visible (UX §8). clean → dirty → saving → saved →
+  failed → conflict, rendered as a badge beside the file metadata. Unsaved
+  edits arm `beforeunload`. `REVISION_CONFLICT` is handled on its own: the
+  draft is kept, nothing is retried, and one explicit action reloads the
+  current file — a generic "save failed" invite a blind retry that would
+  overwrite somebody else's change.
+- Config entries can be dragged to reorder. The up/down buttons stay and
+  are the documented fallback (UI_SPEC §10 forbids drag-only ordering, and it
+  is unusable by keyboard or touch). Only saved entries are draggable: a new
+  card is appended by the server, so dragging one into the middle would show
+  an order the write cannot honour.
+
+Added — settings the PRD asked for (FR-017)
+- Default appdata path. A `/mnt/...` prefix that pre-fills a new
+  template's Appdata entry. It is validated as a path (no `..`, no control
+  characters, must start `/mnt/`) and then written as text — the plugin never
+  opens, creates or probes it, so a typo costs a wrong default, never a
+  filesystem access.
+- Backup location, as an enum. `flash` or `appdata`, both constants. A
+  dropdown of enumerated roots cannot be turned into an arbitrary write
+  target, which is what a path field would allow (AGENTS rule 3).
+  `BackupManager` resolves its root from the setting on construction;
+  an unreadable settings file falls back to flash, the location that works
+  without the array mounted.
+- Moving the history is copy → verify → switch → delete. Each file is
+  copied, re-read and hash-compared before the setting changes, and the old
+  tree is removed only after the new location is persisted. A failure in any
+  earlier step leaves the previous location and every restore point intact.
+- Validation strictness. `compatibility` or `strict`, applied to every
+  save/apply/validate that does not carry an explicit profile. It is surfaced
+  as "Template Studio policy, not an Unraid requirement", the same wording the
+  strict profile already uses.
+- `settings.json` joined `Config::SETTING_FILES`. FilesystemAdapter and
+  PluginDataPurger now read that one list, so a settings file cannot be added
+  in one place and forgotten in the other — the purge would otherwise leave
+  the new file behind.
+
+Fixed
+- A duplicate-config finding pointed at the wrong line. The coarse field
+  `config.name` was mapped to the first `&lt;Config&gt;` element, so a duplicate on
+  the *second* entry sent the user to edit the first, valid one. Findings now
+  name the entry (`config.&lt;id&gt;`) and a coarse `config.*` field resolves to no
+  line at all — a wrong line is worse than none. Found on device; the offline
+  fixture was single-line, where every answer is line 1.
+- The audit whitelist existed twice and had drifted. `settings-save` logged
+  an `appdata` key that the writer's regex allowed and the reader's separate
+  array rejected, so the plugin failed its own audit assertion on a key it had
+  just written. The whitelist is now `AuditLog::CONTEXT_KEYS`, used by both the
+  writer and `Router::activity()`, and the writer additionally refuses any key
+  not on it.
+- The backup-move preview reported appdata as not writable. It checked only
+  `dirname()`, and `template-studio/` does not exist before the first move, so
+  a plainly writable share was reported unwritable. The check now walks up to
+  the first existing ancestor.
+- `PageView::render()` read the global `Factory` for three settings
+  panels. It took injected services for everything else, which made the
+  settings panels and the starter XML they feed untestable and let a test
+  write to the real plugin directory. The filesystem adapter is now injected
+  like the rest.
+
+Tests
+- New suites `phase4` (43 assertions) and `phase4ui` (45): filter enums,
+  entry copy through the `add` path, line numbers, settings validation, a
+  real copy/switch/purge relocation in temporary roots, and the rendered
+  markup each feature binds to. Total: 818 assertions.
 </CHANGES>
 
 <!--
@@ -244,6 +348,39 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-card-value { font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
 .ts-card-label { font-size: 12px; opacity: .65; margin-top: 2px; }
+
+/* The dashboard cards double as filters, so they must read as links without
+   losing the card shape, and show which filter is active. */
+.ts-card-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+
+.ts-card-link:hover {
+  border-color: rgba(128, 128, 128, .55);
+  background: rgba(128, 128, 128, .1);
+}
+
+.ts-card-link.is-active {
+  border-color: #2f7fd1;
+  box-shadow: inset 0 0 0 1px rgba(47, 127, 209, .45);
+}
+
+.ts-card-link .ts-card-value { display: block; }
+
+.ts-filter-label {
+  font-size: 12px;
+  opacity: .7;
+  white-space: nowrap;
+}
+
+.ts-filter {
+  flex: 0 1 170px;
+  min-width: 130px;
+  max-width: 220px;
+}
 
 .ts-toolbar {
   display: flex;
@@ -530,7 +667,7 @@ require_once __DIR__ . '/src/bootstrap.php';
   margin: 0;
 }
 
-.ts-table-list { min-width: 820px; table-layout: fixed; }
+.ts-table-list { min-width: 1120px; table-layout: fixed; }
 
 .ts-table th,
 .ts-table td {
@@ -582,11 +719,13 @@ require_once __DIR__ . '/src/bootstrap.php';
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
    very long repository string truncates instead of stretching its column. */
-.ts-col-template { width: 220px; }
-.ts-col-repository { width: 240px; }
-.ts-col-origin { width: 90px; }
+.ts-col-template { width: 200px; }
+.ts-col-repository { width: 210px; }
+.ts-col-category { width: 150px; }
+.ts-col-configs { width: 70px; }
+.ts-col-origin { width: 80px; }
 .ts-col-status { width: 90px; }
-.ts-col-modified { width: 110px; }
+.ts-col-modified { width: 105px; }
 
 .ts-badge {
   display: inline-block;
@@ -709,6 +848,128 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-textarea[readonly] { opacity: .8; }
 
+/* Source editor with line numbers and highlighting.
+   The <textarea> is the control; the gutter and the painted copy sit behind
+   it. Both use identical font metrics, padding and line-height, and the
+   textarea's own glyphs are transparent — only the caret is visible — so the
+   layer and the input cannot drift apart. */
+.ts-code {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+  overflow: hidden;
+  min-height: 240px;
+}
+
+.ts-code-gutter {
+  flex: 0 0 auto;
+  min-width: 46px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: inherit;
+  opacity: .45;
+  white-space: pre;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .25);
+  background: rgba(128, 128, 128, .05);
+  will-change: transform;
+}
+
+.ts-code-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ts-code-highlight {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  tab-size: 2;
+  color: inherit;
+  will-change: transform;
+}
+
+.ts-code-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: currentColor;
+  min-height: 240px;
+  height: 100%;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.ts-code-input::selection {
+  background: rgba(47, 127, 209, .35);
+  color: transparent;
+}
+
+/* Token colours use hue only, so both the light and the dark Unraid theme stay
+   readable: every colour is a mid-tone that contrasts with either background
+   instead of assuming a white or black canvas. */
+.ts-xml-tag { color: #2f7fd1; }
+.ts-xml-tagclose { color: #2f7fd1; opacity: .85; }
+.ts-xml-pi { color: #8b5cf6; }
+.ts-xml-comment { color: #6b7280; font-style: italic; }
+.ts-xml-cdata { color: #b45309; }
+
+.ts-line-jump {
+  display: inline;
+  padding: 0 6px;
+  margin-left: 4px;
+  border: 1px solid rgba(47, 127, 209, .5);
+  border-radius: 9px;
+  background: rgba(47, 127, 209, .1);
+  color: #2f7fd1;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ts-line-jump:hover { background: rgba(47, 127, 209, .2); }
+
+/* Save state (UX §8). One word, coloured by consequence: neutral for saved,
+   warn for unsaved, error for failed, and a distinct colour for a conflict so
+   it cannot be mistaken for a plain failure. */
+.ts-save-state {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.7;
+  vertical-align: baseline;
+}
+
+.ts-save-state-clean,
+.ts-save-state-saved { opacity: .7; }
+.ts-save-state-dirty { border-color: rgba(208, 139, 31, .8); color: #b7791f; }
+.ts-save-state-saving { border-color: rgba(47, 127, 209, .7); color: #2f7fd1; }
+.ts-save-state-failed { border-color: rgba(192, 57, 43, .8); color: #c0392b; }
+.ts-save-state-conflict { border-color: rgba(139, 92, 246, .9); color: #7c3aed; background: rgba(139, 92, 246, .1); }
+
+.ts-conflict[hidden] { display: none; }
+
 .ts-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 
 .ts-issues {
@@ -820,6 +1081,25 @@ require_once __DIR__ . '/src/bootstrap.php';
 }
 
 .ts-config:hover { border-color: rgba(128, 128, 128, .45); }
+
+/* Drag handle: a hint, not a control. The whole card is draggable, and the
+   up/down buttons remain the accessible path, so this is decoration only
+   (aria-hidden in the markup) and never the sole way to reorder. */
+.ts-drag-handle {
+  flex: 0 0 auto;
+  letter-spacing: -2px;
+  opacity: .35;
+  cursor: grab;
+  font-size: 13px;
+  user-select: none;
+}
+
+.ts-config > summary:active .ts-drag-handle { cursor: grabbing; }
+
+.ts-config-dragging {
+  opacity: .5;
+  border-style: dashed;
+}
 
 .ts-config[open] {
   background: rgba(128, 128, 128, .065);
@@ -1231,6 +1511,211 @@ require_once __DIR__ . '/src/bootstrap.php';
     });
   }
 
+  /* ---------- source editor: line numbers and XML highlighting ---------- */
+
+  /*
+   * A decoration layer, not a replacement editor.
+   *
+   * The <textarea> stays the real control: it owns the caret, selection, undo
+   * stack, form submission and screen-reader behaviour. Behind it, a <pre>
+   * holds the same text painted with spans, and a gutter holds the numbers.
+   * The textarea's own text is transparent (caret still visible), so what the
+   * user sees is the painted copy — always exactly aligned because both use
+   * the same font, padding and wrapping.
+   *
+   * Escaping: the painted HTML is built by escaping the whole text first and
+   * only then adding <span> around matches of an escaped pattern. Nothing from
+   * the document is ever inserted unescaped, so a template containing markup
+   * cannot inject elements here (SECURITY.md §5).
+   */
+  function escapeXmlText(text) {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  // One pass, alternation ordered so the longest construct wins: comment,
+  // CDATA, processing instruction, then a tag. Everything between tags is
+  // text and stays uncoloured.
+  var XML_TOKEN = /(<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>)/g;
+
+  function highlightXml(source) {
+    var out = '';
+    var last = 0;
+    var match;
+    XML_TOKEN.lastIndex = 0;
+    while ((match = XML_TOKEN.exec(source)) !== null) {
+      if (match.index > last) {
+        out += escapeXmlText(source.slice(last, match.index));
+      }
+      var token = match[0];
+      var cls;
+      if (token.slice(0, 4) === '<!--') {
+        cls = 'ts-xml-comment';
+      } else if (token.slice(0, 9) === '<![CDATA[') {
+        cls = 'ts-xml-cdata';
+      } else if (token.slice(0, 2) === '<?') {
+        cls = 'ts-xml-pi';
+      } else if (token.charAt(1) === '/') {
+        cls = 'ts-xml-tagclose';
+      } else {
+        cls = 'ts-xml-tag';
+      }
+      out += '<span class="' + cls + '">' + escapeXmlText(token) + '</span>';
+      last = match.index + token.length;
+    }
+    out += escapeXmlText(source.slice(last));
+    return out;
+  }
+
+  function codeEditorInit() {
+    var wrap = root.querySelector('[data-code-editor]');
+    var input = document.getElementById('ts-xml');
+    var highlight = wrap && wrap.querySelector('[data-code-highlight]');
+    var gutter = wrap && wrap.querySelector('[data-code-gutter]');
+    if (!wrap || !input || !highlight || !gutter) {
+      return null;
+    }
+
+    var lineCount = 0;
+
+    function paint() {
+      var value = input.value;
+      // A trailing newline needs a visible placeholder line, or the painted
+      // block is one line shorter than the textarea and everything drifts up.
+      highlight.innerHTML = highlightXml(value) + (value.slice(-1) === '\n' ? ' ' : '');
+      var lines = value.split('\n').length;
+      if (lines !== lineCount) {
+        lineCount = lines;
+        var numbers = '';
+        for (var i = 1; i <= lines; i++) {
+          numbers += i + '\n';
+        }
+        gutter.textContent = numbers;
+      }
+      syncScroll();
+    }
+
+    function syncScroll() {
+      highlight.style.transform = 'translate(' + (-input.scrollLeft) + 'px, ' + (-input.scrollTop) + 'px)';
+      gutter.style.transform = 'translateY(' + (-input.scrollTop) + 'px)';
+    }
+
+    input.addEventListener('input', paint);
+    input.addEventListener('scroll', syncScroll);
+    paint();
+
+    return { paint: paint, input: input };
+  }
+
+  var codeEditor = codeEditorInit();
+
+  // Jump from a validation finding to the line it names. put the caret at the
+  // start of that line and scroll it into view, so the user lands on the text
+  // that has to change rather than only reading a number.
+  function jumpToLine(line) {
+    var input = codeEditor ? codeEditor.input : document.getElementById('ts-xml');
+    if (!input) {
+      return false;
+    }
+    var offset = 0;
+    for (var i = 1; i < line; i++) {
+      var next = input.value.indexOf('\n', offset);
+      if (next === -1) {
+        offset = input.value.length;
+        break;
+      }
+      offset = next + 1;
+    }
+    input.focus();
+    if (typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(offset, offset);
+    }
+    // 1.5 line-height in px is close enough to centre the line without
+    // measuring the rendered text.
+    var lineHeight = 18;
+    input.scrollTop = Math.max(0, (line - 3) * lineHeight);
+    if (codeEditor) {
+      codeEditor.paint();
+    }
+    return true;
+  }
+
+  /* ---------- save state ---------- */
+
+  /*
+   * clean -> dirty -> saving -> saved | failed | conflict
+   *
+   * Two documents can be dirty independently (the source textarea and the
+   * field form), so the indicator reports the one the user last touched:
+   * editing either marks the page dirty, and only a successful save of that
+   * editor clears it.
+   */
+  var saveState = 'clean';
+  // Set by a save/apply call so request() can move the indicator to saving and
+  // then to saved/failed without every caller repeating that bookkeeping.
+  var pendingSaveState = false;
+
+  function setSaveState(state, message) {
+    saveState = state;
+    var badge = root.querySelector('[data-save-state]');
+    if (badge) {
+      var labels = {
+        clean: 'Saved',
+        dirty: 'Unsaved changes',
+        saving: 'Saving…',
+        saved: 'Saved',
+        failed: 'Save failed',
+        conflict: 'Changed elsewhere'
+      };
+      badge.textContent = labels[state] || state;
+      badge.className = 'ts-save-state ts-save-state-' + state;
+      badge.setAttribute('title', message || labels[state] || '');
+    }
+    return state;
+  }
+
+  function isDirty() {
+    return saveState === 'dirty' || saveState === 'failed' || saveState === 'conflict';
+  }
+
+  // A navigation with unsaved edits is the one case where losing the draft is
+  // silent and expensive, so the browser asks first.
+  window.addEventListener('beforeunload', function (event) {
+    if (!isDirty()) {
+      return;
+    }
+    event.preventDefault();
+    event.returnValue = '';
+    return '';
+  });
+
+  // Editing the source marks the page dirty; the field form does the same
+  // through its own history hook below.
+  var sourceInput = document.getElementById('ts-xml');
+  if (sourceInput && sourceInput.getAttribute('readonly') === null) {
+    sourceInput.addEventListener('input', function () {
+      if (saveState !== 'saving') {
+        setSaveState('dirty');
+      }
+    });
+  }
+
+  setSaveState('clean');
+
+  root.addEventListener('click', function (event) {
+    var jump = event.target.closest('[data-line-jump]');
+    if (!jump) {
+      return;
+    }
+    event.preventDefault();
+    var line = parseInt(jump.getAttribute('data-line-jump'), 10);
+    if (line > 0) {
+      jumpToLine(line);
+    }
+  });
+
   // Duplicate with a rename step: the copy's container name is editable in an
   // in-page dialog before the request. The button carries the source's current
   // display name as the default, so a plain Enter keeps the obvious name.
@@ -1268,9 +1753,49 @@ require_once __DIR__ . '/src/bootstrap.php';
     }
   }
 
+  /*
+   * Conflict: the template was written by someone else since this page loaded.
+   *
+   * Retrying would overwrite their change, and reloading would silently throw
+   * the draft away, so neither happens automatically. The page states the
+   * situation and offers one explicit action (reload to get the current file);
+   * the beforeunload guard stays armed until the user takes it.
+   */
+  function handleConflict(message) {
+    setSaveState('conflict', message);
+    var target = root.querySelector('[data-conflict-note]');
+    if (!target) {
+      return;
+    }
+    target.hidden = false;
+    target.replaceChildren();
+    var heading = document.createElement('p');
+    heading.className = 'ts-note ts-note-warn';
+    heading.textContent = 'This template changed on flash since it was opened. Nothing was written. '
+      + 'Your edits are still in the form; reload to get the current file and re-apply them.';
+    target.appendChild(heading);
+    var reload = document.createElement('button');
+    reload.type = 'button';
+    reload.className = 'ts-btn';
+    reload.setAttribute('data-conflict-reload', '');
+    reload.textContent = 'Reload the current file';
+    target.appendChild(reload);
+  }
+
+  root.addEventListener('click', function (event) {
+    var reload = event.target.closest('[data-conflict-reload]');
+    if (!reload) {
+      return;
+    }
+    event.preventDefault();
+    // The user is explicitly discarding the draft here, so the guard must not
+    // block the reload that discards it.
+    setSaveState('clean');
+    window.location.reload();
+  });
+
   function request(action, params, onSuccess) {
-    var body = new URLSearchParams();
-    body.set('action', action);
+    var body = new URLSearchParams();    body.set('action', action);
     if (csrf) {
       body.set('csrf_token', csrf);
     }
@@ -1314,12 +1839,27 @@ require_once __DIR__ . '/src/bootstrap.php';
         var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
+        // A conflict is not a generic failure: the file changed under this
+        // editor, so the draft must not be retried blindly. Enter the conflict
+        // state (which keeps beforeunload armed) and offer a reload.
+        if (error.code === 'REVISION_CONFLICT') {
+          handleConflict(error.message || 'This template changed since it was opened.');
+          return;
+        }
+        if (pendingSaveState) {
+          setSaveState('failed', error.message || 'Save failed.');
+          pendingSaveState = false;
+        }
         // A validation failure carries the concrete issues; surface them in
         // the source editor's issue box instead of only a one-line flash.
         if (error.code === 'VALIDATION_FAILED' && error.details) {
           showValidationIssues(error.details);
         }
         return;
+      }
+      if (pendingSaveState) {
+        setSaveState('saved');
+        pendingSaveState = false;
       }
       onSuccess(result.json.data || {});
     }).catch(function () {
@@ -1629,6 +2169,8 @@ require_once __DIR__ . '/src/bootstrap.php';
       setFlash('Nothing changed.');
       return;
     }
+    setSaveState('saving');
+    pendingSaveState = true;
     request('apply', params, function () {
       // Reload through the edit view instead of location.reload(): a reload
       // drops the flash, so a successful Apply looked like a no-op.
@@ -1956,6 +2498,199 @@ require_once __DIR__ . '/src/bootstrap.php';
     setFlash('New entry discarded. Nothing was written.');
   }
 
+  // Copy an existing Config entry (FR-007 "duplicate").
+  //
+  // The copy is built the same way a new entry is: an existing card is cloned,
+  // its data-config bindings are rewritten to data-new, and it is inserted
+  // after its source. The server therefore receives it through `add`, exactly
+  // like a card created with "Add an entry" — there is no second code path
+  // that could write an entry differently.
+  //
+  // Name gets a -copy suffix when that name is already taken in the form,
+  // because two entries with the same Name make the derived ids ambiguous
+  // and trip the duplicate-name validation on Apply.
+  function duplicateEntry(button) {
+    var entry = button.closest('[data-config-entry]');
+    if (!entry || entry.hasAttribute('data-removed-entry')) {
+      return;
+    }
+    var list = document.getElementById('ts-config-list');
+    if (!list || !entry.parentNode) {
+      return;
+    }
+
+    var card = entry.cloneNode(true);
+    card.removeAttribute('data-config-entry');
+    card.setAttribute('data-new-entry', '1');
+    card.classList.add('ts-config-added');
+    card.classList.remove('ts-config-removed');
+    card.open = true;
+
+    Array.prototype.forEach.call(card.querySelectorAll('[data-config]'), function (input) {
+      var attribute = input.getAttribute('data-attribute');
+      input.removeAttribute('data-config');
+      input.removeAttribute('data-original');
+      if (attribute) {
+        input.setAttribute('data-new', attribute);
+      }
+    });
+
+    // A saved entry shows its Name in the summary and has no Name control, but
+    // a *new* entry must carry one (the server refuses an add without Name and
+    // Target). Add it as the first field so the copy is a valid new entry.
+    var body = card.querySelector('.ts-config-body');
+    if (body && !card.querySelector('[data-new="Name"]')) {
+      var sourceName = entry.querySelector('.ts-config-name');
+      var label = document.createElement('label');
+      label.className = 'ts-field';
+      var caption = document.createElement('span');
+      caption.textContent = 'Name';
+      var input = document.createElement('input');
+      input.className = 'ts-input';
+      input.type = 'text';
+      input.setAttribute('data-new', 'Name');
+      input.setAttribute('maxlength', '120');
+      input.value = sourceName ? sourceName.textContent.trim() : '';
+      label.appendChild(caption);
+      label.appendChild(input);
+      body.insertBefore(label, body.firstChild);
+    }
+    // The tools in the copied summary act on a saved entry; a new card only
+    // supports removal, which syncNewCard/renderer wires through data-drop-new.
+    Array.prototype.forEach.call(card.querySelectorAll('[data-move], [data-duplicate-entry], [data-remove-entry]'), function (control) {
+      control.remove();
+    });
+    var tools = card.querySelector('.ts-config-tools');
+    if (tools) {
+      var drop = document.createElement('button');
+      drop.type = 'button';
+      drop.className = 'ts-btn ts-btn-icon ts-btn-danger';
+      drop.setAttribute('data-drop-new', '');
+      drop.setAttribute('title', 'Remove this new entry');
+      drop.textContent = '\u00d7';
+      tools.appendChild(drop);
+    }
+    var summary = card.querySelector('summary');
+    var tools = card.querySelector('.ts-config-tools');
+    if (summary && tools) {
+      var tag = document.createElement('span');
+      tag.className = 'ts-badge ts-badge-user';
+      tag.textContent = 'copy';
+      summary.insertBefore(tag, tools);
+    }
+
+    // A unique Name keeps the derived ids distinct and avoids the duplicate
+    // name validation refusing the whole Apply. Every card in the list counts,
+    // saved ones (data-config) and not-yet-saved ones (data-new) alike.
+    var nameInput = card.querySelector('[data-new="Name"]');
+    entry.parentNode.insertBefore(card, entry.nextSibling);
+    if (nameInput) {
+      var taken = {};
+      Array.prototype.forEach.call(list.querySelectorAll('[data-attribute="Name"], [data-new="Name"]'), function (input) {
+        taken[input.value.trim().toLowerCase()] = true;
+      });
+      var base = nameInput.value.trim() || 'entry';
+      var candidate = base + '-copy';
+      var n = 2;
+      while (taken[candidate.toLowerCase()] && n < 100) {
+        candidate = base + '-copy-' + n;
+        n++;
+      }
+      nameInput.value = candidate;
+    }
+
+    refreshTypeFields(card);
+    syncNewCard(card);
+    updateConfigCount();
+    // The server appends a new entry at the end of the Config list (it cannot
+    // place one mid-document), so the message says where it will actually land
+    // instead of promising "right below".
+    setFlash('Entry copied as a new entry; it is appended when you press Apply fields.', 'ok');
+  }
+
+  /* ---------- drag to reorder ---------- */
+
+  /*
+   * Drag is an addition, never the only way: the up/down buttons stay and are
+   * the documented fallback (UI_SPEC §10 forbids drag-only reordering, and it
+   * is unusable with a keyboard or on touch). Both paths mutate the same DOM
+   * order, and Apply reads that order, so drag and buttons cannot disagree.
+   *
+   * Only saved entries are draggable. A not-yet-saved card is appended by the
+   * server at the end of the list, so letting it be dragged into the middle
+   * would show an order the write cannot honour.
+   */
+  function initDragReorder() {
+    var list = document.getElementById('ts-config-list');
+    if (!list) {
+      return;
+    }
+
+    var dragged = null;
+
+    list.addEventListener('dragstart', function (event) {
+      var entry = event.target.closest('[data-config-entry]');
+      if (!entry || entry.hasAttribute('data-removed-entry')) {
+        event.preventDefault();
+        return;
+      }
+      dragged = entry;
+      entry.classList.add('ts-config-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        // Some browsers require data to be set for the drag to start.
+        event.dataTransfer.setData('text/plain', entry.getAttribute('data-config-entry') || '');
+      }
+    });
+
+    list.addEventListener('dragover', function (event) {
+      if (!dragged) {
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'move';
+      }
+      var over = event.target.closest('[data-config-entry], [data-new-entry]');
+      if (!over || over === dragged) {
+        return;
+      }
+      // Drop before or after depending on which half of the card the pointer
+      // is over, so the dragged card can land on either side of a neighbour.
+      var rect = over.getBoundingClientRect();
+      var after = (event.clientY - rect.top) > rect.height / 2;
+      if (over.hasAttribute('data-new-entry')) {
+        // A new card has no document position yet; land before it rather than
+        // after, which would look like the entry was placed beyond the list.
+        after = false;
+      }
+      if (after) {
+        over.parentNode.insertBefore(dragged, over.nextSibling);
+      } else {
+        over.parentNode.insertBefore(dragged, over);
+      }
+    });
+
+    list.addEventListener('dragend', function () {
+      if (!dragged) {
+        return;
+      }
+      dragged.classList.remove('ts-config-dragging');
+      dragged = null;
+      commitFieldsHistory();
+      setFlash('Order changed. Press Apply fields to save it.');
+    });
+
+    // Safari/older engines fire drop without dragend; clear the state either way.
+    list.addEventListener('drop', function (event) {
+      if (dragged) {
+        event.preventDefault();
+      }
+    });
+  }
+
+  initDragReorder();
+
   // Reorder and remove only change the form; Apply persists them.
   function moveEntry(button) {
     var entry = button.closest('[data-config-entry]');
@@ -1988,6 +2723,8 @@ require_once __DIR__ . '/src/bootstrap.php';
     if (!params) {
       return;
     }
+    setSaveState('saving');
+    pendingSaveState = true;
     setFlash('Saving…');
     // Save validates before it writes (parse + validate, then backup + rename),
     // so there is no separate Validate step: a malformed file is refused and
@@ -2147,6 +2884,9 @@ require_once __DIR__ . '/src/bootstrap.php';
   // Live summary for a new card, and the Mode default that follows its Type.
   root.addEventListener('input', function (event) {
     if (event.target.closest && event.target.closest('#ts-fields')) {
+      if (saveState !== 'saving') {
+        setSaveState('dirty');
+      }
       scheduleFieldsHistory();
     }
     var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
@@ -2269,6 +3009,13 @@ require_once __DIR__ . '/src/bootstrap.php';
       commitFieldsHistory();
       return;
     }
+    var duplicateButton = event.target.closest('[data-duplicate-entry]');
+    if (duplicateButton) {
+      event.preventDefault();
+      duplicateEntry(duplicateButton);
+      commitFieldsHistory();
+      return;
+    }
     var dropButton = event.target.closest('[data-drop-new]');
     if (dropButton) {
       event.preventDefault();
@@ -2356,6 +3103,59 @@ require_once __DIR__ . '/src/bootstrap.php';
     }
     if (action === 'advanced-validation') { runAdvancedValidation(button); return; }
     if (action === 'template-diff') { showTemplateDiff(button); return; }
+
+    if (action === 'settings-save') {
+      var sf = document.getElementById('ts-template-settings');
+      if (!sf) { return; }
+      if (typeof sf.reportValidity === 'function' && !sf.reportValidity()) { return; }
+      request('settings-save', {
+        defaultAppdataPath: sf.elements.defaultAppdataPath.value.trim(),
+        validationProfile: sf.elements.validationProfile.value
+      }, function (data) {
+        var saved = (data && data.settings) || {};
+        setFlash('New template defaults saved. Validation: ' + (saved.validationProfile || 'compatibility') + '.', 'ok');
+      });
+      return;
+    }
+    if (action === 'backup-location-preview') {
+      var lf = document.getElementById('ts-backup-location');
+      var out = root.querySelector('[data-backup-location-result]');
+      if (!lf || !out) { return; }
+      request('backup-location', { location: lf.elements.location.value }, function (data) {
+        var p = (data && data.preview) || {};
+        out.replaceChildren();
+        var line = document.createElement('p');
+        line.className = 'ts-note';
+        line.textContent = p.from === p.to
+          ? 'That is already the current location.'
+          : p.files + ' file(s), ' + Math.round((p.bytes || 0) / 1024) + ' KB would move from '
+            + p.from + ' to ' + p.to + '.'
+            + (p.toWritable ? ' The destination is writable.' : ' The destination is not writable yet; check that the array is started.');
+        out.appendChild(line);
+      });
+      return;
+    }
+    if (action === 'backup-location-move') {
+      var mf = document.getElementById('ts-backup-location');
+      if (!mf) { return; }
+      var destination = mf.elements.location.value;
+      button.disabled = true;
+      confirmDialog({
+        title: 'Move the backup history?',
+        body: 'Every backup version is copied to "' + destination + '" and verified, the setting is saved, and only then are '
+          + 'the old copies removed. If the copy fails, nothing is deleted and the current location keeps working.',
+        confirmText: 'Move history'
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) { return; }
+        request('backup-location-move', { location: destination, confirmed: '1' }, function (data) {
+          setFlash('Moved ' + (data.files || 0) + ' file(s) to ' + data.to + '.'
+            + (data.removed && data.removed.files ? ' Removed ' + data.removed.files + ' old copy(ies).' : ''), 'ok');
+          go('?view=settings');
+        });
+      });
+      return;
+    }
 
     if (action === 'save') {
       saveEditor();
@@ -2834,6 +3634,8 @@ use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\SettingsStore;
+use TemplateStudio\Service\BackupRelocator;
 use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateDiff;
 use TemplateStudio\Service\TemplateWriter;
@@ -2841,20 +3643,21 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save', 'settings-save', 'backup-location-move'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save', 'settings-save', 'backup-location-move'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
         'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
+        'settings', 'settings-save', 'backup-location', 'backup-location-move',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -2911,6 +3714,10 @@ final class Router
             'backup-settings-save' => $this->saveBackupSettings($input),
             'backup-create' => $this->createManualBackup($input),
             'backup-lock' => $this->setBackupLock($input),
+            'settings' => $this->getSettings(),
+            'settings-save' => $this->saveSettings($input),
+            'backup-location' => $this->backupLocation($input),
+            'backup-location-move' => $this->moveBackupLocation($input),
         };
     }
 
@@ -2921,7 +3728,18 @@ final class Router
             $search = substr($search, 0, self::MAX_SEARCH_LENGTH);
         }
 
-        $rows   = $this->catalog->list($search);
+        // Filters are compared against the enum, never passed through: an
+        // unknown value widens the list rather than reaching the catalog.
+        $status = (string)($this->optionalString($input, 'status') ?? '');
+        if (!in_array($status, TemplateCatalog::FILTER_STATUSES, true)) {
+            $status = '';
+        }
+        $origin = (string)($this->optionalString($input, 'origin') ?? '');
+        if (!in_array($origin, [Config::ORIGIN_USER, Config::ORIGIN_SYSTEM], true)) {
+            $origin = '';
+        }
+
+        $rows   = $this->catalog->list($search, ['status' => $status, 'origin' => $origin]);
         $counts = ['total' => count($rows), 'user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
         foreach ($rows as $row) {
             $counts[$row['origin'] === Config::ORIGIN_USER ? 'user' : 'system']++;
@@ -2936,6 +3754,7 @@ final class Router
         return [
             'templates' => $rows,
             'counts'    => $counts,
+            'filters'   => ['search' => $search, 'status' => $status, 'origin' => $origin],
             'limits'    => [
                 'maxTemplateBytes' => Config::MAX_TEMPLATE_BYTES,
                 'backupVersions'   => Config::BACKUP_VERSIONS_PER_TEMPLATE,
@@ -2982,18 +3801,23 @@ final class Router
         $entries = [];
         foreach ($this->log->tail($limit) as $entry) {
             // Re-whitelist on read: the file is on flash and could have been
-            // edited outside the plugin. Only these keys are ever returned.
+            // edited outside the plugin. The key list is the one the writer
+            // uses (AuditLog::CONTEXT_KEYS), not a second copy — a copy already
+            // drifted once and rejected a key the plugin itself had written.
             $safe = [];
-            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision', 'recovered'] as $key) {
+            foreach (array_merge(['ts', 'action'], AuditLog::CONTEXT_KEYS) as $key) {
                 if (!isset($entry[$key])) {
                     continue;
                 }
                 if (is_bool($entry[$key])) {
                     $safe[$key] = $entry[$key];
-                } elseif (is_int($entry[$key])) {
+                } elseif (is_int($entry[$key]) || is_float($entry[$key])) {
                     $safe[$key] = $entry[$key];
                 } elseif (is_string($entry[$key])) {
                     $safe[$key] = substr($entry[$key], 0, 200);
+                } elseif (is_array($entry[$key])) {
+                    $encoded = json_encode($entry[$key], JSON_UNESCAPED_SLASHES);
+                    $safe[$key] = $encoded === false ? '[unencodable]' : substr($encoded, 0, 300);
                 }
             }
             if ($safe !== []) {
@@ -3710,12 +4534,113 @@ final class Router
         return is_string($value) && trim($value) !== '' ? $value : null;
     }
 
+    /**
+     * Get the three local settings (FR-017).
+     *
+     * Returned together with the enumerated backup locations and their roots,
+     * so the page can render the actual directory it will write to instead of
+     * making the user infer it from a label.
+     */
+    private function getSettings(): array
+    {
+        $store = new SettingsStore($this->fs);
+        $settings = $store->get();
+        $locations = [];
+        foreach (SettingsStore::LOCATIONS as $key => $root) {
+            $locations[] = [
+                'value'    => $key,
+                'path'     => $root,
+                'current'  => $key === $settings['backupLocation'],
+                'writable' => is_dir(dirname($root)) && is_writable(dirname($root)),
+            ];
+        }
+        return [
+            'settings'  => $settings + ['defaults' => SettingsStore::defaults()],
+            'locations' => $locations,
+            'profiles'  => SettingsStore::PROFILES,
+        ];
+    }
+
+    private function saveSettings(array $input): array
+    {
+        $store = new SettingsStore($this->fs);
+        $saved = $store->save([
+            'defaultAppdataPath' => $input['defaultAppdataPath'] ?? null,
+            'validationProfile'  => $input['validationProfile'] ?? null,
+        ]);
+        $this->log->record('settings-save', [
+            'profile' => $saved['validationProfile'],
+            'appdata' => $saved['defaultAppdataPath'],
+        ]);
+        return ['settings' => $saved];
+    }
+
+    /**
+     * Dry run for moving the backup history: how many files, how many bytes,
+     * and whether the destination can be written at all.
+     */
+    private function backupLocation(array $input): array
+    {
+        $destination = $this->optionalString($input, 'location')
+            ?? (new SettingsStore($this->fs))->get()['backupLocation'];
+        if (!isset(SettingsStore::LOCATIONS[$destination])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+        return ['preview' => (new BackupRelocator($this->fs))->preview($destination)];
+    }
+
+    /**
+     * Move the backup history to another enumerated location.
+     *
+     * Copy and verify first, persist the setting second, delete the old tree
+     * last. A failure in either of the first two steps leaves the previous
+     * location and every restore point untouched — which is the only
+     * acceptable outcome for a destructive settings change (AGENTS rule 8).
+     */
+    private function moveBackupLocation(array $input): array
+    {
+        if (!in_array($this->optionalString($input, 'confirmed'), ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Moving the backup history requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+        $destination = $this->requireString($input, 'location', 32);
+        if (!isset(SettingsStore::LOCATIONS[$destination])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+
+        $store   = new SettingsStore($this->fs);
+        $current = $store->get()['backupLocation'];
+        $relocator = new BackupRelocator($this->fs);
+
+        $moved = $relocator->copy($destination);
+        $store->saveBackupLocation($destination);
+        $removed = $relocator->purgeLocation($current);
+
+        $this->log->record('backup-location', [
+            'from'   => $current,
+            'to'     => $destination,
+            'files'  => $moved['files'],
+            'pruned' => $removed['files'],
+        ]);
+
+        return [
+            'from'    => $current,
+            'to'      => $destination,
+            'files'   => $moved['files'],
+            'bytes'   => $moved['bytes'],
+            'removed' => $removed,
+        ];
+    }
+
     private function profile(array $input): string
     {
         $profile = $this->optionalString($input, 'profile');
-        return in_array($profile, TemplateValidator::PROFILES, true)
-            ? $profile
-            : TemplateValidator::PROFILE_COMPATIBILITY;
+        if (in_array($profile, TemplateValidator::PROFILES, true)) {
+            return $profile;
+        }
+        // No explicit profile: use the configured strictness (FR-017) rather
+        // than always the tolerant default, so the setting has an effect on
+        // every save/apply/validate that the browser does not override.
+        return (new SettingsStore($this->fs))->validationProfile();
     }
 }
 
@@ -3765,13 +4690,43 @@ final class TemplateCatalog
     }
 
     /**
+     * Filter values the list accepts (FR-002).
+     *
+     * `attention` is the composite the dashboard already counts: anything not
+     * `ok`. `warning` is separate because a template can parse cleanly and
+     * still carry parser warnings, which is a different thing to chase.
+     */
+    public const FILTER_STATUSES = ['ok', 'attention', 'warning', 'invalid', 'empty', 'too-large', 'unreadable'];
+
+    /**
      * @param string|null $search case-insensitive substring over filename,
      *        name, repository and category
+     * @param array{status?:string,origin?:string} $filters
      * @return list<array>
      */
-    public function list(?string $search = null): array
+    public function list(?string $search = null, array $filters = []): array
     {
         $rows = $this->all();
+
+        $status = (string)($filters['status'] ?? '');
+        if ($status !== '' && in_array($status, self::FILTER_STATUSES, true)) {
+            $rows = array_values(array_filter($rows, static function (array $row) use ($status): bool {
+                return match ($status) {
+                    'attention' => $row['validationStatus'] !== 'ok',
+                    'warning'   => (int)$row['warningCount'] > 0,
+                    default     => $row['validationStatus'] === $status,
+                };
+            }));
+        }
+
+        $origin = (string)($filters['origin'] ?? '');
+        if (in_array($origin, [Config::ORIGIN_USER, Config::ORIGIN_SYSTEM], true)) {
+            $rows = array_values(array_filter(
+                $rows,
+                static fn(array $row): bool => $row['origin'] === $origin
+            ));
+        }
+
         if ($search === null || trim($search) === '') {
             return $rows;
         }
@@ -4060,6 +5015,19 @@ final class Config
     /** Origins allowed by the filesystem policy. */
     public const ORIGIN_USER = 'user';
     public const ORIGIN_SYSTEM = 'system';
+
+    /**
+     * Fixed-name files this plugin may read or write under PLUGIN_DIR.
+     *
+     * One list, checked by FilesystemAdapter before any settings read/write and
+     * by PluginDataPurger when clearing them, so a new settings file cannot be
+     * added in one place and forgotten in the other. Never derived from a
+     * browser value: these are literals matched by exact string.
+     */
+    public const SETTING_FILES = [
+        'validation-settings.json',
+        'settings.json',
+    ];
 }
 
 /*
@@ -4530,11 +5498,36 @@ final class TemplateDocument
         private readonly bool $sourceOnly = false,
         private readonly array $container = [],
         private readonly array $configs = [],
+        /** @var array<string,int> element name / "Config:<id>" => source line */
+        private readonly array $lines = [],
     ) {}
 
     public function dom(): \DOMDocument
     {
         return $this->dom;
+    }
+
+    /**
+     * Source line for a finding's field, or null when it cannot be located.
+     *
+     * `config.<id>` (the field shape the advanced layers use) resolves to that
+     * entry's own line. A coarse field (`config.name`, `config.target`) is
+     * deliberately NOT mapped: several entries can produce the same code, so
+     * any single line would point at the wrong one — the duplicate-name case
+     * reported the *first* entry when the duplicate was the second. Those
+     * findings keep `null` and the UI shows no line, which is honest.
+     */
+    public function lineFor(string $field): ?int
+    {
+        if ($field === '') {
+            return null;
+        }
+        if (str_starts_with($field, 'config.')) {
+            $id = substr($field, 7);
+            return $this->lines['Config:' . $id] ?? null;
+        }
+        $key = strtolower($field);
+        return $this->lines[$key] ?? null;
     }
 
     public function revision(): string
@@ -4653,6 +5646,71 @@ final class TemplateParser
 
     public const DISPLAY_VALUES = ['always', 'advanced', 'hidden'];
 
+    /**
+     * Element name => line number from the last successful parse.
+     *
+     * DOMNode::getLineNo() gives the real source position because libxml records
+     * it during the parse, so a validator finding can name the line the user
+     * has to look at (FR-009) without a second scan of the text.
+     *
+     * Rebuilt by every parseString() call, so a stale map can never be read.
+     * Keys: lower-case element name for container fields, and `Config:<id>`
+     * for each entry.
+     *
+     * @var array<string,int>
+     */
+    private array $lastLineMap = [];
+
+    /** @return array<string,int> */
+    public function lastLineMap(): array
+    {
+        return $this->lastLineMap;
+    }
+
+    /**
+     * Element name (and `Config[<id>]`) => source line, from one pass over the
+     * parsed DOM. libxml records the line during the parse, so this is the real
+     * position and needs no second scan of the text.
+     *
+     * Keys are lower-case element names for the singleton fields a validator
+     * can name, plus `Config:<config id>` so a per-entry finding points at its
+     * own line even when several <Config> elements exist.
+     *
+     * @return array<string,int>
+     */
+    private function buildLineMap(\DOMDocument $dom): array
+    {
+        $root = $dom->documentElement;
+        if ($root === null) {
+            return [];
+        }
+        $map = [];
+        $configIndex = 0;
+        foreach ($root->childNodes as $node) {
+            if (!$node instanceof \DOMElement) {
+                continue;
+            }
+            $line = $node->getLineNo();
+            if ($line <= 0) {
+                continue;
+            }
+            $tag = strtolower($node->nodeName);
+            if (!isset($map[$tag])) {
+                $map[$tag] = $line;
+            }
+            if ($node->nodeName === 'Config') {
+                $id = $this->configId(
+                    $node->getAttribute('Name'),
+                    $node->getAttribute('Target'),
+                    ($configIndex + 1) * 10
+                );
+                $map['Config:' . $id] = $line;
+                $configIndex++;
+            }
+        }
+        return $map;
+    }
+
     public function parseFile(string $path, ?string $filename = null): TemplateDocument
     {
         $size = @filesize($path);
@@ -4701,6 +5759,9 @@ final class TemplateParser
         $rawErrors = libxml_get_errors();
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
+        // Remembered so the DOM can carry it: a schema/compatibility finding
+        // then points at a line instead of only naming a field (FR-009).
+        $this->lastLineMap = $ok ? $this->buildLineMap($dom) : [];
 
         if (!$ok) {
             throw TemplateStudioException::validation(
@@ -4805,7 +5866,8 @@ final class TemplateParser
             array_values(array_unique($unknownElements)),
             $sourceOnly,
             $container,
-            $configs
+            $configs,
+            $this->lastLineMap
         );
     }
 
@@ -5188,10 +6250,10 @@ final class TemplateValidator
 
             if ($profile === self::PROFILE_STRICT) {
                 if (trim($entry->name) === '') {
-                    $errors[] = ['code' => 'config-name-empty', 'message' => 'A Config entry has no name.', 'field' => 'config.name'];
+                    $errors[] = ['code' => 'config-name-empty', 'message' => 'A Config entry has no name.', 'field' => 'config.' . $entry->id];
                 }
                 if (trim($entry->target) === '') {
-                    $errors[] = ['code' => 'config-target-empty', 'message' => 'Config "' . ($entry->name ?: '(unnamed)') . '" has no target.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'config-target-empty', 'message' => 'Config "' . ($entry->name ?: '(unnamed)') . '" has no target.', 'field' => 'config.' . $entry->id];
                 }
                 if (!in_array($type, TemplateParser::EDITABLE_CONFIG_TYPES, true)) {
                     $warnings[] = [
@@ -5200,19 +6262,19 @@ final class TemplateValidator
                     ];
                 }
                 if ($type === 'Path' && $entry->target !== '' && !str_starts_with($entry->target, '/')) {
-                    $errors[] = ['code' => 'path-target-relative', 'message' => 'Path Config "' . $entry->name . '" must use an absolute container path.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'path-target-relative', 'message' => 'Path Config "' . $entry->name . '" must use an absolute container path.', 'field' => 'config.' . $entry->id];
                 }
                 if ($type === 'Port' && $entry->target !== '' && !ctype_digit($entry->target)) {
-                    $errors[] = ['code' => 'port-target-not-numeric', 'message' => 'Port Config "' . $entry->name . '" must use a numeric container port.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'port-target-not-numeric', 'message' => 'Port Config "' . $entry->name . '" must use a numeric container port.', 'field' => 'config.' . $entry->id];
                 }
                 if ($type === 'Port' && $entry->target !== '' && isset($seenPorts[$entry->target])) {
-                    $errors[] = ['code' => 'duplicate-port-target', 'message' => 'Container port ' . $entry->target . ' is mapped more than once.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'duplicate-port-target', 'message' => 'Container port ' . $entry->target . ' is mapped more than once.', 'field' => 'config.' . $entry->id];
                 }
                 if ($type === 'Port') {
                     $seenPorts[$entry->target] = true;
                 }
                 if ($entry->name !== '' && isset($seenNames[$entry->name])) {
-                    $errors[] = ['code' => 'duplicate-config-name', 'message' => 'Config name "' . $entry->name . '" is used more than once.', 'field' => 'config.name'];
+                    $errors[] = ['code' => 'duplicate-config-name', 'message' => 'Config name "' . $entry->name . '" is used more than once.', 'field' => 'config.' . $entry->id];
                 }
                 $seenNames[$entry->name] = true;
             }
@@ -5231,12 +6293,33 @@ final class TemplateValidator
         return [
             'valid'    => count($errors) === 0,
             'profile'  => $profile,
-            'errors'   => $errors,
-            'warnings' => $warnings,
+            'errors'   => $this->withLines($errors, $doc),
+            'warnings' => $this->withLines($warnings, $doc),
             'policy'   => $profile === self::PROFILE_STRICT
                 ? 'Strict rules are Template Studio policy, not official Unraid requirements.'
                 : '',
         ];
+    }
+
+    /**
+     * Attach a source line to every finding that can be located (FR-009).
+     *
+     * A finding without a resolvable line keeps `line => null` rather than
+     * pointing at line 1: a wrong line is worse than none, because it sends
+     * the user to edit the wrong element.
+     *
+     * @param list<array<string,mixed>> $findings
+     * @return list<array<string,mixed>>
+     */
+    private function withLines(array $findings, TemplateDocument $doc): array
+    {
+        foreach ($findings as $index => $finding) {
+            if (isset($finding['line']) && is_int($finding['line'])) {
+                continue;
+            }
+            $findings[$index]['line'] = $doc->lineFor((string)($finding['field'] ?? ''));
+        }
+        return $findings;
     }
 
     /** Four-layer, value-redacted diagnostics. Rules are conservative and never probe the host. */
@@ -5298,6 +6381,11 @@ final class TemplateValidator
             if (preg_match('/(?:^|:)latest$/i', trim((string)($container['repository'] ?? '')))) $add('bestPractices', 'warning', 'latest-image-tag', 'repository', 'The image uses the mutable latest tag.');
         }
         foreach ($layers as $key => $layer) if (!$layer['enabled']) $layers[$key]['state'] = 'disabled'; else $layers[$key]['state'] = 'checked';
+        // Layer findings name a field too (`config.<id>`, `repository`, ...),
+        // so they get the same line treatment as the profile findings.
+        foreach ($layers as $key => $layer) {
+            $layers[$key]['findings'] = $this->withLines($layer['findings'], $doc);
+        }
         $errors = []; foreach ($layers as $layer) foreach ($layer['findings'] as $f) if ($f['severity'] === 'error') $errors[] = $f;
         return ['valid' => $errors === [], 'layers' => $layers, 'errors' => $errors, 'policy' => $policy];
     }
@@ -5477,18 +6565,42 @@ namespace TemplateStudio\Fs;
 
 use TemplateStudio\Config;
 use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Service\SettingsStore;
 
 final class BackupManager
 {
+    private readonly string $root;
     private readonly int $maxVersions;
     private readonly int $maxTotalBytes;
     private bool $settingsReadable = true;
 
+    /**
+     * The backup root the settings currently name (PRD FR-017).
+     *
+     * Read from the local settings file rather than a constant so switching
+     * the location actually moves where new versions are written. The value is
+     * an enumerated location resolved through SettingsStore::LOCATIONS — never
+     * a path from the browser. A settings file that cannot be read falls back
+     * to flash, which is the location that works without the array mounted.
+     */
+    public static function configuredRoot(?FilesystemAdapter $fs = null): string
+    {
+        try {
+            $location = (new SettingsStore($fs ?? new FilesystemAdapter()))->get()['backupLocation'];
+            return SettingsStore::backupRootFor($location);
+        } catch (\Throwable) {
+            return SettingsStore::LOCATIONS[SettingsStore::LOCATION_FLASH];
+        }
+    }
+
     public function __construct(
-        private readonly string $root = Config::PLUGIN_DIR . '/backups',
+        string $root = '',
         ?int $maxVersions = null,
         ?int $maxTotalBytes = null,
     ) {
+        // Not a promoted property: an empty argument means "whatever the
+        // settings say", which can only be resolved after construction starts.
+        $this->root = $root !== '' ? $root : self::configuredRoot();
         $this->maxVersions = max(1, $maxVersions ?? Config::BACKUP_VERSIONS_PER_TEMPLATE);
         $this->maxTotalBytes = max(1, $maxTotalBytes ?? Config::BACKUP_BYTES_TOTAL);
     }
@@ -6082,12 +7194,24 @@ final class FilesystemAdapter
     /** @var array<string,string> origin => root */
     private array $roots;
 
-    public function __construct(?array $roots = null)
+    /**
+     * @param array<string,string>|null $roots     origin => root, for tests
+     * @param string|null              $pluginDir  settings root; defaults to
+     *        Config::PLUGIN_DIR. Injectable so a test can exercise the settings
+     *        stores without writing to the real plugin directory.
+     */
+    public function __construct(?array $roots = null, private ?string $pluginDir = null)
     {
         $this->roots = $roots ?? [
             Config::ORIGIN_USER   => Config::USER_DIR,
             Config::ORIGIN_SYSTEM => Config::SYSTEM_DIR,
         ];
+    }
+
+    /** The settings root this adapter is bound to. */
+    public function pluginDir(): string
+    {
+        return $this->pluginDir ?? Config::PLUGIN_DIR;
     }
 
     public function root(string $origin): string
@@ -6258,10 +7382,9 @@ final class FilesystemAdapter
         if (!file_exists($path) && !is_link($path)) {
             return null;
         }
-        if (is_link(Config::PLUGIN_DIR) || is_link($path) || !is_file($path)) {
-            throw TemplateStudioException::pathNotAllowed('plugin-setting-path');
+        if (is_link($this->pluginDir()) || is_link($path) || !is_file($path)) {            throw TemplateStudioException::pathNotAllowed('plugin-setting-path');
         }
-        $root = realpath(Config::PLUGIN_DIR);
+        $root = realpath($this->pluginDir());
         $real = realpath($path);
         $size = @filesize($path);
         if ($root === false || $real === false || !PathPolicy::isContainedIn($real, $root) || $size === false || $size > $maxBytes) {
@@ -6278,17 +7401,17 @@ final class FilesystemAdapter
     public function writePluginSetting(string $filename, string $bytes): void
     {
         $path = $this->pluginSettingPath($filename);
-        if (is_link(Config::PLUGIN_DIR)) {
+        if (is_link($this->pluginDir())) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-root-symlink');
         }
-        if (!is_dir(Config::PLUGIN_DIR) && !@mkdir(Config::PLUGIN_DIR, 0755, true) && !is_dir(Config::PLUGIN_DIR)) {
+        if (!is_dir($this->pluginDir()) && !@mkdir($this->pluginDir(), 0755, true) && !is_dir($this->pluginDir())) {
             throw new TemplateStudioException('WRITE_FAILED', 'The plugin settings directory could not be created.');
         }
         if (is_link($path) || is_dir($path)) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-target');
         }
-        $root = realpath(Config::PLUGIN_DIR);
-        if ($root === false || dirname($path) !== Config::PLUGIN_DIR) {
+        $root = realpath($this->pluginDir());
+        if ($root === false || dirname($path) !== $this->pluginDir()) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-containment');
         }
         self::writeFileAtomic($path, $bytes);
@@ -6296,10 +7419,12 @@ final class FilesystemAdapter
 
     private function pluginSettingPath(string $filename): string
     {
-        if ($filename !== 'validation-settings.json') {
+        // Fixed names only, and one list in Config so a settings file cannot be
+        // added to a store without also being readable here and purgeable.
+        if (!in_array($filename, Config::SETTING_FILES, true)) {
             throw TemplateStudioException::pathNotAllowed('plugin-setting-name');
         }
-        return Config::PLUGIN_DIR . DIRECTORY_SEPARATOR . $filename;
+        return $this->pluginDir() . DIRECTORY_SEPARATOR . $filename;
     }
 
     /**
@@ -6525,6 +7650,27 @@ use TemplateStudio\Config;
 
 final class AuditLog
 {
+    /**
+     * The only context keys that may ever reach the log.
+     *
+     * One list, used by the writer (to drop anything else) and by
+     * `Router::activity()` (to re-whitelist on read). They drifted apart once:
+     * `settings-save` started logging `appdata`, the writer allowed it, and the
+     * reader's separate array rejected it — so the on-device harness failed on
+     * a key the plugin itself had written. A single constant cannot drift.
+     *
+     * Adding a key here is a deliberate act: it is a promise that the value is
+     * non-secret and bounded (see SECURITY.md §7 and AGENTS rule 12).
+     */
+    public const CONTEXT_KEYS = [
+        'origin', 'filename', 'from_filename', 'profile', 'backup', 'snapshot',
+        'revision', 'recovered', 'versions', 'mode', 'count', 'days', 'pruned',
+        'appdata', 'from', 'to', 'files', 'scope',
+    ];
+
+    /** Severity words that would read as a leak if a key were added blindly. */
+    private const FORBIDDEN_KEY = '/(^|_)(value|values|default|defaults|secret|password|passwd|token|credential|authorization|cookie|apikey|api_key)$/';
+
     public function __construct(
         private readonly string $path = Config::PLUGIN_DIR . '/logs/operations.jsonl',
         private readonly int $maxBytes = Config::MAX_LOG_BYTES,
@@ -6612,8 +7758,13 @@ final class AuditLog
     {
         $safe = [];
         foreach ($context as $key => $value) {
-            $name = strtolower((string)$key);
-            if (preg_match('/(^|_)(value|values|default|defaults|secret|password|passwd|token|credential|authorization|cookie|apikey|api_key)$/', $name) === 1) {
+            // Two gates, both must pass: the key has to be on the known list
+            // (so an accidental new key cannot leak a value) and must not look
+            // like a secret even if it somehow got on the list.
+            if (!in_array((string)$key, self::CONTEXT_KEYS, true)) {
+                continue;
+            }
+            if (preg_match(self::FORBIDDEN_KEY, strtolower((string)$key)) === 1) {
                 continue;
             }
             if (is_string($value)) {
@@ -6626,6 +7777,297 @@ final class AuditLog
             }
         }
         return $safe;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/BackupRelocator.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Move the backup history to another enumerated root (PRD FR-017).
+ *
+ * The move is copy -> verify -> switch -> delete, not a rename: the source is
+ * never removed until every byte has been copied and re-hashed at the
+ * destination, so an interrupted move (flash unplugged, array stopped, power
+ * lost) leaves the old, complete history in place. Only after the caller has
+ * persisted the new location does the old tree get dropped.
+ *
+ * Both roots are constants from SettingsStore::LOCATIONS. Nothing here accepts
+ * a path, and the per-file containment/symlink rules are the same ones
+ * BackupManager uses, re-checked at both ends because the two trees are on
+ * different mounts with different link semantics.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\FilesystemAdapter;
+use TemplateStudio\Fs\PathPolicy;
+
+final class BackupRelocator
+{
+    /**
+     * @param array<string,string>|null $roots location => absolute root.
+     *        Defaults to SettingsStore::LOCATIONS; tests pass a temporary pair
+     *        so a move never touches the real /boot or array.
+     */
+    public function __construct(
+        private readonly FilesystemAdapter $fs,
+        private readonly ?array $roots = null,
+    ) {}
+
+    private function rootFor(string $location): string
+    {
+        $roots = $this->roots ?? SettingsStore::LOCATIONS;
+        if (!isset($roots[$location])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+        return $roots[$location];
+    }
+
+    private function currentLocation(): string
+    {
+        return (new SettingsStore($this->fs))->get()['backupLocation'];
+    }
+
+    /**
+     * Dry-run summary for the settings page: what a move would copy.
+     *
+     * @return array{from:string,to:string,files:int,bytes:int,toExists:bool,toWritable:bool}
+     */
+    public function preview(string $destination): array
+    {
+        $target  = $this->rootFor($destination);
+        $current = $this->currentLocation();
+        $source  = $this->rootFor($current);
+
+        $files = 0;
+        $bytes = 0;
+        foreach ($this->filesUnder($source) as $file) {
+            $size = @filesize($file['path']);
+            $files++;
+            $bytes += $size === false ? 0 : (int)$size;
+        }
+
+        return [
+            'from'       => $current,
+            'to'         => $destination,
+            'files'      => $files,
+            'bytes'      => $bytes,
+            'toExists'   => is_dir($target),
+            'toWritable' => $this->directoryIsWritable($target),
+        ];
+    }
+
+    /**
+     * Copy the whole history to $destination and verify every file.
+     *
+     * Returns the counts the UI can report. Throws before anything is deleted,
+     * so a failed move is a no-op as far as the user's restore points go.
+     *
+     * @return array{from:string,to:string,files:int,bytes:int}
+     */
+    public function copy(string $destination): array
+    {
+        $current = $this->currentLocation();
+        if ($current === $destination) {
+            return ['from' => $current, 'to' => $destination, 'files' => 0, 'bytes' => 0];
+        }
+        $source = $this->rootFor($current);
+        $target = $this->rootFor($destination);
+
+        if (is_link($source)) {
+            throw TemplateStudioException::pathNotAllowed('backup-root-symlink');
+        }
+        if (is_link($target)) {
+            throw TemplateStudioException::pathNotAllowed('backup-root-symlink');
+        }
+        if (!is_dir($target) && !@mkdir($target, 0755, true) && !is_dir($target)) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The destination backup directory could not be created.');
+        }
+        $realTarget = realpath($target);
+        if ($realTarget === false) {
+            throw new TemplateStudioException('WRITE_FAILED', 'The destination backup directory could not be resolved.');
+        }
+
+        $files = 0;
+        $bytes = 0;
+        foreach ($this->filesUnder($source) as $file) {
+            $relative = $file['relative'];
+            // Relative paths come from a directory walk inside the source, but
+            // they are still checked: a name that is not a plain segment chain
+            // must never become a destination path.
+            if (!$this->isSafeRelative($relative)) {
+                throw TemplateStudioException::pathNotAllowed('backup-relative-path');
+            }
+            $destinationPath = $realTarget . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relative);
+            $destinationDir  = dirname($destinationPath);
+            if (!is_dir($destinationDir) && !@mkdir($destinationDir, 0755, true) && !is_dir($destinationDir)) {
+                throw new TemplateStudioException('WRITE_FAILED', 'A destination backup directory could not be created.');
+            }
+            if (is_link($destinationPath) || is_dir($destinationPath)) {
+                throw TemplateStudioException::pathNotAllowed('backup-destination-target');
+            }
+
+            $payload = @file_get_contents($file['path']);
+            if ($payload === false) {
+                throw new TemplateStudioException('INTERNAL_ERROR', 'A backup file could not be read while moving.');
+            }
+            FilesystemAdapter::writeFileAtomic($destinationPath, $payload);
+
+            // Re-read and compare: a FAT32/exFAT write that silently truncated
+            // would otherwise be discovered only when a restore fails.
+            $written = @file_get_contents($destinationPath);
+            if ($written === false || !hash_equals(hash('sha256', $payload), hash('sha256', $written))) {
+                throw new TemplateStudioException('BACKUP_INTEGRITY_FAILED', 'A backup file did not survive the move intact.');
+            }
+
+            $files++;
+            $bytes += strlen($payload);
+        }
+
+        return ['from' => $current, 'to' => $destination, 'files' => $files, 'bytes' => $bytes];
+    }
+
+    /**
+     * Drop the history at $location once the caller has switched to another.
+     *
+     * Only used after a verified copy and a persisted setting, so the files
+     * being removed are provably duplicates. Nothing outside the enumerated
+     * root is touched.
+     *
+     * @return array{files:int,bytes:int}
+     */
+    public function purgeLocation(string $location): array
+    {
+        $root = $this->rootFor($location);
+        if (is_link($root) || !is_dir($root)) {
+            return ['files' => 0, 'bytes' => 0];
+        }
+        $realRoot = realpath($root);
+        if ($realRoot === false) {
+            return ['files' => 0, 'bytes' => 0];
+        }
+
+        $files = 0;
+        $bytes = 0;
+        // Deepest first, so a directory is empty by the time it is removed.
+        foreach (array_reverse($this->filesUnder($root)) as $file) {
+            $size = @filesize($file['path']);
+            $real = realpath($file['path']);
+            if ($real === false || !PathPolicy::isContainedIn($real, $realRoot)) {
+                continue;
+            }
+            if (@unlink($real)) {
+                $files++;
+                $bytes += $size === false ? 0 : (int)$size;
+            }
+        }
+        $this->removeEmptyDirs($realRoot, $realRoot);
+        return ['files' => $files, 'bytes' => $bytes];
+    }
+
+    /**
+     * Every regular file under $root, with its path relative to it.
+     *
+     * Symlinks are skipped rather than followed, and the walk never descends
+     * into one: a link inside the backup tree would otherwise let a move read
+     * from, or a purge delete, something outside the root.
+     *
+     * @return list<array{path:string,relative:string}>
+     */
+    private function filesUnder(string $root): array
+    {
+        if (is_link($root) || !is_dir($root)) {
+            return [];
+        }
+        $out = [];
+        $walk = function (string $dir, string $prefix) use (&$walk, &$out): void {
+            foreach (@scandir($dir) ?: [] as $name) {
+                if ($name === '.' || $name === '..') {
+                    continue;
+                }
+                $path = $dir . DIRECTORY_SEPARATOR . $name;
+                if (is_link($path)) {
+                    continue;
+                }
+                if (is_dir($path)) {
+                    $walk($path, $prefix . $name . '/');
+                    continue;
+                }
+                if (is_file($path)) {
+                    $out[] = ['path' => $path, 'relative' => $prefix . $name];
+                }
+            }
+        };
+        $walk($root, '');
+        // Deterministic order keeps the reported counts and any partial failure
+        // reproducible from one run to the next.
+        usort($out, static fn(array $a, array $b): int => strcmp($a['relative'], $b['relative']));
+        return $out;
+    }
+
+    private function isSafeRelative(string $relative): bool
+    {
+        if ($relative === '' || str_contains($relative, "\0") || str_contains($relative, '..')) {
+            return false;
+        }
+        if (str_starts_with($relative, '/') || str_contains($relative, '\\')) {
+            return false;
+        }
+        return preg_match('#^[A-Za-z0-9][A-Za-z0-9._/-]*$#', $relative) === 1;
+    }
+
+    /**
+     * Can the destination be created and written?
+     *
+     * Walks up to the first existing ancestor instead of checking only the
+     * immediate parent: the appdata root is
+     * /mnt/user/appdata/template-studio/backups, and neither
+     * `template-studio` nor `backups` exists before the first move. Checking
+     * dirname() once reported "not writable" on a box where the share was
+     * plainly writable, which would have blocked a valid move.
+     */
+    private function directoryIsWritable(string $dir): bool
+    {
+        $candidate = $dir;
+        // Bounded: the roots are a few segments deep, and a pathological path
+        // must not walk to "/" in a loop.
+        for ($i = 0; $i < 12; $i++) {
+            if (is_dir($candidate)) {
+                return is_writable($candidate);
+            }
+            $parent = dirname($candidate);
+            if ($parent === $candidate || $parent === '' || $parent === '.') {
+                return false;
+            }
+            $candidate = $parent;
+        }
+        return false;
+    }
+
+    private function removeEmptyDirs(string $dir, string $root): void
+    {
+        if (is_link($dir) || !is_dir($dir)) {
+            return;
+        }
+        foreach (@scandir($dir) ?: [] as $name) {
+            if ($name === '.' || $name === '..') {
+                continue;
+            }
+            $path = $dir . DIRECTORY_SEPARATOR . $name;
+            if (is_dir($path) && !is_link($path)) {
+                $this->removeEmptyDirs($path, $root);
+            }
+        }
+        if ($dir !== $root && (realpath($dir) !== false) && PathPolicy::isContainedIn((string)realpath($dir), $root)) {
+            @rmdir($dir);
+        }
     }
 }
 
@@ -7457,7 +8899,9 @@ final class PluginDataPurger
         $targets = [
             ['path' => $this->backup->root() . DIRECTORY_SEPARATOR . self::RETENTION_FILE, 'root' => $this->backup->root()],
         ];
-        foreach (ValidationSettingsStore::FILES as $name) {
+        // Config::SETTING_FILES is the single list FilesystemAdapter also
+        // checks, so a settings file can never exist that this purge misses.
+        foreach (Config::SETTING_FILES as $name) {
             $targets[] = ['path' => $this->pluginDir . DIRECTORY_SEPARATOR . $name, 'root' => $this->pluginDir];
         }
         return $targets;
@@ -7560,6 +9004,218 @@ final class RecoveryIndex
         }
         usort($rows, static fn(array $a, array $b): int => $b['mtime'] <=> $a['mtime']);
         return $rows;
+    }
+}
+
+]]>
+</INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/template-studio/src/Service/SettingsStore.php">
+<INLINE>
+<![CDATA[
+<?php
+declare(strict_types=1);
+/*
+ * Local, versioned plugin settings (PRD FR-017).
+ *
+ * Three values, each one deliberately narrow:
+ *
+ *   defaultAppdataPath  a host path *prefix* used to prefill a new Path
+ *                       entry's Default. It is never opened, created or
+ *                       probed — it is text placed in a template, so a typo
+ *                       costs a wrong default, never a filesystem access.
+ *                       Still validated as `/mnt/...` so it cannot be used to
+ *                       write a template that points outside the array.
+ *   backupLocation      an enum, not a path. The two roots are constants in
+ *                       this class, because AGENTS.md rule 3 forbids accepting
+ *                       a filesystem path from the browser: a dropdown of
+ *                       enumerated roots cannot be turned into an arbitrary
+ *                       write target.
+ *   validationProfile   compatibility (tolerant, ships as the default) or
+ *                       strict (Template Studio policy). This is the
+ *                       "validation strictness" FR-017 asks for, applied to
+ *                       every validate/save/apply that does not name a
+ *                       profile explicitly.
+ *
+ * The file lives beside validation-settings.json under the fixed plugin
+ * directory and is listed in FILES so a data purge removes it with the rest.
+ */
+
+namespace TemplateStudio\Service;
+
+use TemplateStudio\Config;
+use TemplateStudio\Domain\TemplateValidator;
+use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Fs\FilesystemAdapter;
+
+final class SettingsStore
+{
+    /** Fixed-name settings files this store owns (purge names them too). */
+    public const FILES = ['settings.json'];
+
+    private const FILE = self::FILES[0];
+
+    public const LOCATION_FLASH   = 'flash';
+    public const LOCATION_APPDATA = 'appdata';
+
+    /**
+     * Where backups go for each enumerated location.
+     *
+     * flash   the plugin directory on /boot: survives a cache-disk failure and
+     *         needs no array mount, but is FAT32 with limited write endurance.
+     * appdata the usual Unraid appdata share: better endurance and room, but
+     *         unavailable while the array is stopped.
+     */
+    public const LOCATIONS = [
+        self::LOCATION_FLASH   => Config::PLUGIN_DIR . '/backups',
+        self::LOCATION_APPDATA => '/mnt/user/appdata/template-studio/backups',
+    ];
+
+    public const PROFILES = [TemplateValidator::PROFILE_COMPATIBILITY, TemplateValidator::PROFILE_STRICT];
+
+    public const DEFAULT_APPDATA_PATH = '/mnt/user/appdata';
+
+    private const MAX_APPDATA_PATH = 200;
+
+    public function __construct(private readonly FilesystemAdapter $fs) {}
+
+    /** @return array{defaultAppdataPath:string,backupLocation:string,validationProfile:string,warning?:string} */
+    public function get(): array
+    {
+        $defaults = self::defaults();
+        try {
+            $bytes = $this->fs->readPluginSetting(self::FILE);
+        } catch (TemplateStudioException) {
+            return $defaults + ['warning' => 'Local settings could not be read; defaults are being used.'];
+        }
+        if ($bytes === null) {
+            return $defaults;
+        }
+        $data = json_decode($bytes, true);
+        if (!is_array($data) || ($data['version'] ?? null) !== 1) {
+            return $defaults + ['warning' => 'Local settings are invalid; defaults are being used.'];
+        }
+
+        $appdata = is_string($data['defaultAppdataPath'] ?? null) ? $data['defaultAppdataPath'] : '';
+        $location = $data['backupLocation'] ?? null;
+        $profile = $data['validationProfile'] ?? null;
+        if (!self::isSafeAppdataPath($appdata)
+            || !is_string($location) || !isset(self::LOCATIONS[$location])
+            || !in_array($profile, self::PROFILES, true)) {
+            return $defaults + ['warning' => 'Local settings are invalid; defaults are being used.'];
+        }
+
+        return [
+            'defaultAppdataPath' => $appdata,
+            'backupLocation'     => $location,
+            'validationProfile'  => $profile,
+        ];
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'defaultAppdataPath' => self::DEFAULT_APPDATA_PATH,
+            'backupLocation'     => self::LOCATION_FLASH,
+            'validationProfile'  => TemplateValidator::PROFILE_COMPATIBILITY,
+        ];
+    }
+
+    public function save(array $input): array
+    {
+        $current = $this->get();
+        $profile = $input['validationProfile'] ?? $current['validationProfile'];
+        $appdata = $input['defaultAppdataPath'] ?? $current['defaultAppdataPath'];
+        $location = $input['backupLocation'] ?? $current['backupLocation'];
+
+        if (!is_string($profile) || !in_array($profile, self::PROFILES, true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The validation profile must be compatibility or strict.', ['reason' => 'validationProfile']);
+        }
+        if (!is_string($appdata) || !self::isSafeAppdataPath($appdata)) {
+            throw new TemplateStudioException(
+                'INVALID_REQUEST',
+                'The default appdata path must be an absolute path under /mnt/ without "..".',
+                ['reason' => 'defaultAppdataPath']
+            );
+        }
+        if (!is_string($location) || !isset(self::LOCATIONS[$location])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+
+        $this->write([
+            'defaultAppdataPath' => $appdata,
+            'backupLocation'     => $location,
+            'validationProfile'  => $profile,
+        ]);
+
+        return [
+            'defaultAppdataPath' => $appdata,
+            'backupLocation'     => $location,
+            'validationProfile'  => $profile,
+        ];
+    }
+
+    /** Persist only the backup location (the versions move separately). */
+    public function saveBackupLocation(string $location): void
+    {
+        if (!isset(self::LOCATIONS[$location])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+        $current = $this->get();
+        $this->write([
+            'defaultAppdataPath' => $current['defaultAppdataPath'],
+            'backupLocation'     => $location,
+            'validationProfile'  => $current['validationProfile'],
+        ]);
+    }
+
+    /** The validation profile every unnamed request should use. */
+    public function validationProfile(): string
+    {
+        return $this->get()['validationProfile'];
+    }
+
+    /** Absolute backup root for an enumerated location. */
+    public static function backupRootFor(string $location): string
+    {
+        if (!isset(self::LOCATIONS[$location])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+        return self::LOCATIONS[$location];
+    }
+
+    /**
+     * An appdata prefix that cannot escape /mnt and cannot carry control
+     * characters into a template. Deliberately does not check existence: the
+     * path is a suggestion written into a new template, not a place this
+     * plugin reads or writes.
+     */
+    public static function isSafeAppdataPath(string $path): bool
+    {
+        if ($path === '' || strlen($path) > self::MAX_APPDATA_PATH) {
+            return false;
+        }
+        if (!str_starts_with($path, '/mnt/')) {
+            return false;
+        }
+        if (str_contains($path, '..') || str_contains($path, "\0")) {
+            return false;
+        }
+        if (preg_match('#^/mnt/[A-Za-z0-9._/-]+$#', $path) !== 1) {
+            return false;
+        }
+        // No trailing slash and no empty segment ("//").
+        return !str_ends_with($path, '/') && !str_contains($path, '//');
+    }
+
+    private function write(array $values): void
+    {
+        $data = ['version' => 1] + $values;
+        $bytes = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        if (!is_string($bytes)) {
+            throw new TemplateStudioException('INTERNAL_ERROR', 'Local settings could not be encoded.');
+        }
+        $this->fs->writePluginSetting(self::FILE, $bytes . "\n");
     }
 }
 
@@ -8692,7 +10348,8 @@ final class ValidationSettingsStore
 {
     /**
      * Fixed-name settings files this store owns. Public so a data purge can
-     * name the same files instead of duplicating the literal.
+     * name the same files instead of duplicating the literal. Guarded by a
+     * test that asserts it is part of Config::SETTING_FILES.
      */
     public const FILES = ['validation-settings.json'];
 
@@ -8795,6 +10452,7 @@ use TemplateStudio\Fs\BackupManager;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\SettingsStore;
 use TemplateStudio\Service\TemplateEditor;
 
 final class PageView
@@ -8804,19 +10462,24 @@ final class PageView
         ?string $csrf,
         ?TemplateCatalog $catalog = null,
         ?BackupManager $backup = null,
-        ?AuditLog $log = null
+        ?AuditLog $log = null,
+        ?\TemplateStudio\Fs\FilesystemAdapter $fs = null
     ): string {
         $catalog ??= Factory::catalog();
         $backup  ??= Factory::backup();
         $log     ??= Factory::log();
+        // Settings live behind the filesystem adapter, so it is injected like
+        // the other services: reading the global Factory here would make the
+        // settings panels — and the starter XML they feed — untestable.
+        $fs      ??= Factory::filesystem();
 
         $view = (string)($get['view'] ?? 'list');
 
         try {
             $body = match ($view) {
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
-                'new'         => self::newView($csrf),
-                'settings'    => self::settingsView($get, $catalog, $backup, $csrf, $log),
+                'new'         => self::newView($csrf, $fs),
+                'settings'    => self::settingsView($get, $catalog, $backup, $csrf, $log, $fs),
                 'diagnostics' => self::diagnosticsView(),
                 default       => self::listView($get, $catalog, $backup, $csrf, $log),
             };
@@ -8842,15 +10505,51 @@ final class PageView
         . "  <Config Name=\"Appdata\" Target=\"/config\" Default=\"/mnt/user/appdata/my-container\" Mode=\"rw\" Description=\"Application data\" Type=\"Path\" Display=\"always\" Required=\"true\" Mask=\"false\"/>\n"
         . "</Container>\n";
 
+    /**
+     * The starter XML with the configured appdata prefix (FR-017).
+     *
+     * Only the Default attribute of the first Path entry is rewritten: the
+     * prefix comes from local settings, is validated as `/mnt/...` there, and
+     * is placed as text — a wrong prefix produces a wrong default, never a
+     * filesystem access.
+     */
+    private static function starterXml(string $appdataPrefix): string
+    {
+        $prefix = trim($appdataPrefix);
+        if ($prefix === '' || !str_starts_with($prefix, '/mnt/')) {
+            return self::STARTER_XML;
+        }
+        return str_replace(
+            'Default="/mnt/user/appdata/my-container"',
+            'Default="' . self::esc($prefix) . '/my-container"',
+            self::STARTER_XML
+        );
+    }
+
     /* ---------- views ---------- */
 
     private static function listView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log): string
     {
         $search = trim((string)($get['search'] ?? ''));
-        $rows   = $catalog->list($search !== '' ? $search : null);
+        $status = (string)($get['status'] ?? '');
+        $origin = (string)($get['origin'] ?? '');
+        if (!in_array($status, TemplateCatalog::FILTER_STATUSES, true)) {
+            $status = '';
+        }
+        if (!in_array($origin, [Config::ORIGIN_USER, Config::ORIGIN_SYSTEM], true)) {
+            $origin = '';
+        }
+        $filters = ['status' => $status, 'origin' => $origin];
+
+        // Counts describe the whole catalog, never the filtered view: a card
+        // that says "3 user templates" must not change to "1" just because a
+        // search is active, or the numbers stop meaning anything.
+        $all    = $catalog->all();
+        $rows   = $catalog->list($search !== '' ? $search : null, $filters);
+        $filtered = $search !== '' || $status !== '' || $origin !== '';
 
         $counts = ['user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
-        foreach ($rows as $row) {
+        foreach ($all as $row) {
             $counts[$row['origin'] === 'user' ? 'user' : 'system']++;
             if ($row['validationStatus'] !== 'ok') {
                 $counts['invalid']++;
@@ -8863,25 +10562,65 @@ final class PageView
         $html  = '<section class="ts-section">';
         $html .= self::noticeBanner($get);
         $html .= '<div class="ts-cards">';
+        // The first three cards are filters as well as counts: what the
+        // dashboard reports should be one click away from the list it counts.
         foreach ([
-            ['Templates', (string)count($rows)],
-            ['User (editable)', (string)$counts['user']],
-            ['System (read-only)', (string)$counts['system']],
-            ['Needs attention', (string)$counts['invalid']],
-        ] as [$label, $value]) {
-            $html .= '<div class="ts-card"><div class="ts-card-value">' . self::esc($value)
-                . '</div><div class="ts-card-label">' . self::esc($label) . '</div></div>';
+            ['Templates', (string)count($all), ['view' => 'list'], ''],
+            ['User (editable)', (string)$counts['user'], ['view' => 'list', 'origin' => Config::ORIGIN_USER], 'origin'],
+            ['System (read-only)', (string)$counts['system'], ['view' => 'list', 'origin' => Config::ORIGIN_SYSTEM], 'origin'],
+            ['Needs attention', (string)$counts['invalid'], ['view' => 'list', 'status' => 'attention'], 'status'],
+        ] as [$label, $value, $href, $key]) {
+            $isActive = $key !== '' && (($key === 'origin' && $origin !== '') || ($key === 'status' && $status !== ''));
+            $html .= '<a class="ts-card ts-card-link' . ($isActive ? ' is-active' : '') . '" href="' . self::esc(self::url($href)) . '">'
+                . '<span class="ts-card-value">' . self::esc($value) . '</span>'
+                . '<span class="ts-card-label">' . self::esc($label) . '</span></a>';
         }
         $html .= '</div>';
 
         $html .= '<form class="ts-toolbar" method="get" action="">'
             . '<input type="hidden" name="view" value="list">'
             . '<input class="ts-input ts-search" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
+            . '<label class="ts-filter-label" for="ts-filter-status">Status</label>'
+            . '<select class="ts-input ts-filter" id="ts-filter-status" name="status" aria-label="Filter by validation status">'
+            . '<option value=""' . ($status === '' ? ' selected' : '') . '>Any status</option>';
+        foreach ([
+            'ok'        => 'OK',
+            'attention' => 'Needs attention (any problem)',
+            'warning'   => 'Has warnings',
+            'invalid'   => 'Invalid XML',
+            'empty'     => 'Empty file',
+            'too-large' => 'Too large',
+            'unreadable' => 'Unreadable',
+        ] as $value => $label) {
+            $html .= '<option value="' . $value . '"' . ($status === $value ? ' selected' : '') . '>' . self::esc($label) . '</option>';
+        }
+        $html .= '</select>'
+            . '<label class="ts-filter-label" for="ts-filter-origin">Origin</label>'
+            . '<select class="ts-input ts-filter" id="ts-filter-origin" name="origin" aria-label="Filter by origin">'
+            . '<option value=""' . ($origin === '' ? ' selected' : '') . '>Any origin</option>'
+            . '<option value="user"' . ($origin === 'user' ? ' selected' : '') . '>User</option>'
+            . '<option value="system"' . ($origin === 'system' ? ' selected' : '') . '>System</option>'
+            . '</select>'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($search !== '' ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . ($filtered ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
             . '<span class="ts-toolbar-spacer"></span>'
             . ($csrf !== null ? '<a class="ts-btn ts-btn-new" href="' . self::url(['view' => 'new']) . '">New</a>' : '')
             . '</form>';
+
+        if ($filtered) {
+            $criteria = [];
+            if ($search !== '') {
+                $criteria[] = 'search "' . $search . '"';
+            }
+            if ($status !== '') {
+                $criteria[] = 'status ' . $status;
+            }
+            if ($origin !== '') {
+                $criteria[] = 'origin ' . $origin;
+            }
+            $html .= '<p class="ts-note">Showing ' . count($rows) . ' of ' . count($all)
+                . ' template(s) — ' . self::esc(implode(', ', $criteria)) . '.</p>';
+        }
 
         if ($counts['shadowed'] > 0) {
             $html .= '<p class="ts-note">' . self::esc((string)$counts['shadowed'])
@@ -8914,6 +10653,7 @@ final class PageView
                 . '<th class="ts-select-col"><input type="checkbox" data-batch-select-all aria-label="Select all editable templates on this page"'
                 . ($hasWritableRows ? '' : ' disabled') . '></th>'
                 . '<th class="ts-col-template">Template</th><th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
+                . '<th class="ts-col-category">Category</th><th class="ts-col-configs">Configs</th>'
                 . '<th class="ts-col-status">Status</th><th class="ts-col-modified">Modified</th><th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
@@ -9033,10 +10773,14 @@ final class PageView
         $offset = ($page - 1) * $size;
         $slice  = array_slice($rows, $offset, $size);
 
-        // Preserve the search term (and any other view params) across pages.
+        // Preserve the search term and the active filters across pages,
+        // otherwise page 2 silently widens back to the whole catalog.
         $extra = [];
-        if (($get['search'] ?? '') !== '') {
-            $extra['search'] = (string)$get['search'];
+        foreach (['search', 'status', 'origin'] as $key) {
+            $value = (string)($get[$key] ?? '');
+            if ($value !== '') {
+                $extra[$key] = $value;
+            }
         }
 
         return [$slice, [
@@ -9115,6 +10859,11 @@ final class PageView
         }
 
         $repository = (string)$row['repository'];
+        // FR-001 asks for category and configuration count in the list. The
+        // category is a whitespace-separated path list ("MediaApp:Video Tools:"),
+        // so it is shown as written and clamped to one line like the repository.
+        $category = trim((string)($row['category'] ?? ''));
+        $configs  = (int)($row['configCount'] ?? 0);
         return '<tr>'
             . '<td class="ts-select-col">' . $selection . '</td>'
             . '<td><div class="ts-name ts-ellipsis" title="' . self::esc($name) . '">' . $title . '</div>'
@@ -9122,6 +10871,9 @@ final class PageView
             . ($badgeSystem . $badgeSource) . '</td>'
             . '<td><span class="ts-badge ' . ($writable ? 'ts-badge-user' : '') . '">' . self::esc(strtoupper($row['origin'])) . '</span></td>'
             . '<td class="ts-mono ts-ellipsis ts-center" title="' . self::esc($repository) . '">' . self::esc($repository) . '</td>'
+            . '<td class="ts-ellipsis" title="' . self::esc($category) . '">'
+            . ($category !== '' ? self::esc($category) : '<span class="ts-muted">&mdash;</span>') . '</td>'
+            . '<td class="ts-nowrap ts-center">' . ($configs > 0 ? (string)$configs : '<span class="ts-muted">&mdash;</span>') . '</td>'
             . '<td><span class="ts-status ts-status-' . self::esc(self::statusClass($status)) . '">' . self::esc(strtoupper($status)) . '</span>' . $badgeWarn . '</td>'
             . '<td class="ts-nowrap">' . self::esc(self::formatIso((string)$row['modifiedAt'])) . '</td>'
             . '<td class="ts-actions-col"><div class="ts-row-actions">' . $actions . '</div></td>'
@@ -9181,7 +10933,12 @@ final class PageView
             . '</h2>';
         $html .= '<p class="ts-muted ts-mono">' . self::esc((string)$entry['filename'])
             . ' &middot; revision ' . self::esc(substr((string)$entry['revision'], 0, 12)) . '&hellip;'
-            . ' &middot; ' . (int)$entry['configCount'] . ' Config entries</p>';
+            . ' &middot; ' . (int)$entry['configCount'] . ' Config entries'
+            // Save state (UX §8). Rendered server-side as "Saved" because the
+            // document on flash is by definition clean; the script changes it
+            // to dirty/saving/failed/conflict as soon as the user edits.
+            . ' &middot; <span class="ts-save-state" data-save-state role="status" aria-live="polite">Saved</span></p>'
+            . '<div class="ts-conflict" data-conflict-note hidden></div>';
 
         if (!$writable) {
             $html .= '<p class="ts-note">This is a system template. It is shown read-only; use '
@@ -9210,8 +10967,18 @@ final class PageView
             . '<input type="hidden" name="revision" value="' . self::esc((string)$entry['revision']) . '">'
             . '<label class="ts-label" for="ts-xml">Source XML</label>'
             . '<p class="ts-muted">Editing the source keeps unknown elements, comments and namespaces. Changes are validated and backed up before saving.</p>'
-            . '<textarea id="ts-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor($xml) . '"' . $readonly . '>'
+            // Line numbers + syntax highlighting are a decoration layer behind
+            // an unmodified <textarea>: the textarea keeps the caret, selection,
+            // undo stack, form submission and accessibility, and the layer only
+            // paints colours and numbers. Without JavaScript the textarea is
+            // still complete, so this degrades to the old plain editor.
+            . '<div class="ts-code" data-code-editor>'
+            . '<div class="ts-code-gutter" aria-hidden="true" data-code-gutter></div>'
+            . '<div class="ts-code-main">'
+            . '<pre class="ts-code-highlight ts-mono" aria-hidden="true" data-code-highlight></pre>'
+            . '<textarea id="ts-xml" name="xml" class="ts-textarea ts-mono ts-code-input" spellcheck="false" rows="' . self::rowsFor($xml) . '"' . $readonly . '>'
             . self::esc($xml) . '</textarea>'
+            . '</div></div>'
             . '</form>';
 
         // Feedback next to the source buttons as well: the header flash sits at
@@ -9294,7 +11061,7 @@ final class PageView
         return $html;
     }
 
-    private static function settingsView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log): string
+    private static function settingsView(array $get, TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, AuditLog $log, \TemplateStudio\Fs\FilesystemAdapter $fs): string
     {
         $settings = $backup->retentionSettings();
         $stats = $backup->retentionStats();
@@ -9326,7 +11093,7 @@ final class PageView
             . '<p class="ts-muted">Count and age together use an OR rule: keep the newest N backups or any backup within D days. The finite policies also observe the 16 MiB flash safety cap when possible. Keep forever disables automatic cleanup and can use additional flash space.</p>'
             . '<button class="ts-btn ts-btn-new" type="button" data-action="backup-settings-save"' . $disabled . '>Save retention policy</button>'
             . '</form></section>';
-        $validation = (new \TemplateStudio\Service\ValidationSettingsStore(Factory::filesystem()))->get();
+        $validation = (new \TemplateStudio\Service\ValidationSettingsStore($fs))->get();
         $html .= '<section class="ts-section"><h2 class="ts-title">Advanced validation</h2>'
             . '<p class="ts-muted">Checks XML structure, Unraid compatibility and recommended practices. Best Practices are advisory unless changed to block.</p>'
             . '<form id="ts-validation-settings" class="ts-editor">';
@@ -9338,7 +11105,95 @@ final class PageView
             . '<option value="advisory"' . ($validation['bestPracticePolicy'] === 'advisory' ? ' selected' : '') . '>Advisory</option>'
             . '<option value="block"' . ($validation['bestPracticePolicy'] === 'block' ? ' selected' : '') . '>Block saves</option></select>'
             . '<button class="ts-btn ts-btn-new" type="button" data-action="validation-settings-save"' . $disabled . '>Save validation settings</button></form></section>';
+        $html .= self::templateSettingsPanel($disabled, $fs);
+        $html .= self::backupLocationPanel($catalog, $backup, $csrf, $disabled, $fs);
         $html .= self::pluginDataPanel($catalog, $backup, $log, $csrf);
+        return $html;
+    }
+
+    /**
+     * Defaults applied to new templates (PRD FR-017).
+     *
+     * Two settings that only change what a *new* edit starts from, never an
+     * existing file: the appdata prefix pre-fills the starter XML's Path
+     * entry, and the validation profile decides how strict the server is when
+     * a request does not name a profile itself.
+     */
+    private static function templateSettingsPanel(string $disabled, \TemplateStudio\Fs\FilesystemAdapter $fs): string
+    {
+        $settings = (new SettingsStore($fs))->get();
+        $html = '<section class="ts-section"><h2 class="ts-title">New template defaults</h2>'
+            . '<p class="ts-muted">Applied when you create a template or add a Path entry. Existing templates are not rewritten.</p>';
+        if (isset($settings['warning'])) {
+            $html .= '<p class="ts-note ts-note-warn">' . self::esc($settings['warning']) . '</p>';
+        }
+        $html .= '<form id="ts-template-settings" class="ts-editor">'
+            . '<label class="ts-label" for="ts-appdata-path">Default appdata path</label>'
+            . '<input class="ts-input" id="ts-appdata-path" name="defaultAppdataPath" type="text" maxlength="200"'
+            . ' value="' . self::esc($settings['defaultAppdataPath']) . '"' . $disabled . '>'
+            . '<p class="ts-muted">A host path prefix under <code>/mnt/</code>. A new template\'s Appdata entry becomes '
+            . '<code>&lt;prefix&gt;/&lt;container name&gt;</code>. This is text placed into the template: the plugin never '
+            . 'reads, creates or checks that directory.</p>'
+            . '<label class="ts-label" for="ts-validation-profile">Validation strictness</label>'
+            . '<select class="ts-input" id="ts-validation-profile" name="validationProfile"' . $disabled . '>';
+        foreach ([
+            'compatibility' => 'Compatibility — tolerant, warnings for unusual values',
+            'strict'        => 'Strict — Template Studio policy, blocks more saves',
+        ] as $value => $label) {
+            $html .= '<option value="' . $value . '"'
+                . ($settings['validationProfile'] === $value ? ' selected' : '') . '>' . self::esc($label) . '</option>';
+        }
+        $html .= '</select>'
+            . '<p class="ts-muted">Applied to every save, field apply and validation request that does not carry an explicit profile. '
+            . 'Strict rules are this plugin\'s policy, not an Unraid requirement.</p>'
+            . '<button class="ts-btn ts-btn-new" type="button" data-action="settings-save"' . $disabled . '>Save defaults</button>'
+            . '</form></section>';
+        return $html;
+    }
+
+    /**
+     * Backup location (PRD FR-017).
+     *
+     * An enumerated choice, not a path input: the two roots are constants, so
+     * "configure the backup location" can never become "write anywhere". The
+     * panel states the real directory, the history each location currently
+     * holds, and what a move would copy before the button is pressed.
+     */
+    private static function backupLocationPanel(TemplateCatalog $catalog, BackupManager $backup, ?string $csrf, string $disabled, \TemplateStudio\Fs\FilesystemAdapter $fs): string
+    {
+        $settings = (new SettingsStore($fs))->get();
+        $current  = $settings['backupLocation'];
+        $stats    = $backup->retentionStats();
+
+        $html = '<section class="ts-section"><h2 class="ts-title">Backup location</h2>'
+            . '<p class="ts-muted">Where backup versions are written. Flash survives a cache-disk failure and needs no array, '
+            . 'but is FAT32 with limited write endurance; appdata has room and endurance but needs the array started.</p>'
+            . '<table class="ts-table ts-summary"><tbody>';
+        foreach (SettingsStore::LOCATIONS as $value => $root) {
+            $html .= '<tr><th scope="row">' . ($value === $current ? '<strong>' . self::esc(ucfirst($value)) . ' (current)</strong>' : self::esc(ucfirst($value))) . '</th>'
+                . '<td class="ts-mono ts-wrap">' . self::esc($root) . '</td></tr>';
+        }
+        $html .= '</tbody></table>'
+            . '<p class="ts-muted">History now: ' . (int)$stats['versions'] . ' version(s), '
+            . self::esc(self::bytes((int)$stats['bytes'])) . ' in the current location.</p>';
+
+        $html .= '<form id="ts-backup-location" class="ts-editor">'
+            . '<label class="ts-label" for="ts-backup-location-select">Move history to</label>'
+            . '<select class="ts-input" id="ts-backup-location-select" name="location"' . $disabled . '>';
+        foreach (SettingsStore::LOCATIONS as $value => $root) {
+            $html .= '<option value="' . $value . '"' . ($value === $current ? ' selected' : '') . '>'
+                . self::esc(ucfirst($value)) . ' — ' . self::esc($root) . '</option>';
+        }
+        $html .= '</select>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" type="button" data-action="backup-location-preview"' . $disabled . '>Check this move</button>'
+            . '<button class="ts-btn ts-btn-danger" type="button" data-action="backup-location-move"' . $disabled . '>Move history</button>'
+            . '</div>'
+            . '<div class="ts-validation" data-backup-location-result aria-live="polite"></div>'
+            . '<p class="ts-note">A move copies every backup, re-reads each file to verify it, saves the new location, and only '
+            . 'then removes the old copies. If any step fails, the previous location and all restore points stay as they were.</p>'
+            . '</form></section>';
+
         return $html;
     }
 
@@ -9417,20 +11272,41 @@ final class PageView
         if ($errors !== []) {
             $html .= '<p class="ts-issues-title ts-status-bad">Validation errors (save is blocked)</p><ul>';
             foreach ($errors as $error) {
-                $html .= '<li><code>' . self::esc((string)($error['code'] ?? '')) . '</code> '
-                    . self::esc((string)($error['message'] ?? '')) . '</li>';
+                $html .= '<li>' . self::issueBody($error) . '</li>';
             }
             $html .= '</ul>';
         }
         if ($warnings !== []) {
             $html .= '<p class="ts-issues-title">Warnings</p><ul>';
             foreach (array_slice($warnings, 0, 20) as $warning) {
-                $html .= '<li><code>' . self::esc((string)($warning['code'] ?? '')) . '</code> '
-                    . self::esc((string)($warning['message'] ?? '')) . '</li>';
+                $html .= '<li>' . self::issueBody($warning) . '</li>';
             }
             $html .= '</ul>';
         }
         $html .= '</div>';
+        return $html;
+    }
+
+    /**
+     * One finding: code, message, and — when the document can place it — a
+     * line number the UI can jump to (FR-009).
+     *
+     * The jump is a button, not a link: the target is a textarea the script
+     * has to scroll and select inside, and an anchor cannot do that. Without
+     * JavaScript the line number is still shown, which is what a user needs.
+     */
+    private static function issueBody(array $issue): string
+    {
+        $html = '<code>' . self::esc((string)($issue['code'] ?? '')) . '</code> '
+            . self::esc((string)($issue['message'] ?? ''));
+        $line = $issue['line'] ?? null;
+        if (is_int($line) && $line > 0) {
+            $html .= ' <button type="button" class="ts-line-jump" data-line-jump="' . $line . '"'
+                . ' title="Jump to this line in the source editor">line ' . $line . '</button>';
+        }
+        if (($issue['field'] ?? '') !== '') {
+            $html .= ' <span class="ts-muted">(' . self::esc((string)$issue['field']) . ')</span>';
+        }
         return $html;
     }
 
@@ -9500,14 +11376,16 @@ final class PageView
             . '<div class="ts-config-list" id="ts-config-list">';
         foreach ($configs as $config) {
             $cid = self::esc($config->id);
-            $html .= '<details class="ts-config" data-config-entry="' . $cid . '">'
+            $html .= '<details class="ts-config" data-config-entry="' . $cid . '" draggable="true">'
                 . '<summary>'
+                    . '<span class="ts-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;&#8942;</span>'
                     . '<span class="ts-config-name">' . self::esc($config->name !== '' ? $config->name : '(unnamed)') . '</span>'
                     . '<span class="ts-badge">' . self::esc($config->type !== '' ? $config->type : 'no type') . '</span>'
                     . '<span class="ts-mono ts-muted">' . self::esc($config->target) . '</span>'
                     . '<span class="ts-config-tools">'
                         . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
                         . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon" data-duplicate-entry title="Copy this entry after itself"' . $disabled . '>Copy</button>'
                         . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
                     . '</span>'
                 . '</summary>'
@@ -9650,9 +11528,11 @@ final class PageView
                 . $input('Description', 200, true)
             . '</div></details></template>';
     }
-    private static function newView(?string $csrf): string
+    private static function newView(?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs): string
     {
         $disabled = $csrf === null ? ' disabled' : '';
+        $settings = (new SettingsStore($fs))->get();
+        $starter  = self::starterXml($settings['defaultAppdataPath']);
 
         $html  = '<section class="ts-section">';
         $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
@@ -9692,8 +11572,8 @@ final class PageView
             . '<p class="ts-muted">One file name ending in .xml. Use my-&lt;something&gt;.xml to match '
             . 'Unraid\'s convention for user templates.</p>'
             . '<label class="ts-label" for="ts-new-xml">Source XML</label>'
-            . '<textarea id="ts-new-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor(self::STARTER_XML) . '">'
-            . self::esc(self::STARTER_XML) . '</textarea>'
+            . '<textarea id="ts-new-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor($starter) . '">'
+            . self::esc($starter) . '</textarea>'
             . '<div class="ts-actions">'
             . '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-new"' . $disabled . '>Format XML</button>'
             . '</div>'
@@ -9982,7 +11862,10 @@ require_once __DIR__ . '/Config.php';
 require_once __DIR__ . '/Error/TemplateStudioException.php';
 require_once __DIR__ . '/Fs/PathPolicy.php';
 require_once __DIR__ . '/Fs/FilesystemAdapter.php';
+// Settings before BackupManager: the backup root is resolved from settings.
+require_once __DIR__ . '/Service/SettingsStore.php';
 require_once __DIR__ . '/Fs/BackupManager.php';
+require_once __DIR__ . '/Service/BackupRelocator.php';
 require_once __DIR__ . '/Domain/ConfigEntry.php';
 require_once __DIR__ . '/Domain/TemplateDocument.php';
 require_once __DIR__ . '/Domain/TemplateParser.php';

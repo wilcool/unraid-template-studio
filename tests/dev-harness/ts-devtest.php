@@ -227,12 +227,18 @@ $entries = array_values(array_filter($log->tail(100), static function (array $e)
 $actions = array_column($entries, 'action');
 ok('audit log recorded the run', in_array('create', $actions, true) && in_array('save', $actions, true) && in_array('delete', $actions, true), implode(',', array_slice($actions, 0, 8)));
 ok('audit log carries no file content', !str_contains(json_encode($entries), 'ghcr.io'));
+// The whitelist is AuditLog::CONTEXT_KEYS — the same constant the writer uses.
+// A hand-copied array here drifted once: settings-save logged `appdata`, the
+// writer allowed it, and this assertion rejected a key the plugin itself wrote.
+$allowedKeys = array_merge(['ts', 'action'], \TemplateStudio\Service\AuditLog::CONTEXT_KEYS);
+$leak = null;
 foreach ($entries as $e) {
-    if (array_diff(array_keys($e), ['ts', 'action', 'origin', 'filename', 'profile', 'backup', 'snapshot', 'revision', 'recovered']) !== []) {
-        ok('audit entries expose only whitelisted keys', false, implode(',', array_keys($e)));
+    if (array_diff(array_keys($e), $allowedKeys) !== []) {
+        $leak = implode(',', array_keys($e));
         break;
     }
 }
+ok('audit entries expose only whitelisted keys', $leak === null, (string)$leak);
 
 /* ------------------------------------------------------------- validation */
 echo "\n=== 11. hostile input on the real filesystem ===\n";

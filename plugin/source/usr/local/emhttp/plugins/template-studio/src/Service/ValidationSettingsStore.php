@@ -11,7 +11,8 @@ final class ValidationSettingsStore
 {
     /**
      * Fixed-name settings files this store owns. Public so a data purge can
-     * name the same files instead of duplicating the literal.
+     * name the same files instead of duplicating the literal. Guarded by a
+     * test that asserts it is part of Config::SETTING_FILES.
      */
     public const FILES = ['validation-settings.json'];
 

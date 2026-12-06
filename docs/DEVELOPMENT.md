@@ -31,6 +31,8 @@ plugin/
     src/Service/                write transaction, audit log
     src/Api/                    router, HTTP shell, CSRF, JSON envelope
     src/Service/RecoveryIndex.php  deleted-but-restorable templates
+    src/Service/SettingsStore.php  local settings (appdata prefix, backup location, strictness)
+    src/Service/BackupRelocator.php  verified copy/move of the backup history
     src/Ui/PageView.php         list / editor / new / diagnostics views
     src/Factory.php             per-request composition root
     src/DiagnosticsView.php     Phase 0 page (presentation only)
@@ -38,7 +40,9 @@ plugin/
 tests/
   run.php                       test entry point (runs every suite)
   support.php                   assertion harness (no PHPUnit)
-  suites/                       phase0, filesystem, parser, catalog, writer, api, package
+  suites/                       phase0, filesystem, parser, catalog, writer, api,
+                                diff, editor, compose, phase4, phase4ui, package,
+                                community_apps
   fixtures/xml/                 corpus (synthetic + real-world), stored as *.xml.fixture
 ```
 

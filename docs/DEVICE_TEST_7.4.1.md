@@ -373,7 +373,8 @@ Five follow-up fixes, verified on the same box:
    findings are no longer rendered; only layers with findings or a `disabled`
    layer show a heading.
 
-On-device results: offline suite **638 assertions, 0 failures**; the five
+On-device results: offline suite **638 assertions, 0 failures** at that point in
+time (now 818 — the suite grows with every feature); the five
 dev-harnesses **169 assertions, 0 failures**.
 
 A flash-level note for future installs: `/boot/config/plugins/template-studio.plg`
@@ -467,3 +468,70 @@ Test artefacts were cleaned up: `/tmp/ts-*.plg` removed, the planted
 the pre-test state restored from `/tmp/ts-state-backup-20261206-185128`
 (10 versions, 371 log lines, both panels rendering again) so the device was
 left as found apart from the installed plugin code.
+
+## 7. Phase 4 round (2026-12-06, 20:20–20:35)
+
+Version tested: `2026.12.06.202955` (18 files added/changed since
+`2026.12.06.185703`). Box: Tower, Unraid 7.4.1, PHP 8.4.28, 21 user
+templates. Pre-test state saved to
+`/tmp/ts-state-backup-20261206-202451`; the 21 templates were not touched
+over the whole round (count and AList's 6 Config entries re-checked after
+cleanup).
+
+### Harnesses
+
+| Harness | Result |
+| --- | --- |
+| `ts-devtest.php` | 69 PASS / 0 FAIL |
+| `ts-webgui.php` | 30 PASS / 0 FAIL |
+| `ts-csrf.php` | 14 PASS / 0 FAIL |
+| `ts-phase2.php` | 52 PASS / 0 FAIL |
+| `ts-webgui-json.php page` | 4 PASS / 0 FAIL |
+| `ts-webgui-json.php api` | 5 PASS / 0 FAIL |
+
+### What was driven over real HTTP
+
+Authenticated session reused from `/var/lib/php/sess_*`, `Host: 192.168.2.6`
+matching the cookie name (the rule recorded in the 2026-12-06 memory), CSRF
+double-sent as field + `X-TS-CSRF`.
+
+- **Settings (FR-017).** `settings-save` wrote `settings.json` with
+  `defaultAppdataPath`, `backupLocation`, `validationProfile`. `?view=new`
+  then served `Default="/mnt/user/appdata/devtest/my-container"`, i.e. the
+  configured prefix reached the starter XML. `/etc/passwd` was refused with
+  `INVALID_REQUEST`.
+- **Backup location move.** `backup-location` previewed 4 files / 1677 B,
+  then `backup-location-move` (without `confirmed` → refused) copied and
+  verified all 4 to `/mnt/user/appdata/template-studio/backups/`, switched the
+  setting, and removed the flash copies (`removed.files = 4`). `backups` and
+  `recoverable` kept working from the new root with `integrity: ok`, so the
+  move is transparent to restore and to the Deleted-templates panel. Moving
+  back to flash worked the same way (8 files, because two saves happened in
+  between).
+- **Filters (FR-002).** `?view=list&status=attention` rendered
+  "Showing 0 of 21 template(s)"; the API echoed
+  `filters: {status: "attention"}` and returned only the filtered rows. The
+  Category column renders (`ts-col-category`).
+- **Editor (FR-009 / UX §8).** The edit page carries the gutter, the painted
+  layer, the save-state badge, the conflict region, the copy control and
+  `draggable="true"` cards. A stale save returned `REVISION_CONFLICT`; saving
+  the unchanged document with the current revision succeeded.
+- **Entry copy (FR-007).** Copying `Data Path` through the `add` path grew the
+  template from 6 to 7 Config entries with `Data Path-copy` appended, then
+  removing it restored 6. AList's file was left as found.
+
+### Defects this round found (both fixed before finishing)
+
+| # | Defect | Why off-device tests missed it |
+| --- | --- | --- |
+| 1 | Duplicate-config findings pointed at the **first** `<Config>` line when the duplicate was the second, because the coarse field `config.name` was mapped to the first entry's line. | The offline suite used a single-line fixture, where every answer is line 1; the on-box multi-line probe produced `line=6` for an entry on line 7. Findings now name the entry (`config.<id>`) and a coarse `config.*` field maps to `null` rather than a guess. |
+| 2 | `settings-save` logged an `appdata` context key that the reader's hard-coded whitelist rejected — the plugin failed its own audit assertion on a key it had just written. | The writer filtered with a regex and the reader with a separate array; unit tests only exercised keys both already knew. The whitelist is now one constant (`AuditLog::CONTEXT_KEYS`) used by both ends, with a suite assertion that the writer never strays outside it. |
+| 3 | The move preview reported `toWritable: false` for appdata, although `/mnt/user/appdata` is `drwxrwxrwx`, because only `dirname()` was checked and `template-studio/` did not exist yet. | The offline test used a destination whose parent existed. The check now walks up to the first existing ancestor. |
+
+### Still not verified
+
+Unchanged from §3: a human click-through of the drag interaction, the
+highlight layer's caret alignment at unusual font sizes, CSP acceptance of the
+inlined page body in every browser profile, and the Add Container selector
+recognising a generated template. The scripted checks above prove the payloads
+and the rendered markup, not a person driving the browser.

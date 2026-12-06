@@ -94,6 +94,211 @@
     });
   }
 
+  /* ---------- source editor: line numbers and XML highlighting ---------- */
+
+  /*
+   * A decoration layer, not a replacement editor.
+   *
+   * The <textarea> stays the real control: it owns the caret, selection, undo
+   * stack, form submission and screen-reader behaviour. Behind it, a <pre>
+   * holds the same text painted with spans, and a gutter holds the numbers.
+   * The textarea's own text is transparent (caret still visible), so what the
+   * user sees is the painted copy — always exactly aligned because both use
+   * the same font, padding and wrapping.
+   *
+   * Escaping: the painted HTML is built by escaping the whole text first and
+   * only then adding <span> around matches of an escaped pattern. Nothing from
+   * the document is ever inserted unescaped, so a template containing markup
+   * cannot inject elements here (SECURITY.md §5).
+   */
+  function escapeXmlText(text) {
+    return text
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  // One pass, alternation ordered so the longest construct wins: comment,
+  // CDATA, processing instruction, then a tag. Everything between tags is
+  // text and stays uncoloured.
+  var XML_TOKEN = /(<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<\/?[A-Za-z_][\w.:-]*(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>)/g;
+
+  function highlightXml(source) {
+    var out = '';
+    var last = 0;
+    var match;
+    XML_TOKEN.lastIndex = 0;
+    while ((match = XML_TOKEN.exec(source)) !== null) {
+      if (match.index > last) {
+        out += escapeXmlText(source.slice(last, match.index));
+      }
+      var token = match[0];
+      var cls;
+      if (token.slice(0, 4) === '<!--') {
+        cls = 'ts-xml-comment';
+      } else if (token.slice(0, 9) === '<![CDATA[') {
+        cls = 'ts-xml-cdata';
+      } else if (token.slice(0, 2) === '<?') {
+        cls = 'ts-xml-pi';
+      } else if (token.charAt(1) === '/') {
+        cls = 'ts-xml-tagclose';
+      } else {
+        cls = 'ts-xml-tag';
+      }
+      out += '<span class="' + cls + '">' + escapeXmlText(token) + '</span>';
+      last = match.index + token.length;
+    }
+    out += escapeXmlText(source.slice(last));
+    return out;
+  }
+
+  function codeEditorInit() {
+    var wrap = root.querySelector('[data-code-editor]');
+    var input = document.getElementById('ts-xml');
+    var highlight = wrap && wrap.querySelector('[data-code-highlight]');
+    var gutter = wrap && wrap.querySelector('[data-code-gutter]');
+    if (!wrap || !input || !highlight || !gutter) {
+      return null;
+    }
+
+    var lineCount = 0;
+
+    function paint() {
+      var value = input.value;
+      // A trailing newline needs a visible placeholder line, or the painted
+      // block is one line shorter than the textarea and everything drifts up.
+      highlight.innerHTML = highlightXml(value) + (value.slice(-1) === '\n' ? ' ' : '');
+      var lines = value.split('\n').length;
+      if (lines !== lineCount) {
+        lineCount = lines;
+        var numbers = '';
+        for (var i = 1; i <= lines; i++) {
+          numbers += i + '\n';
+        }
+        gutter.textContent = numbers;
+      }
+      syncScroll();
+    }
+
+    function syncScroll() {
+      highlight.style.transform = 'translate(' + (-input.scrollLeft) + 'px, ' + (-input.scrollTop) + 'px)';
+      gutter.style.transform = 'translateY(' + (-input.scrollTop) + 'px)';
+    }
+
+    input.addEventListener('input', paint);
+    input.addEventListener('scroll', syncScroll);
+    paint();
+
+    return { paint: paint, input: input };
+  }
+
+  var codeEditor = codeEditorInit();
+
+  // Jump from a validation finding to the line it names. put the caret at the
+  // start of that line and scroll it into view, so the user lands on the text
+  // that has to change rather than only reading a number.
+  function jumpToLine(line) {
+    var input = codeEditor ? codeEditor.input : document.getElementById('ts-xml');
+    if (!input) {
+      return false;
+    }
+    var offset = 0;
+    for (var i = 1; i < line; i++) {
+      var next = input.value.indexOf('\n', offset);
+      if (next === -1) {
+        offset = input.value.length;
+        break;
+      }
+      offset = next + 1;
+    }
+    input.focus();
+    if (typeof input.setSelectionRange === 'function') {
+      input.setSelectionRange(offset, offset);
+    }
+    // 1.5 line-height in px is close enough to centre the line without
+    // measuring the rendered text.
+    var lineHeight = 18;
+    input.scrollTop = Math.max(0, (line - 3) * lineHeight);
+    if (codeEditor) {
+      codeEditor.paint();
+    }
+    return true;
+  }
+
+  /* ---------- save state ---------- */
+
+  /*
+   * clean -> dirty -> saving -> saved | failed | conflict
+   *
+   * Two documents can be dirty independently (the source textarea and the
+   * field form), so the indicator reports the one the user last touched:
+   * editing either marks the page dirty, and only a successful save of that
+   * editor clears it.
+   */
+  var saveState = 'clean';
+  // Set by a save/apply call so request() can move the indicator to saving and
+  // then to saved/failed without every caller repeating that bookkeeping.
+  var pendingSaveState = false;
+
+  function setSaveState(state, message) {
+    saveState = state;
+    var badge = root.querySelector('[data-save-state]');
+    if (badge) {
+      var labels = {
+        clean: 'Saved',
+        dirty: 'Unsaved changes',
+        saving: 'Saving…',
+        saved: 'Saved',
+        failed: 'Save failed',
+        conflict: 'Changed elsewhere'
+      };
+      badge.textContent = labels[state] || state;
+      badge.className = 'ts-save-state ts-save-state-' + state;
+      badge.setAttribute('title', message || labels[state] || '');
+    }
+    return state;
+  }
+
+  function isDirty() {
+    return saveState === 'dirty' || saveState === 'failed' || saveState === 'conflict';
+  }
+
+  // A navigation with unsaved edits is the one case where losing the draft is
+  // silent and expensive, so the browser asks first.
+  window.addEventListener('beforeunload', function (event) {
+    if (!isDirty()) {
+      return;
+    }
+    event.preventDefault();
+    event.returnValue = '';
+    return '';
+  });
+
+  // Editing the source marks the page dirty; the field form does the same
+  // through its own history hook below.
+  var sourceInput = document.getElementById('ts-xml');
+  if (sourceInput && sourceInput.getAttribute('readonly') === null) {
+    sourceInput.addEventListener('input', function () {
+      if (saveState !== 'saving') {
+        setSaveState('dirty');
+      }
+    });
+  }
+
+  setSaveState('clean');
+
+  root.addEventListener('click', function (event) {
+    var jump = event.target.closest('[data-line-jump]');
+    if (!jump) {
+      return;
+    }
+    event.preventDefault();
+    var line = parseInt(jump.getAttribute('data-line-jump'), 10);
+    if (line > 0) {
+      jumpToLine(line);
+    }
+  });
+
   // Duplicate with a rename step: the copy's container name is editable in an
   // in-page dialog before the request. The button carries the source's current
   // display name as the default, so a plain Enter keeps the obvious name.
@@ -131,9 +336,49 @@
     }
   }
 
+  /*
+   * Conflict: the template was written by someone else since this page loaded.
+   *
+   * Retrying would overwrite their change, and reloading would silently throw
+   * the draft away, so neither happens automatically. The page states the
+   * situation and offers one explicit action (reload to get the current file);
+   * the beforeunload guard stays armed until the user takes it.
+   */
+  function handleConflict(message) {
+    setSaveState('conflict', message);
+    var target = root.querySelector('[data-conflict-note]');
+    if (!target) {
+      return;
+    }
+    target.hidden = false;
+    target.replaceChildren();
+    var heading = document.createElement('p');
+    heading.className = 'ts-note ts-note-warn';
+    heading.textContent = 'This template changed on flash since it was opened. Nothing was written. '
+      + 'Your edits are still in the form; reload to get the current file and re-apply them.';
+    target.appendChild(heading);
+    var reload = document.createElement('button');
+    reload.type = 'button';
+    reload.className = 'ts-btn';
+    reload.setAttribute('data-conflict-reload', '');
+    reload.textContent = 'Reload the current file';
+    target.appendChild(reload);
+  }
+
+  root.addEventListener('click', function (event) {
+    var reload = event.target.closest('[data-conflict-reload]');
+    if (!reload) {
+      return;
+    }
+    event.preventDefault();
+    // The user is explicitly discarding the draft here, so the guard must not
+    // block the reload that discards it.
+    setSaveState('clean');
+    window.location.reload();
+  });
+
   function request(action, params, onSuccess) {
-    var body = new URLSearchParams();
-    body.set('action', action);
+    var body = new URLSearchParams();    body.set('action', action);
     if (csrf) {
       body.set('csrf_token', csrf);
     }
@@ -177,12 +422,27 @@
         var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
+        // A conflict is not a generic failure: the file changed under this
+        // editor, so the draft must not be retried blindly. Enter the conflict
+        // state (which keeps beforeunload armed) and offer a reload.
+        if (error.code === 'REVISION_CONFLICT') {
+          handleConflict(error.message || 'This template changed since it was opened.');
+          return;
+        }
+        if (pendingSaveState) {
+          setSaveState('failed', error.message || 'Save failed.');
+          pendingSaveState = false;
+        }
         // A validation failure carries the concrete issues; surface them in
         // the source editor's issue box instead of only a one-line flash.
         if (error.code === 'VALIDATION_FAILED' && error.details) {
           showValidationIssues(error.details);
         }
         return;
+      }
+      if (pendingSaveState) {
+        setSaveState('saved');
+        pendingSaveState = false;
       }
       onSuccess(result.json.data || {});
     }).catch(function () {
@@ -492,6 +752,8 @@
       setFlash('Nothing changed.');
       return;
     }
+    setSaveState('saving');
+    pendingSaveState = true;
     request('apply', params, function () {
       // Reload through the edit view instead of location.reload(): a reload
       // drops the flash, so a successful Apply looked like a no-op.
@@ -819,6 +1081,199 @@
     setFlash('New entry discarded. Nothing was written.');
   }
 
+  // Copy an existing Config entry (FR-007 "duplicate").
+  //
+  // The copy is built the same way a new entry is: an existing card is cloned,
+  // its data-config bindings are rewritten to data-new, and it is inserted
+  // after its source. The server therefore receives it through `add`, exactly
+  // like a card created with "Add an entry" — there is no second code path
+  // that could write an entry differently.
+  //
+  // Name gets a -copy suffix when that name is already taken in the form,
+  // because two entries with the same Name make the derived ids ambiguous
+  // and trip the duplicate-name validation on Apply.
+  function duplicateEntry(button) {
+    var entry = button.closest('[data-config-entry]');
+    if (!entry || entry.hasAttribute('data-removed-entry')) {
+      return;
+    }
+    var list = document.getElementById('ts-config-list');
+    if (!list || !entry.parentNode) {
+      return;
+    }
+
+    var card = entry.cloneNode(true);
+    card.removeAttribute('data-config-entry');
+    card.setAttribute('data-new-entry', '1');
+    card.classList.add('ts-config-added');
+    card.classList.remove('ts-config-removed');
+    card.open = true;
+
+    Array.prototype.forEach.call(card.querySelectorAll('[data-config]'), function (input) {
+      var attribute = input.getAttribute('data-attribute');
+      input.removeAttribute('data-config');
+      input.removeAttribute('data-original');
+      if (attribute) {
+        input.setAttribute('data-new', attribute);
+      }
+    });
+
+    // A saved entry shows its Name in the summary and has no Name control, but
+    // a *new* entry must carry one (the server refuses an add without Name and
+    // Target). Add it as the first field so the copy is a valid new entry.
+    var body = card.querySelector('.ts-config-body');
+    if (body && !card.querySelector('[data-new="Name"]')) {
+      var sourceName = entry.querySelector('.ts-config-name');
+      var label = document.createElement('label');
+      label.className = 'ts-field';
+      var caption = document.createElement('span');
+      caption.textContent = 'Name';
+      var input = document.createElement('input');
+      input.className = 'ts-input';
+      input.type = 'text';
+      input.setAttribute('data-new', 'Name');
+      input.setAttribute('maxlength', '120');
+      input.value = sourceName ? sourceName.textContent.trim() : '';
+      label.appendChild(caption);
+      label.appendChild(input);
+      body.insertBefore(label, body.firstChild);
+    }
+    // The tools in the copied summary act on a saved entry; a new card only
+    // supports removal, which syncNewCard/renderer wires through data-drop-new.
+    Array.prototype.forEach.call(card.querySelectorAll('[data-move], [data-duplicate-entry], [data-remove-entry]'), function (control) {
+      control.remove();
+    });
+    var tools = card.querySelector('.ts-config-tools');
+    if (tools) {
+      var drop = document.createElement('button');
+      drop.type = 'button';
+      drop.className = 'ts-btn ts-btn-icon ts-btn-danger';
+      drop.setAttribute('data-drop-new', '');
+      drop.setAttribute('title', 'Remove this new entry');
+      drop.textContent = '\u00d7';
+      tools.appendChild(drop);
+    }
+    var summary = card.querySelector('summary');
+    var tools = card.querySelector('.ts-config-tools');
+    if (summary && tools) {
+      var tag = document.createElement('span');
+      tag.className = 'ts-badge ts-badge-user';
+      tag.textContent = 'copy';
+      summary.insertBefore(tag, tools);
+    }
+
+    // A unique Name keeps the derived ids distinct and avoids the duplicate
+    // name validation refusing the whole Apply. Every card in the list counts,
+    // saved ones (data-config) and not-yet-saved ones (data-new) alike.
+    var nameInput = card.querySelector('[data-new="Name"]');
+    entry.parentNode.insertBefore(card, entry.nextSibling);
+    if (nameInput) {
+      var taken = {};
+      Array.prototype.forEach.call(list.querySelectorAll('[data-attribute="Name"], [data-new="Name"]'), function (input) {
+        taken[input.value.trim().toLowerCase()] = true;
+      });
+      var base = nameInput.value.trim() || 'entry';
+      var candidate = base + '-copy';
+      var n = 2;
+      while (taken[candidate.toLowerCase()] && n < 100) {
+        candidate = base + '-copy-' + n;
+        n++;
+      }
+      nameInput.value = candidate;
+    }
+
+    refreshTypeFields(card);
+    syncNewCard(card);
+    updateConfigCount();
+    // The server appends a new entry at the end of the Config list (it cannot
+    // place one mid-document), so the message says where it will actually land
+    // instead of promising "right below".
+    setFlash('Entry copied as a new entry; it is appended when you press Apply fields.', 'ok');
+  }
+
+  /* ---------- drag to reorder ---------- */
+
+  /*
+   * Drag is an addition, never the only way: the up/down buttons stay and are
+   * the documented fallback (UI_SPEC §10 forbids drag-only reordering, and it
+   * is unusable with a keyboard or on touch). Both paths mutate the same DOM
+   * order, and Apply reads that order, so drag and buttons cannot disagree.
+   *
+   * Only saved entries are draggable. A not-yet-saved card is appended by the
+   * server at the end of the list, so letting it be dragged into the middle
+   * would show an order the write cannot honour.
+   */
+  function initDragReorder() {
+    var list = document.getElementById('ts-config-list');
+    if (!list) {
+      return;
+    }
+
+    var dragged = null;
+
+    list.addEventListener('dragstart', function (event) {
+      var entry = event.target.closest('[data-config-entry]');
+      if (!entry || entry.hasAttribute('data-removed-entry')) {
+        event.preventDefault();
+        return;
+      }
+      dragged = entry;
+      entry.classList.add('ts-config-dragging');
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        // Some browsers require data to be set for the drag to start.
+        event.dataTransfer.setData('text/plain', entry.getAttribute('data-config-entry') || '');
+      }
+    });
+
+    list.addEventListener('dragover', function (event) {
+      if (!dragged) {
+        return;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'move';
+      }
+      var over = event.target.closest('[data-config-entry], [data-new-entry]');
+      if (!over || over === dragged) {
+        return;
+      }
+      // Drop before or after depending on which half of the card the pointer
+      // is over, so the dragged card can land on either side of a neighbour.
+      var rect = over.getBoundingClientRect();
+      var after = (event.clientY - rect.top) > rect.height / 2;
+      if (over.hasAttribute('data-new-entry')) {
+        // A new card has no document position yet; land before it rather than
+        // after, which would look like the entry was placed beyond the list.
+        after = false;
+      }
+      if (after) {
+        over.parentNode.insertBefore(dragged, over.nextSibling);
+      } else {
+        over.parentNode.insertBefore(dragged, over);
+      }
+    });
+
+    list.addEventListener('dragend', function () {
+      if (!dragged) {
+        return;
+      }
+      dragged.classList.remove('ts-config-dragging');
+      dragged = null;
+      commitFieldsHistory();
+      setFlash('Order changed. Press Apply fields to save it.');
+    });
+
+    // Safari/older engines fire drop without dragend; clear the state either way.
+    list.addEventListener('drop', function (event) {
+      if (dragged) {
+        event.preventDefault();
+      }
+    });
+  }
+
+  initDragReorder();
+
   // Reorder and remove only change the form; Apply persists them.
   function moveEntry(button) {
     var entry = button.closest('[data-config-entry]');
@@ -851,6 +1306,8 @@
     if (!params) {
       return;
     }
+    setSaveState('saving');
+    pendingSaveState = true;
     setFlash('Saving…');
     // Save validates before it writes (parse + validate, then backup + rename),
     // so there is no separate Validate step: a malformed file is refused and
@@ -1010,6 +1467,9 @@
   // Live summary for a new card, and the Mode default that follows its Type.
   root.addEventListener('input', function (event) {
     if (event.target.closest && event.target.closest('#ts-fields')) {
+      if (saveState !== 'saving') {
+        setSaveState('dirty');
+      }
       scheduleFieldsHistory();
     }
     var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
@@ -1132,6 +1592,13 @@
       commitFieldsHistory();
       return;
     }
+    var duplicateButton = event.target.closest('[data-duplicate-entry]');
+    if (duplicateButton) {
+      event.preventDefault();
+      duplicateEntry(duplicateButton);
+      commitFieldsHistory();
+      return;
+    }
     var dropButton = event.target.closest('[data-drop-new]');
     if (dropButton) {
       event.preventDefault();
@@ -1219,6 +1686,59 @@
     }
     if (action === 'advanced-validation') { runAdvancedValidation(button); return; }
     if (action === 'template-diff') { showTemplateDiff(button); return; }
+
+    if (action === 'settings-save') {
+      var sf = document.getElementById('ts-template-settings');
+      if (!sf) { return; }
+      if (typeof sf.reportValidity === 'function' && !sf.reportValidity()) { return; }
+      request('settings-save', {
+        defaultAppdataPath: sf.elements.defaultAppdataPath.value.trim(),
+        validationProfile: sf.elements.validationProfile.value
+      }, function (data) {
+        var saved = (data && data.settings) || {};
+        setFlash('New template defaults saved. Validation: ' + (saved.validationProfile || 'compatibility') + '.', 'ok');
+      });
+      return;
+    }
+    if (action === 'backup-location-preview') {
+      var lf = document.getElementById('ts-backup-location');
+      var out = root.querySelector('[data-backup-location-result]');
+      if (!lf || !out) { return; }
+      request('backup-location', { location: lf.elements.location.value }, function (data) {
+        var p = (data && data.preview) || {};
+        out.replaceChildren();
+        var line = document.createElement('p');
+        line.className = 'ts-note';
+        line.textContent = p.from === p.to
+          ? 'That is already the current location.'
+          : p.files + ' file(s), ' + Math.round((p.bytes || 0) / 1024) + ' KB would move from '
+            + p.from + ' to ' + p.to + '.'
+            + (p.toWritable ? ' The destination is writable.' : ' The destination is not writable yet; check that the array is started.');
+        out.appendChild(line);
+      });
+      return;
+    }
+    if (action === 'backup-location-move') {
+      var mf = document.getElementById('ts-backup-location');
+      if (!mf) { return; }
+      var destination = mf.elements.location.value;
+      button.disabled = true;
+      confirmDialog({
+        title: 'Move the backup history?',
+        body: 'Every backup version is copied to "' + destination + '" and verified, the setting is saved, and only then are '
+          + 'the old copies removed. If the copy fails, nothing is deleted and the current location keeps working.',
+        confirmText: 'Move history'
+      }).then(function (confirmed) {
+        button.disabled = false;
+        if (!confirmed) { return; }
+        request('backup-location-move', { location: destination, confirmed: '1' }, function (data) {
+          setFlash('Moved ' + (data.files || 0) + ' file(s) to ' + data.to + '.'
+            + (data.removed && data.removed.files ? ' Removed ' + data.removed.files + ' old copy(ies).' : ''), 'ok');
+          go('?view=settings');
+        });
+      });
+      return;
+    }
 
     if (action === 'save') {
       saveEditor();

@@ -25,6 +25,8 @@ use TemplateStudio\Fs\PathPolicy;
 use TemplateStudio\Service\AuditLog;
 use TemplateStudio\Service\PluginDataPurger;
 use TemplateStudio\Service\RecoveryIndex;
+use TemplateStudio\Service\SettingsStore;
+use TemplateStudio\Service\BackupRelocator;
 use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateDiff;
 use TemplateStudio\Service\TemplateWriter;
@@ -32,20 +34,21 @@ use TemplateStudio\Service\ComposeImporter;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save', 'settings-save', 'backup-location-move'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save', 'settings-save', 'backup-location-move'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
         'create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview',
         'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
         'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
+        'settings', 'settings-save', 'backup-location', 'backup-location-move',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -102,6 +105,10 @@ final class Router
             'backup-settings-save' => $this->saveBackupSettings($input),
             'backup-create' => $this->createManualBackup($input),
             'backup-lock' => $this->setBackupLock($input),
+            'settings' => $this->getSettings(),
+            'settings-save' => $this->saveSettings($input),
+            'backup-location' => $this->backupLocation($input),
+            'backup-location-move' => $this->moveBackupLocation($input),
         };
     }
 
@@ -112,7 +119,18 @@ final class Router
             $search = substr($search, 0, self::MAX_SEARCH_LENGTH);
         }
 
-        $rows   = $this->catalog->list($search);
+        // Filters are compared against the enum, never passed through: an
+        // unknown value widens the list rather than reaching the catalog.
+        $status = (string)($this->optionalString($input, 'status') ?? '');
+        if (!in_array($status, TemplateCatalog::FILTER_STATUSES, true)) {
+            $status = '';
+        }
+        $origin = (string)($this->optionalString($input, 'origin') ?? '');
+        if (!in_array($origin, [Config::ORIGIN_USER, Config::ORIGIN_SYSTEM], true)) {
+            $origin = '';
+        }
+
+        $rows   = $this->catalog->list($search, ['status' => $status, 'origin' => $origin]);
         $counts = ['total' => count($rows), 'user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
         foreach ($rows as $row) {
             $counts[$row['origin'] === Config::ORIGIN_USER ? 'user' : 'system']++;
@@ -127,6 +145,7 @@ final class Router
         return [
             'templates' => $rows,
             'counts'    => $counts,
+            'filters'   => ['search' => $search, 'status' => $status, 'origin' => $origin],
             'limits'    => [
                 'maxTemplateBytes' => Config::MAX_TEMPLATE_BYTES,
                 'backupVersions'   => Config::BACKUP_VERSIONS_PER_TEMPLATE,
@@ -173,18 +192,23 @@ final class Router
         $entries = [];
         foreach ($this->log->tail($limit) as $entry) {
             // Re-whitelist on read: the file is on flash and could have been
-            // edited outside the plugin. Only these keys are ever returned.
+            // edited outside the plugin. The key list is the one the writer
+            // uses (AuditLog::CONTEXT_KEYS), not a second copy — a copy already
+            // drifted once and rejected a key the plugin itself had written.
             $safe = [];
-            foreach (['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision', 'recovered'] as $key) {
+            foreach (array_merge(['ts', 'action'], AuditLog::CONTEXT_KEYS) as $key) {
                 if (!isset($entry[$key])) {
                     continue;
                 }
                 if (is_bool($entry[$key])) {
                     $safe[$key] = $entry[$key];
-                } elseif (is_int($entry[$key])) {
+                } elseif (is_int($entry[$key]) || is_float($entry[$key])) {
                     $safe[$key] = $entry[$key];
                 } elseif (is_string($entry[$key])) {
                     $safe[$key] = substr($entry[$key], 0, 200);
+                } elseif (is_array($entry[$key])) {
+                    $encoded = json_encode($entry[$key], JSON_UNESCAPED_SLASHES);
+                    $safe[$key] = $encoded === false ? '[unencodable]' : substr($encoded, 0, 300);
                 }
             }
             if ($safe !== []) {
@@ -901,11 +925,112 @@ final class Router
         return is_string($value) && trim($value) !== '' ? $value : null;
     }
 
+    /**
+     * Get the three local settings (FR-017).
+     *
+     * Returned together with the enumerated backup locations and their roots,
+     * so the page can render the actual directory it will write to instead of
+     * making the user infer it from a label.
+     */
+    private function getSettings(): array
+    {
+        $store = new SettingsStore($this->fs);
+        $settings = $store->get();
+        $locations = [];
+        foreach (SettingsStore::LOCATIONS as $key => $root) {
+            $locations[] = [
+                'value'    => $key,
+                'path'     => $root,
+                'current'  => $key === $settings['backupLocation'],
+                'writable' => is_dir(dirname($root)) && is_writable(dirname($root)),
+            ];
+        }
+        return [
+            'settings'  => $settings + ['defaults' => SettingsStore::defaults()],
+            'locations' => $locations,
+            'profiles'  => SettingsStore::PROFILES,
+        ];
+    }
+
+    private function saveSettings(array $input): array
+    {
+        $store = new SettingsStore($this->fs);
+        $saved = $store->save([
+            'defaultAppdataPath' => $input['defaultAppdataPath'] ?? null,
+            'validationProfile'  => $input['validationProfile'] ?? null,
+        ]);
+        $this->log->record('settings-save', [
+            'profile' => $saved['validationProfile'],
+            'appdata' => $saved['defaultAppdataPath'],
+        ]);
+        return ['settings' => $saved];
+    }
+
+    /**
+     * Dry run for moving the backup history: how many files, how many bytes,
+     * and whether the destination can be written at all.
+     */
+    private function backupLocation(array $input): array
+    {
+        $destination = $this->optionalString($input, 'location')
+            ?? (new SettingsStore($this->fs))->get()['backupLocation'];
+        if (!isset(SettingsStore::LOCATIONS[$destination])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+        return ['preview' => (new BackupRelocator($this->fs))->preview($destination)];
+    }
+
+    /**
+     * Move the backup history to another enumerated location.
+     *
+     * Copy and verify first, persist the setting second, delete the old tree
+     * last. A failure in either of the first two steps leaves the previous
+     * location and every restore point untouched — which is the only
+     * acceptable outcome for a destructive settings change (AGENTS rule 8).
+     */
+    private function moveBackupLocation(array $input): array
+    {
+        if (!in_array($this->optionalString($input, 'confirmed'), ['1', 'true', 'yes'], true)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Moving the backup history requires explicit confirmation.', ['reason' => 'confirmation']);
+        }
+        $destination = $this->requireString($input, 'location', 32);
+        if (!isset(SettingsStore::LOCATIONS[$destination])) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Unknown backup location.', ['reason' => 'backupLocation']);
+        }
+
+        $store   = new SettingsStore($this->fs);
+        $current = $store->get()['backupLocation'];
+        $relocator = new BackupRelocator($this->fs);
+
+        $moved = $relocator->copy($destination);
+        $store->saveBackupLocation($destination);
+        $removed = $relocator->purgeLocation($current);
+
+        $this->log->record('backup-location', [
+            'from'   => $current,
+            'to'     => $destination,
+            'files'  => $moved['files'],
+            'pruned' => $removed['files'],
+        ]);
+
+        return [
+            'from'    => $current,
+            'to'      => $destination,
+            'files'   => $moved['files'],
+            'bytes'   => $moved['bytes'],
+            'removed' => $removed,
+        ];
+    }
+
     private function profile(array $input): string
     {
         $profile = $this->optionalString($input, 'profile');
-        return in_array($profile, TemplateValidator::PROFILES, true)
-            ? $profile
-            : TemplateValidator::PROFILE_COMPATIBILITY;
+        if (in_array($profile, TemplateValidator::PROFILES, true)) {
+            return $profile;
+        }
+        // No explicit profile: use the configured strictness (FR-017) rather
+        // than always the tolerant default, so the setting has an effect on
+        // every save/apply/validate that the browser does not override.
+        return (new SettingsStore($this->fs))->validationProfile();
     }
 }

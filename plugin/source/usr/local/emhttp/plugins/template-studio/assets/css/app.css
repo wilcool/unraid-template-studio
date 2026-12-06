@@ -70,6 +70,39 @@
 .ts-card-value { font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
 .ts-card-label { font-size: 12px; opacity: .65; margin-top: 2px; }
 
+/* The dashboard cards double as filters, so they must read as links without
+   losing the card shape, and show which filter is active. */
+.ts-card-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+
+.ts-card-link:hover {
+  border-color: rgba(128, 128, 128, .55);
+  background: rgba(128, 128, 128, .1);
+}
+
+.ts-card-link.is-active {
+  border-color: #2f7fd1;
+  box-shadow: inset 0 0 0 1px rgba(47, 127, 209, .45);
+}
+
+.ts-card-link .ts-card-value { display: block; }
+
+.ts-filter-label {
+  font-size: 12px;
+  opacity: .7;
+  white-space: nowrap;
+}
+
+.ts-filter {
+  flex: 0 1 170px;
+  min-width: 130px;
+  max-width: 220px;
+}
+
 .ts-toolbar {
   display: flex;
   gap: 8px;
@@ -355,7 +388,7 @@
   margin: 0;
 }
 
-.ts-table-list { min-width: 820px; table-layout: fixed; }
+.ts-table-list { min-width: 1120px; table-layout: fixed; }
 
 .ts-table th,
 .ts-table td {
@@ -407,11 +440,13 @@
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
    very long repository string truncates instead of stretching its column. */
-.ts-col-template { width: 220px; }
-.ts-col-repository { width: 240px; }
-.ts-col-origin { width: 90px; }
+.ts-col-template { width: 200px; }
+.ts-col-repository { width: 210px; }
+.ts-col-category { width: 150px; }
+.ts-col-configs { width: 70px; }
+.ts-col-origin { width: 80px; }
 .ts-col-status { width: 90px; }
-.ts-col-modified { width: 110px; }
+.ts-col-modified { width: 105px; }
 
 .ts-badge {
   display: inline-block;
@@ -534,6 +569,128 @@
 
 .ts-textarea[readonly] { opacity: .8; }
 
+/* Source editor with line numbers and highlighting.
+   The <textarea> is the control; the gutter and the painted copy sit behind
+   it. Both use identical font metrics, padding and line-height, and the
+   textarea's own glyphs are transparent — only the caret is visible — so the
+   layer and the input cannot drift apart. */
+.ts-code {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+  overflow: hidden;
+  min-height: 240px;
+}
+
+.ts-code-gutter {
+  flex: 0 0 auto;
+  min-width: 46px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: inherit;
+  opacity: .45;
+  white-space: pre;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .25);
+  background: rgba(128, 128, 128, .05);
+  will-change: transform;
+}
+
+.ts-code-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ts-code-highlight {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  tab-size: 2;
+  color: inherit;
+  will-change: transform;
+}
+
+.ts-code-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: currentColor;
+  min-height: 240px;
+  height: 100%;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.ts-code-input::selection {
+  background: rgba(47, 127, 209, .35);
+  color: transparent;
+}
+
+/* Token colours use hue only, so both the light and the dark Unraid theme stay
+   readable: every colour is a mid-tone that contrasts with either background
+   instead of assuming a white or black canvas. */
+.ts-xml-tag { color: #2f7fd1; }
+.ts-xml-tagclose { color: #2f7fd1; opacity: .85; }
+.ts-xml-pi { color: #8b5cf6; }
+.ts-xml-comment { color: #6b7280; font-style: italic; }
+.ts-xml-cdata { color: #b45309; }
+
+.ts-line-jump {
+  display: inline;
+  padding: 0 6px;
+  margin-left: 4px;
+  border: 1px solid rgba(47, 127, 209, .5);
+  border-radius: 9px;
+  background: rgba(47, 127, 209, .1);
+  color: #2f7fd1;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ts-line-jump:hover { background: rgba(47, 127, 209, .2); }
+
+/* Save state (UX §8). One word, coloured by consequence: neutral for saved,
+   warn for unsaved, error for failed, and a distinct colour for a conflict so
+   it cannot be mistaken for a plain failure. */
+.ts-save-state {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.7;
+  vertical-align: baseline;
+}
+
+.ts-save-state-clean,
+.ts-save-state-saved { opacity: .7; }
+.ts-save-state-dirty { border-color: rgba(208, 139, 31, .8); color: #b7791f; }
+.ts-save-state-saving { border-color: rgba(47, 127, 209, .7); color: #2f7fd1; }
+.ts-save-state-failed { border-color: rgba(192, 57, 43, .8); color: #c0392b; }
+.ts-save-state-conflict { border-color: rgba(139, 92, 246, .9); color: #7c3aed; background: rgba(139, 92, 246, .1); }
+
+.ts-conflict[hidden] { display: none; }
+
 .ts-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 
 .ts-issues {
@@ -645,6 +802,25 @@
 }
 
 .ts-config:hover { border-color: rgba(128, 128, 128, .45); }
+
+/* Drag handle: a hint, not a control. The whole card is draggable, and the
+   up/down buttons remain the accessible path, so this is decoration only
+   (aria-hidden in the markup) and never the sole way to reorder. */
+.ts-drag-handle {
+  flex: 0 0 auto;
+  letter-spacing: -2px;
+  opacity: .35;
+  cursor: grab;
+  font-size: 13px;
+  user-select: none;
+}
+
+.ts-config > summary:active .ts-drag-handle { cursor: grabbing; }
+
+.ts-config-dragging {
+  opacity: .5;
+  border-style: dashed;
+}
 
 .ts-config[open] {
   background: rgba(128, 128, 128, .065);
