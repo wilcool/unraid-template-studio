@@ -5,6 +5,7 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+## [2026.12.06.193854]
 ### Added — explicit purge of the state uninstall keeps
 - **Settings → Plugin data** clears what the uninstall deliberately leaves on
   flash. Because `Method="remove"` only removes code (rule 8: a deleted
