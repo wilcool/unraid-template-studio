@@ -887,6 +887,41 @@ class WorkflowConfigTests(unittest.TestCase):
                 self.assertIn("actions/create-github-app-token", text)
                 self.assertNotIn("secrets.GITHUB_TOKEN", text)
 
+    def test_step_output_references_resolve(self):
+        """A typo in steps.<id>.outputs silently yields an empty string."""
+        import yaml
+
+        for name in ("ci.yml", "daily-release.yml", "publish-release.yml"):
+            data = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+            for job_name, job in data["jobs"].items():
+                steps = job.get("steps") or []
+                defined = {step["id"] for step in steps if "id" in step}
+                dumped = yaml.safe_dump(job, default_flow_style=False)
+
+                for referenced in re.findall(r"steps\.([A-Za-z0-9_-]+)\.", dumped):
+                    with self.subTest(workflow=name, job=job_name, step=referenced):
+                        self.assertIn(
+                            referenced,
+                            defined,
+                            f"{name}: job '{job_name}' references "
+                            f"steps.{referenced} but no step defines that id",
+                        )
+
+    def test_dispatch_inputs_are_declared(self):
+        import yaml
+
+        for name in ("daily-release.yml", "publish-release.yml"):
+            data = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+            triggers = data.get("on", data.get(True))
+
+            declared = set((triggers.get("workflow_dispatch") or {}).get("inputs") or {})
+            dumped = yaml.safe_dump(data["jobs"], default_flow_style=False)
+
+            for referenced in re.findall(r"inputs\.([A-Za-z0-9_-]+)", dumped):
+                with self.subTest(workflow=name, input=referenced):
+                    self.assertIn(referenced, declared)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

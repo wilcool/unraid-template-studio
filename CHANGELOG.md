@@ -55,10 +55,13 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
   `plugin/VERSION` actually changed in the push. A docs-only sync that touches
   `CHANGELOG.md` is no longer mistaken for a release, and the CHANGELOG section,
   the `.plg` version and its `<CHANGES>` block are validated before a tag exists.
-- **`tests/release/test_release_automation.py`** - 42 tests over commit parsing,
+- **`tests/release/test_release_automation.py`** - 44 tests over commit parsing,
   CHANGELOG-to-`.plg` extraction, and `prepare` in throwaway git repositories
   with a bare `origin`: release, sync, postponed, duplicate tag, duplicate
-  section and dry-run. CI runs them in a `release automation` job.
+  section and dry-run. They also check that every `steps.<id>.outputs` and
+  `inputs.<name>` a workflow uses is actually declared, since a typo there
+  resolves to an empty string instead of an error. CI runs them in a
+  `release automation` job.
 
 ## [2026.12.07]
 
