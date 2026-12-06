@@ -229,9 +229,10 @@ changes (`AGENTS.md` rule 15).
 `.gitattributes` forces LF for `*.sh`, `*.plg`, `*.page`, `*.php`, `*.xml`.
 Do not commit CRLF — a CRLF shell script or PLG fails on Unraid.
 
-`make-plg.sh` reads the version from `plugin/VERSION` (`YYYY.MM.DD`) so the
-manifest and the changelog cannot drift, and writes `min` from `MIN_VERSION`
-(default `7.4.1`, the only release with a device record). `plugins/template-studio.xml`
+`make-plg.sh` reads the version from `plugin/VERSION` (`YYYY.MM.DD.HHMMSS`, the
+build time in `Asia/Shanghai`) so the manifest and the changelog cannot drift,
+and writes `min` from `MIN_VERSION` (default `7.4.1`, the only release with a
+device record). `plugins/template-studio.xml`
 must declare the same `MinVer`, which `tests/run.php community_apps` enforces.
 `pluginURL` points at the published raw GitHub PLG so Plugins → Check for
 Updates and the status column work; without it the row shows "not available".

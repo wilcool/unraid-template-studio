@@ -4,10 +4,10 @@ name: Publish Date-based Release
 # first thing this workflow does is prove that plugin/VERSION actually moved:
 # only a push that changes the date version publishes a tag and a Release.
 #
-# Publish = create vYYYY.MM.DD, publish the CHANGELOG section as Release notes,
-# then open a main -> develop back-sync PR that is merged through the normal PR
-# and CI path. The tag is the idempotency key: an existing tag or Release is
-# never overwritten.
+# Publish = create vYYYY.MM.DD.HHMMSS, publish the CHANGELOG section as Release
+# notes, then open a main -> develop back-sync PR that is merged through the
+# normal PR and CI path. The tag is the idempotency key: an existing tag or
+# Release is never overwritten.
 
 on:
   push:
@@ -73,8 +73,8 @@ jobs:
 
           CURRENT=$(tr -d '[:space:]' < plugin/VERSION)
 
-          if ! [[ "$CURRENT" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$ ]]; then
-            echo "::error::plugin/VERSION on main is not a date version: '$CURRENT'"
+          if ! [[ "$CURRENT" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{6}$ ]]; then
+            echo "::error::plugin/VERSION on main is not a YYYY.MM.DD.HHMMSS build version: '$CURRENT'"
             exit 1
           fi
 
@@ -95,9 +95,11 @@ jobs:
               elif [ "$PREVIOUS" = "$CURRENT" ]; then
                 release=false
                 echo "::notice::plugin/VERSION stayed at $CURRENT; sync push, nothing to publish"
-              elif [[ "$CURRENT" < "$PREVIOUS" ]]; then
+              elif [ "$(printf '%s\n%s\n' "$PREVIOUS" "$CURRENT" | sort -V | head -1)" = "$CURRENT" ]; then
+                # sort -V compares numerically, so 2026.12.06.090000 is older
+                # than 2026.12.06.100000; string compare would get that wrong.
                 release=false
-                echo "::warning::plugin/VERSION moved backwards ($PREVIOUS -> $CURRENT); refusing to publish"
+                echo "::warning::plugin/VERSION did not move forward ($PREVIOUS -> $CURRENT); refusing to publish"
               else
                 echo "release: $PREVIOUS -> $CURRENT"
               fi

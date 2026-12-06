@@ -1,6 +1,7 @@
 # Changelog
 
-All notable changes are documented here. Versions follow `YYYY.MM.DD`.
+All notable changes are documented here. Versions are the build time in
+`Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
 ## [Unreleased]
 
@@ -28,9 +29,9 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
   build with the list of sections that do exist. XML metacharacters in the
   changelog are escaped, so a sentence that mentions `<FILE Name="...">` can no
   longer break the manifest.
-- **Dev builds still work.** `VERSION=YYYY.MM.DD.N` reuses the section of its
-  base date, so a local build no longer needs a changelog entry of its own,
-  while a release build must match a section exactly.
+- **Local builds still work.** A `VERSION=` override with no CHANGELOG section
+  borrows `[Unreleased]`, so a throwaway build no longer needs a changelog entry
+  of its own, while a release build must match a section exactly.
 - **The `.plg` is written to a temp file and renamed after it parses as XML**, so
   a failed build can never leave a half-written manifest where `plugin install`
   would pick it up.
@@ -62,6 +63,26 @@ All notable changes are documented here. Versions follow `YYYY.MM.DD`.
   `inputs.<name>` a workflow uses is actually declared, since a typo there
   resolves to an empty string instead of an error. CI runs them in a
   `release automation` job.
+
+## [2026.12.06.142629]
+
+### Build — the version carries its build time again
+- **`plugin/VERSION` is `YYYY.MM.DD.HHMMSS`**, the form `make-plg.sh` used
+  before the pure-date experiment: `2026.12.06.142629`, not `2026.12.06`.
+  Unraid only offers an update when the version string changes, so the time
+  part is what lets two builds on one day be distinguishable - and it is now
+  the same for release and local builds.
+- **`date_release.py` compares versions numerically**, part by part, so
+  `2026.12.06.090000` is older than `2026.12.06.100000`; a legacy date-only
+  value is still read (and warned about) instead of failing the run.
+- **"One release a day" is checked against the tag set** (`v<date>*` on
+  `origin`) instead of two equal date strings, and the tag is
+  `vYYYY.MM.DD.HHMMSS`.
+- **`make-plg.sh` keeps local builds working**: a `VERSION=` override that has
+  no CHANGELOG section borrows the unreleased section for `<CHANGES>` with a
+  note, while a release build (VERSION untouched) still demands its exact
+  section.
+  `date_release.py verify` rejects any `.plg` that is not exactly this version.
 
 ## [2026.12.07]
 

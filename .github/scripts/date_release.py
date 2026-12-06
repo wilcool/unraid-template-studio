@@ -3,9 +3,11 @@
 """
 Unraid Template Studio - date-based release automation.
 
-The release version is always a plain calendar date, YYYY.MM.DD, taken from
-Asia/Shanghai. SemVer is deliberately not used: a release is "the state of
-develop on that day".
+The release version is the build time in Asia/Shanghai, YYYY.MM.DD.HHMMSS,
+which is the form plugin/make-plg.sh has always produced. The time part is
+load-bearing: Unraid only offers an update when the version string changes, so
+two builds - or two releases - on the same day must not share a value. SemVer
+is deliberately not used: a release is "the state of develop at that moment".
 
 Conventional Commits:
   feat, fix, perf, refactor, revert      -> release
@@ -20,13 +22,13 @@ Commands:
       .plg and commits all three on an automation/release-YYYY-MM-DD branch.
       Everything is reported through GITHUB_OUTPUT; the workflow owns pushing.
 
-  notes --version YYYY.MM.DD --output FILE
+  notes --version YYYY.MM.DD.HHMMSS --output FILE
       Extract that version's CHANGELOG section as GitHub Release notes.
 
 Safety rules implemented here (not in the workflows, so they hold for every
 caller):
   - never publish a version that is not strictly newer than plugin/VERSION
-  - never publish twice for one day (tag and/or Release already present)
+  - never publish twice for one calendar day (a v<date>* tag already exists)
   - never duplicate a CHANGELOG section
   - never touch plugin/VERSION on the non-release sync path
   - --dry-run performs no write, no branch, no commit, no tag
@@ -59,7 +61,12 @@ ROOT = Path(
 VERSION_FILE = ROOT / "plugin/VERSION"
 CHANGELOG_FILE = ROOT / "CHANGELOG.md"
 
-VERSION_PATTERN = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
+# A release version is the build time, YYYY.MM.DD.HHMMSS, in Asia/Shanghai.
+# The legacy date-only form is still *read* from plugin/VERSION so an old
+# checkout does not hard-fail, but it is never written.
+VERSION_PATTERN = re.compile(r"^\d{4}\.\d{2}\.\d{2}\.\d{6}$")
+LEGACY_VERSION_PATTERN = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
+READABLE_VERSION_PATTERN = re.compile(r"^\d{4}\.\d{2}\.\d{2}(?:\.\d{1,6})?$")
 
 # make-plg.sh is bash. On Windows "bash" on PATH is often the WSL shim, which
 # cannot see the checkout; BASH= lets dev machines and the tests point at the
@@ -213,8 +220,49 @@ def shanghai_timezone():
     return timezone(timedelta(hours=8), "Asia/Shanghai")
 
 
+def get_now():
+    """Current time in Asia/Shanghai.
+
+    TS_RELEASE_NOW ("2026-12-06T14:30:00") pins it so tests are deterministic;
+    production never sets it.
+    """
+    override = os.environ.get("TS_RELEASE_NOW")
+
+    if override:
+        return datetime.strptime(override, "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=shanghai_timezone()
+        )
+
+    return datetime.now(shanghai_timezone())
+
+
 def get_today():
-    return datetime.now(shanghai_timezone()).strftime("%Y.%m.%d")
+    """The Shanghai calendar date, used for branch names and human messages."""
+    return get_now().strftime("%Y.%m.%d")
+
+
+def get_release_version():
+    """The version a release published right now would carry.
+
+    Date plus time, so repeated builds are visible to Unraid's update check and
+    a same-day re-release cannot collide with an earlier one.
+    """
+    return get_now().strftime("%Y.%m.%d.%H%M%S")
+
+
+def version_key(version):
+    """Numeric ordering for YYYY.MM.DD[.HHMMSS] versions.
+
+    String comparison is not enough: a legacy date-only 2026.12.07 must sort
+    after 2026.12.06.235959, and 90000 must sort before 100000. Padding a
+    missing time with zero gives both.
+    """
+    parts = [int(part) for part in version.split(".")]
+
+    while len(parts) < 4:
+        parts.append(0)
+
+    return tuple(parts[:4])
 
 
 def read_version():
@@ -223,10 +271,16 @@ def read_version():
 
     version = VERSION_FILE.read_text(encoding="utf-8").strip()
 
-    if not VERSION_PATTERN.fullmatch(version):
+    if not READABLE_VERSION_PATTERN.fullmatch(version):
         raise RuntimeError(
             f"Invalid date version in plugin/VERSION: '{version}'. "
-            "A release version must be a plain YYYY.MM.DD date."
+            "Expected YYYY.MM.DD.HHMMSS, the build time in Asia/Shanghai."
+        )
+
+    if LEGACY_VERSION_PATTERN.fullmatch(version):
+        warn(
+            f"plugin/VERSION is the legacy date-only form {version}; the next "
+            "release replaces it with YYYY.MM.DD.HHMMSS"
         )
 
     return version
@@ -432,6 +486,37 @@ def update_changelog(version, generated):
     return release_content
 
 
+def tags_matching(pattern):
+    """Tag names on origin that match a ref glob, peeled entries removed."""
+    raw = git_raw("ls-remote", "--tags", "origin", pattern)
+
+    names = []
+
+    for line in raw.splitlines():
+        _, _, ref = line.partition("\t")
+        ref = ref.strip()
+
+        if not ref or ref.endswith("^{}"):
+            continue
+
+        names.append(ref.rsplit("/", 1)[-1])
+
+    return names
+
+
+def releases_on(day):
+    """Tags already published for one Shanghai calendar day.
+
+    "At most one release a day" used to be two equal date strings. A version
+    now carries its time, so the tag set is the actual record of what shipped.
+    """
+    return sorted(
+        tag
+        for tag in tags_matching(f"refs/tags/v{day}*")
+        if re.fullmatch(rf"v{re.escape(day)}(?:\.\d{{1,6}})?", tag)
+    )
+
+
 def tag_exists(tag):
     return bool(git(
         "ls-remote",
@@ -506,12 +591,13 @@ def report_unparsed(unparsed):
         warn(f"  {sha[:8]} {subject}")
 
 
-def plan_markdown(today, current_version, publishable, parsed, unparsed):
+def plan_markdown(today, version, current_version, publishable, parsed, unparsed):
     lines = [
         "## Release plan",
         "",
         f"- Today (Asia/Shanghai): `{today}`",
         f"- plugin/VERSION: `{current_version}`",
+        f"- Release version if approved: `{version}`",
         f"- Pending commits: {len(parsed) + len(unparsed)}",
         f"- Decision: {'release' if publishable else 'sync only'}",
         "",
@@ -557,11 +643,13 @@ def prepare(args):
     current_version = read_version()
 
     today = get_today()
+    version = get_release_version()
 
     publishable = needs_release(commits)
 
     plan = plan_markdown(
         today,
+        version,
         current_version,
         publishable,
         parsed,
@@ -569,10 +657,11 @@ def prepare(args):
     )
 
     if publishable:
-        if today <= current_version:
+        if version_key(version) <= version_key(current_version):
             reason = (
                 f"Release postponed: plugin/VERSION is {current_version} but "
-                f"today is {today}. A release must be strictly newer."
+                f"this run would stamp {version}. A release must be strictly "
+                "newer."
             )
             warn(reason)
             set_output(
@@ -584,10 +673,28 @@ def prepare(args):
             set_summary(f"## Release plan\n\n{reason}\n")
             return
 
-        tag = f"v{today}"
+        shipped = releases_on(today)
+
+        if shipped:
+            reason = (
+                f"Release postponed: {today} already shipped as {shipped[-1]}. "
+                "At most one release per calendar day; later commits stay on "
+                "develop until tomorrow."
+            )
+            warn(reason)
+            set_output(
+                create_pr="false",
+                dry_run=str(args.dry_run).lower(),
+                reason=reason,
+                plan=plan,
+            )
+            set_summary(f"## Release plan\n\n{reason}\n")
+            return
+
+        tag = f"v{version}"
 
         if tag_exists(tag):
-            reason = f"Tag {tag} already exists; one release per day at most."
+            reason = f"Tag {tag} already exists; refusing to republish it."
             warn(reason)
             set_output(
                 create_pr="false",
@@ -628,9 +735,9 @@ def prepare(args):
             set_output(
                 create_pr="false",
                 dry_run="true",
-                reason=f"Dry run: would publish {today}.",
+                reason=f"Dry run: would publish {version}.",
                 branch=branch,
-                version=today,
+                version=version,
                 tag=tag,
                 plan=plan,
             )
@@ -643,9 +750,9 @@ def prepare(args):
         # From here on the worktree is mutated; the workflow pushes afterwards.
         git("checkout", "-B", branch, args.head)
 
-        VERSION_FILE.write_text(today + "\n", encoding="utf-8")
+        VERSION_FILE.write_text(version + "\n", encoding="utf-8")
 
-        update_changelog(today, release_content)
+        update_changelog(version, release_content)
 
         git("add", "plugin/VERSION", "CHANGELOG.md")
 
@@ -659,37 +766,37 @@ def prepare(args):
 
         if not git("status", "--porcelain"):
             raise RuntimeError(
-                f"Release preparation for {today} produced no changes"
+                f"Release preparation for {version} produced no changes"
             )
 
-        git("commit", "-m", f"chore(release): {today}")
+        git("commit", "-m", f"chore(release): {version}")
 
         set_output(
             create_pr="true",
             dry_run="false",
             branch=branch,
-            title=f"release: {today}",
-            version=today,
+            title=f"release: {version}",
+            version=version,
             tag=tag,
             plan=plan,
             body=(
-                f"Automated release for {today}.\n\n"
-                f"- Updates `plugin/VERSION` to `{today}` (from "
+                f"Automated release for {version}.\n\n"
+                f"- Updates `plugin/VERSION` to `{version}` (from "
                 f"`{current_version}`).\n"
                 "- Archives the `[Unreleased]` CHANGELOG section under the new "
                 "version and keeps a fresh empty `[Unreleased]`.\n"
                 "- Regenerates `plugin/template-studio.plg`, whose `<CHANGES>` "
                 "block is read from that CHANGELOG section.\n"
-                f"- After merge, `v{today}` and the GitHub Release are created "
+                f"- After merge, `v{version}` and the GitHub Release are created "
                 "on main, then main is back-synced into develop.\n\n"
                 "Required CI checks must pass before the merge."
             ),
         )
 
         log(plan)
-        log(f"prepared {branch} for {today}")
+        log(f"prepared {branch} for {version}")
         set_summary(
-            f"## Release plan\n\n{plan}\n\nPrepared `{branch}` for `{today}`.\n"
+            f"## Release plan\n\n{plan}\n\nPrepared `{branch}` for `{version}`.\n"
         )
         return
 
@@ -764,9 +871,12 @@ def extract_section(content, version):
 
 
 def release_notes(args):
-    if not VERSION_PATTERN.fullmatch(args.version):
+    # Historical sections may still be date-only, so notes accept both forms;
+    # the tag is built from plugin/VERSION, not from this argument.
+    if not READABLE_VERSION_PATTERN.fullmatch(args.version):
         raise RuntimeError(
-            f"Invalid release version '{args.version}': expected YYYY.MM.DD"
+            f"Invalid release version '{args.version}': "
+            "expected YYYY.MM.DD.HHMMSS"
         )
 
     content = CHANGELOG_FILE.read_text(encoding="utf-8")
@@ -800,7 +910,8 @@ def verify(args):
 
     if not VERSION_PATTERN.fullmatch(version):
         raise RuntimeError(
-            f"Invalid release version '{version}': expected YYYY.MM.DD"
+            f"Invalid release version '{version}': expected YYYY.MM.DD.HHMMSS, "
+            "the Shanghai build time"
         )
 
     current_version = read_version()
@@ -847,10 +958,19 @@ def verify(args):
             f"<CHANGES> starts with '{first_line}', expected '### {version}'"
         )
 
-    if "Unreleased" in text:
+    if re.search(r"(?m)^## \[", text):
         raise RuntimeError(
-            "<CHANGES> leaks content from [Unreleased]; only the released "
-            "section may ship in the .plg"
+            "<CHANGES> contains a CHANGELOG section heading; the extraction "
+            "grabbed more than the released section"
+        )
+
+    if "Unreleased" in text:
+        # A section heading cannot reach here (the extraction stops at the next
+        # one), so this is prose that happens to mention the word. Reported,
+        # not failed - refusing it would ban a legitimate sentence.
+        warn(
+            "<CHANGES> mentions the unreleased section; confirm that is prose "
+            "and not leaked content"
         )
 
     log(f"verified: .plg {version}, <CHANGES> carries {len(text)} chars")

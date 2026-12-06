@@ -3,8 +3,9 @@ name: Daily Develop Release PR
 # Once a day, look at origin/main..origin/develop and decide between three
 # outcomes:
 #   - a release-producing Conventional Commit exists -> open (or refresh) a
-#     release PR into main that bumps plugin/VERSION to today's Shanghai date,
-#     archives the [Unreleased] CHANGELOG section and rebuilds the .plg;
+#     release PR into main that bumps plugin/VERSION to the Shanghai build
+#     time (YYYY.MM.DD.HHMMSS), archives the [Unreleased] CHANGELOG section and
+#     rebuilds the .plg;
 #   - only docs/test/build/ci/chore/style commits -> open a plain sync PR that
 #     changes no version, no CHANGELOG and no .plg;
 #   - nothing pending, or today's release already exists -> do nothing.
@@ -14,9 +15,9 @@ name: Daily Develop Release PR
 on:
   schedule:
     # Cron is UTC. 19:00 UTC is 03:00 Asia/Shanghai on the *next* calendar
-    # day, so the run always stamps the date of the day it is running in
-    # Shanghai - never the UTC date. date_release.py also reads
-    # Asia/Shanghai itself, so a manual run at any hour is still correct.
+    # day, so the run always stamps the day it is running in Shanghai - never
+    # the UTC date. date_release.py also reads Asia/Shanghai itself, so a
+    # manual run at any hour is still correct.
     - cron: "0 19 * * *"
 
   workflow_dispatch:

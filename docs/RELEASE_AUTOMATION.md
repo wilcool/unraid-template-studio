@@ -1,11 +1,11 @@
 # Release automation
 
 Template Studio releases are cut by GitHub Actions, not by hand. A release is
-"the state of `develop` on that day", so the version is always a calendar date -
-never SemVer.
+"the state of `develop` at that moment", so the version is the build time -
+`YYYY.MM.DD.HHMMSS` - and never SemVer.
 
 ```
-develop ──daily job──▶ automation/release-YYYY-MM-DD ──PR──▶ main ──▶ vYYYY.MM.DD
+develop ──daily job──▶ automation/release-YYYY-MM-DD ──PR──▶ main ──▶ vYYYY.MM.DD.HHMMSS
    ▲                                                          │
    └───────────── back-sync PR (main → develop) ◀──────────────┘
 ```
@@ -14,17 +14,28 @@ develop ──daily job──▶ automation/release-YYYY-MM-DD ──PR──▶
 
 | Rule | Value |
 | --- | --- |
-| Release version | `YYYY.MM.DD` in `plugin/VERSION` |
-| Tag | `vYYYY.MM.DD` |
-| Release title | `YYYY.MM.DD` |
+| Release version | `YYYY.MM.DD.HHMMSS` in `plugin/VERSION` (e.g. `2026.12.06.142629`) |
+| Tag | `vYYYY.MM.DD.HHMMSS` |
+| Release title | `YYYY.MM.DD.HHMMSS` |
 | Timezone | `Asia/Shanghai` (`date_release.py` reads it, never UTC) |
-| One per day | the second attempt stops at the existing tag |
-| Monotonic | `today` must be **strictly greater** than `plugin/VERSION` |
-| Local dev build | `VERSION=YYYY.MM.DD.N plugin/make-plg.sh` (never committed) |
+| One per day | any `v<date>*` tag on `origin` blocks a second release that day |
+| Monotonic | the new version must be **strictly greater** than `plugin/VERSION` |
+| Local dev build | `VERSION=$(date +%Y.%m.%d.%H%M%S) bash plugin/make-plg.sh` (never committed) |
+
+The time part is not decoration. Unraid only offers an update when the version
+string changes, so two builds on one day must not share a value; that is why
+`make-plg.sh` has always stamped `%H%M%S`. Release builds and local builds use
+the same form - there is no separate "dev version" syntax.
 
 `plugin/VERSION` is written by the automation only. On `develop` it means "the
-last released version", not "the next one" - do not bump it in a feature
-branch: the daily job would then postpone itself until that date passes.
+last released build", not "the next one" - do not bump it in a feature branch.
+A value in the future postpones every release until that date passes, and the
+daily job then only reports `Release postponed`.
+
+Version ordering is compared numerically, part by part
+(`2026.12.06.090000 < 2026.12.06.100000`), never as strings. A legacy
+date-only value in `plugin/VERSION` is still readable and sorts as if its time
+were `000000`, so an old checkout cannot silently win a comparison.
 
 ## What triggers a release
 
@@ -55,28 +66,50 @@ pending commits in origin/main..origin/develop?
   docs/test/build/ci/chore     -> automation/sync-YYYY-MM-DD  + PR into main
 ```
 
-Both paths enable auto-merge with a merge commit. The PR is refreshed in place
-if one with the same head branch is already open. Checks still gate the merge:
-a red CI leaves the PR open.
+The release branch name carries the date only, so re-running the job the same
+day refreshes the existing PR instead of opening a second one. Both paths
+enable auto-merge with a merge commit. Checks still gate the merge: a red CI
+leaves the PR open.
 
-Manual run with `dry_run=true` prints the plan (commits, decision, dates) and
-creates nothing - no branch, no commit, no tag, no Release.
+Manual run with `dry_run=true` prints the plan (commits, decision, candidate
+version) and creates nothing - no branch, no commit, no tag, no Release.
 
 ### `publish-release.yml` - after a push to `main`
 
-Publishing only happens when `plugin/VERSION` **changed** in that push. This is
-what separates a release PR from a docs-only sync that also touches
+Publishing only happens when `plugin/VERSION` **moved forward** in that push.
+This is what separates a release PR from a docs-only sync that also touches
 `CHANGELOG.md`. Then:
 
 1. validate the CHANGELOG section and that the `.plg` declares this version and
    carries a non-empty `<CHANGES>`;
-2. create `vYYYY.MM.DD` if it does not exist (never overwrite);
+2. create `vYYYY.MM.DD.HHMMSS` if it does not exist (never overwrite);
 3. create the GitHub Release, notes taken from the CHANGELOG section;
 4. open (or refresh) the `main → develop` back-sync PR and enable auto-merge.
+
+A push that lowers or repeats `plugin/VERSION` is refused with a warning: no
+tag, no Release. The one-release-a-day rule lives in the daily planner, not
+here, because that is the only place that *chooses* a version.
 
 Both automation workflows authenticate with a GitHub App token, not
 `GITHUB_TOKEN`: events caused by `GITHUB_TOKEN` do not start new workflows, so
 the chain release PR → publish → back-sync would break.
+
+## `make-plg.sh` and `<CHANGES>`
+
+`<CHANGES>` is no longer written by hand. The script extracts the
+`## [<plugin/VERSION>]` section of `CHANGELOG.md`, escapes XML metacharacters,
+and refuses a missing or empty section. Two cases are distinguished:
+
+| Build | Section used |
+| --- | --- |
+| `VERSION` untouched (= `plugin/VERSION`) | the exact section; a missing one is an error |
+| `VERSION=... ` override (local build) | the exact section, or `[Unreleased]` with a note |
+
+The override fallback is what keeps `VERSION=$(date +%Y.%m.%d.%H%M%S)
+bash plugin/make-plg.sh` usable for a throwaway build without writing a
+changelog entry for it. A release cannot slip through that path:
+`date_release.py verify` rejects any `.plg` whose first `<CHANGES>` line is not
+`### <version>`, and rejects content leaking from `[Unreleased]`.
 
 ## Manual GitHub settings
 
@@ -102,10 +135,11 @@ workflow run:
 
 | Symptom | Cause |
 | --- | --- |
-| `Release postponed` in the daily log | `plugin/VERSION` is today or later; a release must be strictly newer |
-| `Tag v… already exists` | that day is already published; the next release waits for tomorrow |
+| `Release postponed: ... must be strictly newer` | `plugin/VERSION` is now or in the future; wait, or correct the value |
+| `Release postponed: ... already shipped as ...` | that calendar day is already published; the next release waits for tomorrow |
 | `No pending commits` | `main` already contains everything in `develop` |
 | `CHANGELOG.md has no '## [x]' section` | the version and the changelog disagree |
+| `did not move forward` in the publish log | `plugin/VERSION` went backwards on `main`; no tag was created |
 | back-sync PR conflicts | `develop` edited `CHANGELOG.md`/`plugin/VERSION` by hand; resolve by keeping the released values |
 | auto-merge error | *Allow auto-merge* is off, or the checks are not selected in the ruleset |
 
@@ -118,6 +152,9 @@ python3 .github/scripts/date_release.py prepare \
 
 # rebuild the .plg from the current CHANGELOG section
 bash plugin/make-plg.sh
+
+# throwaway build with a fresh timestamp, using [Unreleased] for <CHANGES>
+VERSION="$(date +%Y.%m.%d.%H%M%S)" bash plugin/make-plg.sh
 
 # prove the committed .plg belongs to the current version
 python3 .github/scripts/date_release.py verify \

@@ -10,14 +10,19 @@
 # Applications wrapper) must declare the same values, which
 # tests/suites/community_apps.php enforces.
 #
+# Version format is the build time in Asia/Shanghai, YYYY.MM.DD.HHMMSS
+# (2026.12.06.142629). The time part is not decoration: Unraid only offers an
+# update when the version changes, so two builds on one day must not share a
+# value. Releases and local builds use the same form.
+#
 # The <CHANGES> block is no longer written by hand: it is the CHANGELOG.md
 # section for the current version, so the update dialog Unraid shows can never
 # drift from the release notes. Only that one section is read - [Unreleased]
 # and history stay out of the .plg.
 #
 # Usage: plugin/make-plg.sh
-#        VERSION=2026.12.08 plugin/make-plg.sh      # one-off override
-#        MIN_VERSION=7.2.0 plugin/make-plg.sh       # only with device evidence
+#        VERSION=2026.12.08.031500 plugin/make-plg.sh   # one-off override
+#        MIN_VERSION=7.2.0 plugin/make-plg.sh           # only with device evidence
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -131,7 +136,7 @@ PY
 }
 
 # Release version: plugin/VERSION is the single source of truth so a rebuild
-# does not invent a new version. A timestamped dev build is still available by
+# does not invent a new version. A one-off local build is still available by
 # exporting VERSION explicitly.
 VERSION_FILE="$ROOT/plugin/VERSION"
 if [ -f "$VERSION_FILE" ]; then
@@ -141,23 +146,26 @@ else
 fi
 VERSION="${VERSION:-$DEFAULT_VERSION}"
 
+# A version that differs from plugin/VERSION is a one-off local build: it may
+# borrow [Unreleased] for its <CHANGES> instead of demanding its own section.
+VERSION_IS_OVERRIDE=0
+if [ "$VERSION" != "$DEFAULT_VERSION" ]; then
+  VERSION_IS_OVERRIDE=1
+fi
+
 # Minimum Unraid version. Declared in the .plg min attribute and mirrored by
 # <MinVer> in plugins/template-studio.xml. Bump it only together with a device
 # test record for the older release.
 MIN_VERSION="${MIN_VERSION:-7.4.1}"
 
-if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$'; then
-  echo "ERROR: version '$VERSION' must look like YYYY.MM.DD or YYYY.MM.DD.N" >&2
+if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\.[0-9]{1,6})?$'; then
+  echo "ERROR: version '$VERSION' must look like YYYY.MM.DD.HHMMSS" >&2
   exit 1
 fi
 
-# A local dev build (YYYY.MM.DD.N) reuses the CHANGELOG section of its base
-# date, so testing a build does not require its own changelog entry. A release
-# build must match a section exactly.
-CHANGES_VERSION="$VERSION"
-if printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$'; then
-  CHANGES_VERSION="${VERSION%.*}"
-  echo "note: dev build $VERSION uses the CHANGELOG section [$CHANGES_VERSION]" >&2
+if printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}$'; then
+  echo "WARNING: version '$VERSION' carries no build time." >&2
+  echo "         Releases use YYYY.MM.DD.HHMMSS so same-day builds differ." >&2
 fi
 
 if [ ! -f "$CHANGELOG" ]; then
@@ -166,11 +174,25 @@ if [ ! -f "$CHANGELOG" ]; then
   exit 1
 fi
 
+# <CHANGES> is the CHANGELOG section of exactly this version. A release build
+# (VERSION untouched) must find it: date_release.py writes it before calling
+# this script, and a missing one means the release notes were never archived.
+# A one-off local build may instead borrow [Unreleased], which is what makes
+# `VERSION=$(date +%Y.%m.%d.%H%M%S) plugin/make-plg.sh` usable without writing
+# a changelog entry for a throwaway build. Publishing is protected separately:
+# `date_release.py verify` rejects a .plg whose section is not exact.
+CHANGES_VERSION="$VERSION"
+
 if ! section_exists "$CHANGES_VERSION"; then
-  echo "ERROR: CHANGELOG.md has no '## [$CHANGES_VERSION]' section" >&2
-  echo "       Available sections: $(listed_versions)" >&2
-  echo "       Add the section, or build with VERSION=<a version that has one>." >&2
-  exit 1
+  if [ "$VERSION_IS_OVERRIDE" = "1" ] && section_exists "Unreleased"; then
+    CHANGES_VERSION="Unreleased"
+    echo "note: local build $VERSION has no CHANGELOG section; using [Unreleased]" >&2
+  else
+    echo "ERROR: CHANGELOG.md has no '## [$VERSION]' section" >&2
+    echo "       Available sections: $(listed_versions)" >&2
+    echo "       Add the section, or build with VERSION=<a version that has one>." >&2
+    exit 1
+  fi
 fi
 
 CHANGES_BODY="$(render_changes "$CHANGES_VERSION")"

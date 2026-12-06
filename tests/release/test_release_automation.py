@@ -14,7 +14,6 @@ Three groups:
 No tag, Release or merge is ever created against the real repository.
 """
 
-import importlib.util
 import os
 import re
 import shutil
@@ -23,7 +22,6 @@ import sys
 import tempfile
 import unittest
 import xml.dom.minidom
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,15 +34,15 @@ sys.path.insert(0, str(ROOT / ".github/scripts"))
 import date_release  # noqa: E402
 
 
-def shanghai_today():
-    try:
-        from zoneinfo import ZoneInfo
+# The clock is pinned for every prepare() call, so a release version is a known
+# value instead of "whatever second the test started in".
+RELEASE_NOW = "2026-12-06T14:30:00"
+RELEASE_VERSION = "2026.12.06.143000"
+RELEASE_DAY = "2026.12.06"
 
-        return datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y.%m.%d")
-    except Exception:  # no tzdata
-        return datetime.now(
-            timezone(timedelta(hours=8))
-        ).strftime("%Y.%m.%d")
+# The sandbox starts one released build behind, so a release is possible.
+BASE_VERSION = "2020.01.01.000000"
+OLD_VERSION = "2019.12.31.000000"
 
 
 def resolve_bash():
@@ -158,19 +156,20 @@ def parse_output_file(path):
 
 DEFAULT_CHANGELOG = """# Changelog
 
-All notable changes are documented here. Versions follow `YYYY.MM.DD`.
+All notable changes are documented here. Versions are the build time,
+`YYYY.MM.DD.HHMMSS`.
 
 ## [Unreleased]
 
 ### Added
 - Queued change from the unreleased section.
 
-## [2020.01.01]
+## [2020.01.01.000000]
 
 ### Added
 - Baseline feature for the released version.
 
-## [2019.12.31]
+## [2019.12.31.000000]
 
 ### Fixed
 - Older fix that belongs to the previous release.
@@ -185,11 +184,13 @@ DEFAULT_FILES = {
 class Sandbox:
     """A throwaway repository that mirrors the layout the automation needs."""
 
-    def __init__(self, base, version="2020.01.01", changelog=None, files=None):
+    def __init__(self, base, version=BASE_VERSION, changelog=None, files=None,
+                 now=RELEASE_NOW):
         self.base = Path(base)
         self.root = self.base / "work"
         self.origin = self.base / "origin.git"
         self.version = version
+        self.now = now
         self.changelog = DEFAULT_CHANGELOG if changelog is None else changelog
         self.files = DEFAULT_FILES if files is None else files
         self.output = self.base / "github_output"
@@ -270,6 +271,7 @@ class Sandbox:
         env = {
             "TS_REPO_ROOT": str(self.root),
             "GITHUB_OUTPUT": str(output or self.output),
+            "TS_RELEASE_NOW": self.now,
         }
 
         result = run(
@@ -316,7 +318,7 @@ class Sandbox:
 
 
 class SandboxTestCase(unittest.TestCase):
-    version = "2020.01.01"
+    version = BASE_VERSION
     changelog = None
     files = None
 
@@ -426,6 +428,47 @@ class CommitParsingTests(unittest.TestCase):
         self.assertIn("(BREAKING CHANGE)", date_release.generate_changelog(commits))
 
 
+class VersionPolicyTests(unittest.TestCase):
+    """Versions are the build time, and ordering must follow it numerically."""
+
+    def test_patterns(self):
+        self.assertTrue(
+            date_release.VERSION_PATTERN.fullmatch("2026.12.06.143000")
+        )
+        self.assertFalse(date_release.VERSION_PATTERN.fullmatch("2026.12.06"))
+        self.assertFalse(
+            date_release.VERSION_PATTERN.fullmatch("2026.12.06.14300")
+        )
+        self.assertFalse(
+            date_release.VERSION_PATTERN.fullmatch("2026.12.06.1430000")
+        )
+
+    def test_time_participates_in_the_order(self):
+        self.assertLess(
+            date_release.version_key("2026.12.06.090000"),
+            date_release.version_key("2026.12.06.100000"),
+        )
+
+    def test_legacy_date_is_padded_with_midnight(self):
+        self.assertEqual(
+            date_release.version_key("2026.12.06"),
+            date_release.version_key("2026.12.06.000000"),
+        )
+        self.assertGreater(
+            date_release.version_key("2026.12.07"),
+            date_release.version_key("2026.12.06.235959"),
+        )
+
+    def test_release_version_is_the_shanghai_build_time(self):
+        os.environ["TS_RELEASE_NOW"] = "2026-12-06T23:59:59"
+        self.addCleanup(os.environ.pop, "TS_RELEASE_NOW", None)
+
+        self.assertEqual(
+            date_release.get_release_version(), "2026.12.06.235959"
+        )
+        self.assertEqual(date_release.get_today(), "2026.12.06")
+
+
 class MakePlgTests(SandboxTestCase):
     def test_changes_come_from_the_current_version_only(self):
         result = self.sandbox.make_plg()
@@ -433,19 +476,19 @@ class MakePlgTests(SandboxTestCase):
 
         version, changes = self.sandbox.plg_changes()
 
-        self.assertEqual(version, "2020.01.01")
+        self.assertEqual(version, BASE_VERSION)
         self.assertIn("Baseline feature for the released version", changes)
-        self.assertNotIn("Unreleased feature", changes)
+        self.assertNotIn("Queued change", changes)
         self.assertNotIn("Older fix", changes)
         self.assertNotIn("Unreleased", changes)
-        self.assertTrue(changes.startswith("### 2020.01.01"))
+        self.assertTrue(changes.startswith(f"### {BASE_VERSION}"))
 
     def test_heading_with_trailing_prose_is_matched(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01] — Phase 1 layer\n\n"
+            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}] - Phase 1\n\n"
             "### Added\n- Feature behind a decorated heading.\n\n"
-            "## [2019.12.31]\n\n### Fixed\n- Old fix.\n",
+            f"## [{OLD_VERSION}]\n\n### Fixed\n- Old fix.\n",
         )
 
         result = self.sandbox.make_plg()
@@ -455,12 +498,14 @@ class MakePlgTests(SandboxTestCase):
         self.assertIn("Feature behind a decorated heading", changes)
         self.assertNotIn("Old fix", changes)
 
-    def test_prefix_version_does_not_match(self):
+    def test_one_second_off_does_not_match(self):
+        """The target carries its closing bracket, so a near-miss cannot win."""
+
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.010]\n\n"
+            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01.000001]\n\n"
             "### Added\n- Wrong version.\n\n"
-            "## [2020.01.01]\n\n### Added\n- Right version.\n",
+            f"## [{BASE_VERSION}]\n\n### Added\n- Right version.\n",
         )
 
         result = self.sandbox.make_plg()
@@ -478,11 +523,15 @@ class MakePlgTests(SandboxTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("CHANGELOG.md not found", result.stderr)
 
-    def test_missing_section_fails(self):
-        result = self.sandbox.make_plg(version="2026.09.09")
+    def test_missing_section_fails_for_a_release_build(self):
+        # VERSION untouched: this is what the release workflow builds, so the
+        # section must exist. [Unreleased] is not an acceptable substitute.
+        self.sandbox.write("plugin/VERSION", "2026.09.09.101010\n")
+
+        result = self.sandbox.make_plg()
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("has no '## [2026.09.09]' section", result.stderr)
+        self.assertIn("has no '## [2026.09.09.101010]' section", result.stderr)
 
     def test_missing_section_leaves_previous_plg_untouched(self):
         self.assertEqual(self.sandbox.make_plg().returncode, 0)
@@ -490,7 +539,9 @@ class MakePlgTests(SandboxTestCase):
         plg = self.sandbox.root / "plugin/template-studio.plg"
         before = plg.read_bytes()
 
-        result = self.sandbox.make_plg(version="2026.09.09")
+        self.sandbox.write("plugin/VERSION", "2026.09.09.101010\n")
+
+        result = self.sandbox.make_plg()
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(plg.read_bytes(), before)
@@ -498,8 +549,8 @@ class MakePlgTests(SandboxTestCase):
     def test_empty_section_fails(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01]\n\n"
-            "## [2019.12.31]\n\n### Fixed\n- Old fix.\n",
+            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}]\n\n"
+            f"## [{OLD_VERSION}]\n\n### Fixed\n- Old fix.\n",
         )
 
         result = self.sandbox.make_plg()
@@ -507,26 +558,38 @@ class MakePlgTests(SandboxTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is empty", result.stderr)
 
-    def test_dev_build_reuses_base_section(self):
-        result = self.sandbox.make_plg(version="2020.01.01.1432")
+    def test_local_build_borrows_unreleased(self):
+        """VERSION= override with no section is a throwaway build, not a release."""
+
+        result = self.sandbox.make_plg(version="2026.12.06.150000")
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("uses the CHANGELOG section [2020.01.01]", result.stderr)
+        self.assertIn("using [Unreleased]", result.stderr)
 
         version, changes = self.sandbox.plg_changes()
 
-        self.assertEqual(version, "2020.01.01.1432")
+        self.assertEqual(version, "2026.12.06.150000")
+        self.assertIn("Queued change from the unreleased section", changes)
+        self.assertTrue(changes.startswith("### 2026.12.06.150000"))
+
+    def test_local_build_prefers_its_own_section(self):
+        result = self.sandbox.make_plg(version=BASE_VERSION)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("[Unreleased]", result.stderr)
+
+        _, changes = self.sandbox.plg_changes()
         self.assertIn("Baseline feature", changes)
-        self.assertTrue(changes.startswith("### 2020.01.01.1432"))
+        self.assertNotIn("Queued change", changes)
 
     def test_xml_metacharacters_are_escaped(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01]\n\n"
+            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}]\n\n"
             "### Changed\n"
             "- The `<FILE Name=\"x\">` block and the `&version;` entity.\n"
             "- **Bold** and a bare & ampersand.\n\n"
-            "## [2019.12.31]\n\n### Fixed\n- Old fix.\n",
+            f"## [{OLD_VERSION}]\n\n### Fixed\n- Old fix.\n",
         )
 
         result = self.sandbox.make_plg()
@@ -548,18 +611,35 @@ class MakePlgTests(SandboxTestCase):
         document = xml.dom.minidom.parse(str(plg))
         plugin = document.getElementsByTagName("PLUGIN")[0]
 
-        self.assertEqual(plugin.getAttribute("version"), "2020.01.01")
+        self.assertEqual(plugin.getAttribute("version"), BASE_VERSION)
         self.assertTrue(plugin.getAttribute("min"))
         self.assertGreater(
             len(plugin.getElementsByTagName("FILE")),
             0,
         )
 
-    def test_versions_still_validated(self):
+    def test_semver_is_rejected(self):
         result = self.sandbox.make_plg(version="1.2.3")
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("must look like YYYY.MM.DD", result.stderr)
+        self.assertIn("must look like YYYY.MM.DD.HHMMSS", result.stderr)
+
+    def test_legacy_date_only_version_still_builds_with_a_warning(self):
+        self.sandbox.write(
+            "CHANGELOG.md",
+            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01]\n\n"
+            "### Added\n- Baseline feature.\n",
+        )
+        self.sandbox.write("plugin/VERSION", "2020.01.01\n")
+
+        result = self.sandbox.make_plg()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("carries no build time", result.stderr)
+
+        # Date-only still finds its exact section (here via the legacy value).
+        _, changes = self.sandbox.plg_changes()
+        self.assertIn("Baseline feature", changes)
 
 
 class PrepareTests(SandboxTestCase):
@@ -578,10 +658,12 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "true")
         self.assertTrue(output["branch"].startswith("automation/sync-"))
-        self.assertEqual(self.sandbox.version_on_disk(), "2020.01.01")
-        self.assertNotIn("## [" + shanghai_today() + "]", self.sandbox.changelog_on_disk())
+        self.assertEqual(self.sandbox.version_on_disk(), BASE_VERSION)
+        self.assertNotIn(
+            f"## [{RELEASE_VERSION}]", self.sandbox.changelog_on_disk()
+        )
         self.assertIn(
-            shanghai_today().replace(".", "-"),
+            RELEASE_DAY.replace(".", "-"),
             output["branch"],
         )
         self.assertIn(
@@ -598,15 +680,15 @@ class PrepareTests(SandboxTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "true")
-        self.assertEqual(output["version"], shanghai_today())
-        self.assertEqual(output["tag"], "v" + shanghai_today())
+        self.assertEqual(output["version"], RELEASE_VERSION)
+        self.assertEqual(output["tag"], "v" + RELEASE_VERSION)
         self.assertTrue(output["branch"].startswith("automation/release-"))
 
         self.assertIn(output["branch"], self.sandbox.branches())
-        self.assertEqual(self.sandbox.version_on_disk(), shanghai_today())
+        self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
 
         changelog = self.sandbox.changelog_on_disk()
-        self.assertIn(f"## [{shanghai_today()}]", changelog)
+        self.assertIn(f"## [{RELEASE_VERSION}]", changelog)
         self.assertIn("- add the shared thing", changelog)
         self.assertIn("## [Unreleased]", changelog)
         # History survives, and the previous release is still intact.
@@ -614,25 +696,25 @@ class PrepareTests(SandboxTestCase):
         self.assertIn("Older fix that belongs to the previous release", changelog)
         self.assertLess(
             changelog.index("## [Unreleased]"),
-            changelog.index(f"## [{shanghai_today()}]"),
+            changelog.index(f"## [{RELEASE_VERSION}]"),
         )
 
         # The .plg was rebuilt from the new section, not left stale.
         version, changes = self.sandbox.plg_changes()
-        self.assertEqual(version, shanghai_today())
+        self.assertEqual(version, RELEASE_VERSION)
         self.assertIn("add the shared thing", changes)
         self.assertIn("Queued change from the unreleased section", changes)
         self.assertNotIn("Baseline feature", changes)
 
         # [Unreleased] survives as an empty section, so development can carry on.
         unreleased_body = changelog.split("## [Unreleased]", 1)[1].split(
-            f"## [{shanghai_today()}]", 1
+            f"## [{RELEASE_VERSION}]", 1
         )[0].strip()
         self.assertEqual(unreleased_body, "")
 
         self.assertEqual(
             self.sandbox.git("log", "-1", "--format=%s").strip(),
-            f"chore(release): {shanghai_today()}",
+            f"chore(release): {RELEASE_VERSION}",
         )
 
     def test_multiline_pr_body_is_exported(self):
@@ -644,21 +726,22 @@ class PrepareTests(SandboxTestCase):
         self.assertIn("\n", output["body"])
         self.assertIn("Required CI checks must pass", output["body"])
 
-    def test_release_is_postponed_when_version_is_not_older(self):
-        self.sandbox.write("plugin/VERSION", shanghai_today() + "\n")
+    def test_release_is_postponed_for_the_same_version(self):
+        self.sandbox.write("plugin/VERSION", RELEASE_VERSION + "\n")
         self.sandbox.git("commit", "-am", "chore: pin the version")
         self.sandbox.git("push", "origin", "develop")
-        self.sandbox.commit("feat: an unpublishable today")
+        self.sandbox.commit("feat: an unpublishable instant")
 
         result, output = self.sandbox.prepare()
 
         self.assertEqual(result.returncode, 0)
         self.assertEqual(output["create_pr"], "false")
         self.assertIn("Release postponed", output["reason"])
-        self.assertEqual(self.sandbox.version_on_disk(), shanghai_today())
+        self.assertIn("strictly newer", output["reason"])
+        self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
 
     def test_release_refused_for_future_version(self):
-        self.sandbox.write("plugin/VERSION", "2999.01.01\n")
+        self.sandbox.write("plugin/VERSION", "2999.01.01.000000\n")
         self.sandbox.git("commit", "-am", "chore: pin a future version")
         self.sandbox.git("push", "origin", "develop")
         self.sandbox.commit("feat: blocked by the future version")
@@ -668,23 +751,50 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(output["create_pr"], "false")
         self.assertIn("Release postponed", output["reason"])
 
-    def test_existing_tag_blocks_a_second_release(self):
-        today = shanghai_today()
-        self.sandbox.git("tag", f"v{today}", "main")
-        self.sandbox.git("push", "origin", f"v{today}")
+    def test_legacy_date_only_version_is_upgraded_not_trusted(self):
+        """2026.12.06 must count as older than 2026.12.06.143000."""
+
+        self.sandbox.write("plugin/VERSION", RELEASE_DAY + "\n")
+        self.sandbox.git("commit", "-am", "chore: legacy date version")
+        self.sandbox.git("push", "origin", "develop")
+        self.sandbox.commit("feat: supersedes the legacy value")
+
+        result, output = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("legacy date-only form", result.stdout)
+        self.assertEqual(output["create_pr"], "true")
+        self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
+
+    def test_a_tag_from_earlier_today_blocks_a_second_release(self):
+        self.sandbox.git("tag", f"v{RELEASE_DAY}.030000", "main")
+        self.sandbox.git("push", "origin", f"v{RELEASE_DAY}.030000")
         self.sandbox.commit("feat: already released today")
 
         result, output = self.sandbox.prepare()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "false")
-        self.assertIn("already exists", output["reason"])
+        self.assertIn("already shipped as", output["reason"])
+        self.assertIn(f"v{RELEASE_DAY}.030000", output["reason"])
+
+    def test_a_foreign_tag_with_the_same_prefix_does_not_block(self):
+        """v2026.12.06-hotfix is not a release of 2026.12.06."""
+
+        self.sandbox.git("tag", f"v{RELEASE_DAY}-hotfix", "main")
+        self.sandbox.git("push", "origin", f"v{RELEASE_DAY}-hotfix")
+        self.sandbox.commit("feat: unrelated tag")
+
+        result, output = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output["create_pr"], "true")
 
     def test_duplicate_changelog_section_is_refused(self):
-        today = shanghai_today()
         changelog = self.sandbox.changelog_on_disk().replace(
-            "## [2020.01.01]",
-            f"## [{today}]\n\n### Added\n- Already written.\n\n## [2020.01.01]",
+            f"## [{BASE_VERSION}]",
+            f"## [{RELEASE_VERSION}]\n\n### Added\n- Already written.\n\n"
+            f"## [{BASE_VERSION}]",
         )
         self.sandbox.write("CHANGELOG.md", changelog)
         self.sandbox.git("commit", "-am", "docs: pre-write the section")
@@ -764,7 +874,7 @@ class VerifyTests(SandboxTestCase):
     def test_verify_accepts_a_matching_plg(self):
         self.assertEqual(self.sandbox.make_plg().returncode, 0)
 
-        result = self.run_verify("2020.01.01")
+        result = self.run_verify(BASE_VERSION)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("verified", result.stdout)
@@ -772,16 +882,40 @@ class VerifyTests(SandboxTestCase):
     def test_verify_rejects_a_mismatched_version(self):
         self.assertEqual(self.sandbox.make_plg().returncode, 0)
 
-        result = self.run_verify("2020.01.02")
+        result = self.run_verify("2020.01.02.000000")
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("2020.01.01", result.stderr)
+        self.assertIn(BASE_VERSION, result.stderr)
 
-    def test_verify_rejects_a_missing_plg(self):
+    def test_verify_rejects_a_legacy_date_only_version(self):
+        self.assertEqual(self.sandbox.make_plg().returncode, 0)
+
         result = self.run_verify("2020.01.01")
 
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected YYYY.MM.DD.HHMMSS", result.stderr)
+
+    def test_verify_rejects_a_missing_plg(self):
+        result = self.run_verify(BASE_VERSION)
+
+        self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing .plg", result.stderr)
+
+    def test_verify_rejects_a_plg_that_took_another_section(self):
+        self.assertEqual(self.sandbox.make_plg().returncode, 0)
+
+        plg = self.sandbox.root / "plugin/template-studio.plg"
+        plg.write_text(
+            plg.read_text(encoding="utf-8").replace(
+                "</CHANGES>", "## [2019.12.31.000000]\n</CHANGES>", 1
+            ),
+            encoding="utf-8",
+        )
+
+        result = self.run_verify(BASE_VERSION)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("section heading", result.stderr)
 
 
 class ReleaseNotesTests(SandboxTestCase):
@@ -806,24 +940,25 @@ class ReleaseNotesTests(SandboxTestCase):
     def test_notes_use_only_that_version(self):
         output = self.sandbox.base / "notes.md"
 
-        result = self.run_notes("2020.01.01", output)
+        result = self.run_notes(BASE_VERSION, output)
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
         notes = output.read_text(encoding="utf-8")
-        self.assertIn("Template Studio 2020.01.01", notes)
+        self.assertIn(f"Template Studio {BASE_VERSION}", notes)
         self.assertIn("Baseline feature", notes)
-        self.assertNotIn("Unreleased feature", notes)
+        self.assertNotIn("Queued change", notes)
         self.assertNotIn("Older fix", notes)
 
     def test_notes_refuse_an_empty_section(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01]\n\n## [2019.12.31]\n",
+            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}]\n\n"
+            f"## [{OLD_VERSION}]\n",
         )
         output = self.sandbox.base / "notes.md"
 
-        result = self.run_notes("2020.01.01", output)
+        result = self.run_notes(BASE_VERSION, output)
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("refusing to publish", result.stderr)
@@ -835,7 +970,7 @@ class ReleaseNotesTests(SandboxTestCase):
         result = self.run_notes("1.0.0", output)
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("expected YYYY.MM.DD", result.stderr)
+        self.assertIn("expected YYYY.MM.DD.HHMMSS", result.stderr)
 
 
 class WorkflowConfigTests(unittest.TestCase):
