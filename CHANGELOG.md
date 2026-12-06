@@ -5,6 +5,10 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+## [2026.12.06.173415]
+### Fixed
+- **release:** commit the release on develop so both branches stay in step
+
 ## [2026.12.06.170221]
 ### Added — Community Applications submission metadata
 - **`plugins/template-studio.xml`** — the CA plugin wrapper (name, author,

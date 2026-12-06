@@ -303,12 +303,22 @@ def read_version():
     return version
 
 
+# The commit this script writes when it cuts a release. It lives on develop, so
+# it is inside `main..develop` on the next run and has to be filtered out - by
+# itself it would appear as a `chore` "change" in the next release section, and
+# the release commit it replaces would drag its own released notes back in.
+RELEASE_COMMIT_PATTERN = re.compile(r"^chore\(release\): \d{4}\.\d{2}\.\d{2}\.\d{6}$")
+
+
 def get_commits(base, head):
     """Commits reachable from head but not from base.
 
     Merge commits are excluded: they carry no intent of their own, so a manual
     merge into develop would otherwise show up as an unparseable commit on every
     run.
+
+    Release commits written by this script are excluded too. They sit on develop
+    permanently, so without this they would be re-read on every later run.
     """
     raw = git_raw(
         "log",
@@ -336,6 +346,9 @@ def get_commits(base, head):
         sha = parts[0].strip()
         subject = parts[1].strip()
         body = parts[2].strip() if len(parts) > 2 else ""
+
+        if RELEASE_COMMIT_PATTERN.match(subject):
+            continue
 
         commits.append((sha, subject, body))
 
@@ -826,12 +839,12 @@ def prepare(args):
 
         release_content = generate_changelog(commits)
 
-        branch = "automation/release"
+        branch = args.head_branch
 
         if args.dry_run:
             log(plan)
-            log(f"dry-run: would create {branch} from {args.head}, bump "
-                f"plugin/VERSION to {version} and open a PR into main")
+            log(f"dry-run: would commit the release on {branch}, push it, and "
+                f"open a {branch} -> main PR")
             set_output(
                 create_pr="false",
                 dry_run="true",
@@ -842,15 +855,17 @@ def prepare(args):
                 plan=plan,
             )
             set_summary(
-                f"## Release plan\n\n{plan}\n\nDry run: no branch, no commit, "
-                "no tag, no Release was created.\n"
+                f"## Release plan\n\n{plan}\n\nDry run: no commit, no push, "
+                "no PR, no tag, no Release was created.\n"
             )
             return
 
-        # From here on the worktree is mutated; the workflow pushes afterwards.
-        # The branch is develop plus one release commit, and the PR into main is
-        # a plain full merge of it: develop carries the version, so main simply
-        # takes develop's value. Nothing is skipped or special-cased.
+        # The release commit lands on develop itself, not on a side branch.
+        # That is what keeps develop and main in step: the PR into main is a
+        # plain full merge of develop, so after it lands both branches carry the
+        # same VERSION, the same archived CHANGELOG section and the same .plg.
+        # A side branch would leave develop permanently one release behind, and
+        # its [Unreleased] would keep re-shipping notes that already went out.
         git("checkout", "-B", branch, args.head)
         git("reset", "--hard", "HEAD")
 
@@ -878,6 +893,7 @@ def prepare(args):
         set_output(
             create_pr="true",
             dry_run="false",
+            push="true",
             branch=branch,
             title=f"release: {version}",
             version=version,
@@ -885,15 +901,16 @@ def prepare(args):
             plan=plan,
             body=(
                 f"Automated release for {version}.\n\n"
-                f"- Branched from `develop` and bumps `plugin/VERSION` "
+                f"- Committed on `develop`: `plugin/VERSION` "
                 f"`{current_version}` -> `{version}` (newest tag "
                 f"`{latest_tag or 'none'}`).\n"
                 "- Archives the `[Unreleased]` CHANGELOG section under the new "
                 "version and leaves a fresh empty `[Unreleased]`.\n"
                 "- Regenerates `plugin/template-studio.plg`, whose `<CHANGES>` "
                 "block is read from that CHANGELOG section.\n"
-                "- The merge into `main` is a full merge of `develop`: develop "
-                "owns the version, so nothing is excluded from it.\n"
+                "- This PR is a **full merge of `develop`**: every file comes "
+                "from develop, including `plugin/VERSION`. Nothing is excluded, "
+                "so `main` and `develop` stay identical.\n"
                 f"- After merge, `v{version}` and the GitHub Release are "
                 "created on main.\n\n"
                 "Required CI checks must pass before the merge."
@@ -908,14 +925,15 @@ def prepare(args):
         return
 
     # Non-release commits: carry develop's code into main without publishing.
-    # The three generated files are unchanged, so they merge as plain content -
-    # develop already holds the released values.
-    branch = "automation/sync"
+    # Nothing is written, so the PR goes straight from develop to main - there
+    # is no commit to carry and therefore no side branch to maintain. Using a
+    # throwaway branch here would only mean force-pushing a branch that is a
+    # byte-for-byte copy of develop.
+    branch = args.head_branch
 
     if args.dry_run:
         log(plan)
-        log(f"dry-run: would create sync branch {branch} from {args.head} "
-            f"(no release)")
+        log(f"dry-run: would open a {branch} -> main sync PR (no release)")
         set_output(
             create_pr="false",
             dry_run="true",
@@ -930,12 +948,10 @@ def prepare(args):
         )
         return
 
-    git("checkout", "-B", branch, args.head)
-    git("reset", "--hard", "HEAD")
-
     set_output(
         create_pr="true",
         dry_run="false",
+        push="false",
         branch=branch,
         title=f"chore: sync develop into main ({today})",
         version=current_version,
@@ -946,6 +962,7 @@ def prepare(args):
             "published: no tag, no GitHub Release.\n\n"
             f"`plugin/VERSION` stays `{current_version}`; `CHANGELOG.md` and "
             "`plugin/template-studio.plg` are unchanged.\n\n"
+            "This PR merges `develop` into `main` as it stands.\n\n"
             "Required CI checks must pass before the merge."
         ),
     )
@@ -1125,6 +1142,12 @@ def main():
 
     prepare_parser.add_argument("--base", required=True)
     prepare_parser.add_argument("--head", required=True)
+
+    prepare_parser.add_argument(
+        "--head-branch",
+        default="develop",
+        help="branch name for --head, used as the PR source (default: develop)",
+    )
 
     prepare_parser.add_argument(
         "--dry-run",

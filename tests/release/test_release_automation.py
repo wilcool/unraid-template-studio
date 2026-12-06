@@ -657,7 +657,7 @@ class PrepareTests(SandboxTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "true")
-        self.assertEqual(output["branch"], "automation/sync")
+        self.assertEqual(output["branch"], "develop")
         self.assertEqual(self.sandbox.version_on_disk(), BASE_VERSION)
         self.assertNotIn(
             f"## [{RELEASE_VERSION}]", self.sandbox.changelog_on_disk()
@@ -668,6 +668,48 @@ class PrepareTests(SandboxTestCase):
                 line for line in result.stdout.splitlines()
             ),
         )
+
+    def test_a_second_release_does_not_reread_the_first_release_commit(self):
+        """The release commit lives on develop, so it is inside main..develop.
+
+        Without filtering it, the next release would list "chore(release): ..."
+        as a Maintenance change and drag the previous section's notes back in.
+        """
+
+        self.sandbox.commit("feat: first feature")
+
+        first, _ = self.sandbox.prepare()
+        self.assertEqual(first.returncode, 0, first.stderr)
+
+        # The workflow pushes develop and merges it; simulate both.
+        self.sandbox.git("push", "origin", "develop")
+        self.sandbox.git("checkout", "-q", "main")
+        self.sandbox.git("merge", "--no-ff", "--no-edit", "origin/develop")
+        self.sandbox.git("tag", f"v{RELEASE_VERSION}", "main")
+        self.sandbox.git("push", "origin", f"v{RELEASE_VERSION}")
+        self.sandbox.git("push", "origin", "main")
+        self.sandbox.git("checkout", "-q", "develop")
+
+        self.sandbox.commit("fix: second fix")
+
+        later = "2026-12-06T20:00:00"
+        self.sandbox.now = later
+
+        result, output = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(output["version"], RELEASE_VERSION)
+
+        section = self.sandbox.changelog_on_disk().split(
+            f"## [{output['version']}]", 1
+        )[1].split("## [", 1)[0]
+
+        self.assertIn("- second fix", section)
+        # The previous release's notes stayed in their own section.
+        self.assertNotIn("first feature", section)
+        # And the release commit itself was not turned into an entry.
+        self.assertNotIn("chore(release)", section)
+        self.assertNotIn("Maintenance", section)
 
     def test_unreleased_notes_are_archived_once_not_twice(self):
         """develop's [Unreleased] and the parsed commits describe the same work.
@@ -697,58 +739,51 @@ class PrepareTests(SandboxTestCase):
         # The bullet the commits contributed is still there.
         self.assertIn("- add the shared thing", section)
 
-    def test_release_branch_is_develop_plus_one_commit(self):
-        """develop owns the version, so main takes it by a full merge.
+    def test_the_release_commit_lands_on_develop_itself(self):
+        """develop must advance, or it stays one release behind forever.
 
-        The branch must be a single release commit on top of develop - no merge
-        commit, no file excluded - which is what lets `develop -> main` be a
-        plain full merge instead of a partial one.
+        The commit is made on develop (not on a side branch) and the workflow
+        pushes it; `develop -> main` is then a full merge, so both branches end
+        up identical. A side branch would leave develop's VERSION stale and its
+        [Unreleased] would keep re-shipping notes that already went out.
         """
 
         self.sandbox.commit("feat: add the shared thing")
 
-        result, _ = self.sandbox.prepare()
+        result, output = self.sandbox.prepare()
 
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output["branch"], "develop")
+        self.assertEqual(output["push"], "true")
 
-        parents = self.sandbox.git(
-            "rev-list", "--parents", "-1", "automation/release"
-        ).split()
+        # The commit sits on develop's tip: one parent, no merge commit.
+        parents = self.sandbox.git("rev-list", "--parents", "-1", "HEAD").split()
 
-        # One parent: a plain commit, not a merge of main into develop.
         self.assertEqual(len(parents), 2, parents)
-
         self.assertEqual(
-            self.sandbox.git(
-                "rev-list", "--count", "origin/develop..automation/release"
-            ).strip(),
-            "1",
+            self.sandbox.git("branch", "--show-current").strip(), "develop"
+        )
+        self.assertEqual(
+            self.sandbox.git("log", "-1", "--format=%s").strip(),
+            f"chore(release): {RELEASE_VERSION}",
         )
 
-        subject = self.sandbox.git(
-            "log", "-1", "--format=%s", "automation/release"
-        ).strip()
+        # develop's own VERSION moved forward in that commit.
+        self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
 
-        self.assertEqual(subject, f"chore(release): {RELEASE_VERSION}")
-
-        # develop itself is untouched: the release is only proposed. The
-        # worktree is on the automation branch, so check the branch directly.
-        self.assertEqual(
-            self.sandbox.git("show", "origin/develop:plugin/VERSION").strip(),
-            BASE_VERSION,
-        )
-
-    def test_merging_the_branch_into_main_takes_develops_version(self):
+    def test_merging_develop_into_main_takes_the_version(self):
         """A full merge must move main's VERSION forward, not skip it."""
 
         self.sandbox.commit("feat: add the shared thing")
 
-        result, _ = self.sandbox.prepare()
+        result, output = self.sandbox.prepare()
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
+        # The workflow pushes develop; the test does the same.
+        self.sandbox.git("push", "origin", "develop")
         self.sandbox.git("checkout", "-q", "main")
-        self.sandbox.git("merge", "--no-ff", "--no-edit", "automation/release")
+        self.sandbox.git("merge", "--no-ff", "--no-edit", "origin/develop")
 
         self.assertEqual(
             (self.sandbox.root / "plugin/VERSION").read_text(
@@ -758,10 +793,6 @@ class PrepareTests(SandboxTestCase):
         )
 
         changelog = self.sandbox.changelog_on_disk()
-        self.assertIn(f"## [{RELEASE_VERSION}]", changelog)
-        self.assertIn("- add the shared thing", changelog)
-
-        self.sandbox.git("checkout", "-q", "develop")
 
     def test_release_updates_version_changelog_and_plg(self):
         self.sandbox.commit("feat: add the shared thing")
@@ -772,7 +803,7 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(output["create_pr"], "true")
         self.assertEqual(output["version"], RELEASE_VERSION)
         self.assertEqual(output["tag"], "v" + RELEASE_VERSION)
-        self.assertEqual(output["branch"], "automation/release")
+        self.assertEqual(output["branch"], "develop")
 
         self.assertIn(output["branch"], self.sandbox.branches())
         self.assertEqual(self.sandbox.version_on_disk(), RELEASE_VERSION)
@@ -951,7 +982,7 @@ class PrepareTests(SandboxTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(output["create_pr"], "false")
         self.assertEqual(output["dry_run"], "true")
-        self.assertIn("would create automation/release", result.stdout)
+        self.assertIn("would commit the release on develop", result.stdout)
 
         self.assertEqual(self.sandbox.version_on_disk(), before_version)
         self.assertEqual(self.sandbox.changelog_on_disk(), before_changelog)

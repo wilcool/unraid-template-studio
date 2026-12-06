@@ -91,29 +91,18 @@ jobs:
           fi
           python3 .github/scripts/date_release.py "${args[@]}"
 
-      - name: Push automation branch
-        if: steps.prepare.outputs.create_pr == 'true'
+      # A release commit is made *on develop*, so it has to be pushed there
+      # before a develop -> main PR can see it. A plain fast-forward push, never
+      # a force: the commit sits on top of the develop tip that was checked out,
+      # so anything else landing meanwhile makes this push fail loudly instead
+      # of being overwritten. The sync path has nothing to push.
+      - name: Push the release commit
+        if: steps.prepare.outputs.push == 'true'
         env:
           BRANCH: ${{ steps.prepare.outputs.branch }}
         run: |
           set -euo pipefail
-
-          # The branch is regenerated from main+develop on every run, so
-          # overwriting it is intended. Pin the lease to the exact commit read
-          # just now: that only closes the race between this read and the push.
-          # It does not, and cannot, protect against divergence that existed
-          # before the read - which is why this branch is automation-owned.
-          if git ls-remote --exit-code --heads origin "refs/heads/$BRANCH" \
-              >/dev/null 2>&1; then
-            EXPECTED="$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
-          else
-            EXPECTED=""
-            echo "note: $BRANCH does not exist yet; creating it"
-          fi
-
-          git push \
-            --force-with-lease="refs/heads/$BRANCH:$EXPECTED" \
-            origin "HEAD:refs/heads/$BRANCH"
+          git push origin "HEAD:refs/heads/$BRANCH"
 
       - name: Create or update Pull Request
         if: steps.prepare.outputs.create_pr == 'true'
