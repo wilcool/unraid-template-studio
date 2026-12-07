@@ -3,15 +3,24 @@
 All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
+## [2026.12.07.210013]
+### Changed — a release that develop already prepared is not re-stamped
+`develop` owns the version, so a release can be finished by hand: stamp
+`plugin/VERSION` with the build time, write the `## [version]` section, rebuild
+the `.plg`. The job now recognises that and publishes **that** version instead
+of minting a new build time on top of it.
+
+The check is the one `verify` already applies: the value must be strictly newer
+than the newest tag, its CHANGELOG section must exist and be non-empty, and the
+committed `.plg` must declare it with a `<CHANGES>` block starting at
+`### version`. All three or none: a bare hand edit to `plugin/VERSION` still
+gets a fresh build time, because a version with no notes must not ship.
+
+Without this, the next run would have stamped a second version for the same
+batch of commits and left the prose written for the first one orphaned in a
+section that could never be released.
+
 ## [2026.12.07.205607]
-### Added
-- **phase4:** share bundles, GitHub repositories and one import pipeline
-- **ui:** one page, one save, one XML display
-
-### CI
-- **release:** generate the CHANGELOG section from commits, drop [Unreleased]
-
-## [2026.12.07.203000]
 ### Changed — the release notes are generated, not curated
 `CHANGELOG.md` no longer carries a `## [Unreleased]` staging section. A release
 is now one automated commit on `develop` that stamps `plugin/VERSION` with the
@@ -32,6 +41,13 @@ section for the version it ships with, which is exactly where the `.plg`
 the same reason: an override with no section now fails loudly instead of shipping
 another version's notes. `date_release.py verify` no longer special-cases the
 word "Unreleased", because nothing can leak from a section that does not exist.
+
+### Added
+- **phase4:** share bundles, GitHub repositories and one import pipeline
+- **ui:** one page, one save, one XML display
+
+### CI
+- **release:** generate the CHANGELOG section from commits, drop [Unreleased]
 
 ### Fixed — found on the device, in the ZIP panel
 Ticking a row whose Decision was `Skip` left the decision at `Skip`, so

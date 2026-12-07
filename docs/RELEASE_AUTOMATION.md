@@ -68,6 +68,56 @@ Anything that is not a Conventional Commit is reported as a warning in the run
 log and does not trigger a release. A batch that mixes release and non-release
 types produces one release.
 
+## Where the release notes come from
+
+There is **no `## [Unreleased]` section**. `CHANGELOG.md` is a list of released
+versions, newest first, and a release is a new block at the top of that list:
+
+```
+# Changelog
+<header prose>
+
+## [2026.12.07.205607]     <- created by the release job, newest
+### Added
+- **ui:** one page, one save, one XML display
+
+## [2026.12.07.091721]     <- history, never rewritten
+...
+```
+
+The job builds the block from the pending Conventional Commits, grouped into
+`### Added` / `### Changed` / `### Fixed` / … and prefixed with the commit
+scope. Two consequences worth knowing:
+
+- the notes describe commits, so the **commit subject is the release note**:
+  write it for a reader, not for the diff.
+- nothing has to be curated before a release and nothing has to be emptied
+  after one. The failure mode that motivated this — a hand-maintained staging
+  section that had to exist, be merged with the parsed commits, deduplicated
+  against them, and then be emptied again — is gone.
+
+Richer prose is still welcome. Write the section for the version it ships with,
+stamp `plugin/VERSION` and rebuild the `.plg`; the job then finds a **prepared
+release** on develop (see below) and publishes it unchanged instead of stamping
+a new build time.
+
+## A prepared release on develop
+
+`develop` owns the version, so a human may finish a release by hand: stamp
+`plugin/VERSION` with the build time, write the `## [version]` section, run
+`bash plugin/make-plg.sh`. When the job then runs and `plugin/VERSION` is
+strictly newer than the newest tag **and** the section exists and is non-empty
+**and** the committed `.plg` declares that exact version, the version is
+published as it stands:
+
+- no new commit, no new build time — re-stamping would orphan the notes;
+- the PR is a plain `develop → main` merge (the same shape as a sync PR);
+- `publish-release.yml` publishes it because `plugin/VERSION` moved.
+
+If any of the three pieces disagrees, the value is treated as a plain hand edit
+and the job stamps a fresh build time instead. The check is the same one
+`date_release.py verify` applies, so a prepared release cannot be half-finished.
+
 ## Workflows
 
 ### `ci.yml` - every push to `main`/`develop` and every PR
@@ -173,7 +223,7 @@ workflow run:
 | `is in the future compared with` | `plugin/VERSION` was hand-edited to a future date; correct it on develop |
 | `already exists; refusing to republish` | that build time is already tagged; nothing is wrong, this run is a duplicate |
 | `No pending commits` | `main` already contains everything in `develop` |
-| `already has a section for ...` | the CHANGELOG already has a section for the build time about to be stamped; that version was published (or hand-written) already. Delete the stale one only if it was never released |
+| `already has a section for ...` | that build time is already in `CHANGELOG.md`; the version was published or hand-written before |
 | the release PR shows conflicts | develop and main diverged and were not merged; merge `main` into `develop` and let auto-merge retry. The automation never resolves conflicts by side |
 | `did not move forward` in the publish log | `plugin/VERSION` went backwards on `main`; no tag was created |
 | auto-merge error | *Allow auto-merge* is off, or the checks are not selected in the ruleset |
