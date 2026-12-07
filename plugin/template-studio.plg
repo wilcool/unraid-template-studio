@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.07.210013">
+<!ENTITY version    "2026.12.08.043442">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,22 +15,36 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.07.210013
-Changed — a release that develop already prepared is not re-stamped
-`develop` owns the version, so a release can be finished by hand: stamp
-`plugin/VERSION` with the build time, write the `## [version]` section, rebuild
-the `.plg`. The job now recognises that and publishes that version instead
-of minting a new build time on top of it.
+### 2026.12.08.043442
+Added — the CA listing shows the four workflows
+`plugins/template-studio.xml` now carries four `&lt;Screenshot&gt;` elements, in the
+order a new user meets them: the template list, the editor, the Add Template
+chooser, and manual creation. They point at GitHub Raw URLs for the images
+already committed under `assets/screenshots/` on `main`, so the listing renders
+without an upload step that could drift from the repository. `assets/ca/README.md`
+records the authoring rules — the originals are committed as captured, real
+interfaces only, sensitive values masked, and filenames kept stable when an
+image is replaced so the XML references stay valid.
 
-The check is the one `verify` already applies: the value must be strictly newer
-than the newest tag, its CHANGELOG section must exist and be non-empty, and the
-committed `.plg` must declare it with a `&lt;CHANGES&gt;` block starting at
-`### version`. All three or none: a bare hand edit to `plugin/VERSION` still
-gets a fresh build time, because a version with no notes must not ship.
+The plugin install URL, minimum version and every other metadata field are
+unchanged; this release touches the listing and the documentation only.
 
-Without this, the next run would have stamped a second version for the same
-batch of commits and left the prose written for the first one orphaned in a
-section that could never be released.
+Changed
+- release: plugin version bumped to `2026.12.08.043442` and the `.plg`
+  rebuilt from `plugin/VERSION` so the manifest and the changelog agree
+- docs: the README roadmap section is gone — heading, phase table and the
+  prose that followed it. Every section before it is untouched
+
+Fixed — the dashboard cards compared the wrong thing
+Picking User (editable) marked both origin cards active, because the
+highlight tested "is any origin filter set" instead of "is this card's own
+value the one in force". Clicking through to System then showed a list of user
+templates under a card that had also claimed to be selected. Each card is now
+active only for its own value, so exactly one is highlighted.
+
+A filter that matched nothing also handed out the empty-installation advice —
+"create one in Docker → Add Container" — for a catalog that had templates, just
+not that kind. It now says nothing matches the filter and how to clear it.
 </CHANGES>
 
 <!--
@@ -14875,7 +14889,12 @@ final class PageView
             ['System (read-only)', (string)$counts['system'], ['view' => 'list', 'origin' => Config::ORIGIN_SYSTEM], 'origin'],
             ['Needs attention', (string)$counts['invalid'], ['view' => 'list', 'status' => 'attention'], 'status'],
         ] as [$label, $value, $href, $key]) {
-            $isActive = $key !== '' && (($key === 'origin' && $origin !== '') || ($key === 'status' && $status !== ''));
+            // Active means "this card's own filter value is the one in force",
+            // not "some filter of this kind is set" — otherwise picking User
+            // lit up System too, and the pair looked like one wide selection.
+            $wanted  = (string)($href[$key] ?? '');
+            $current = $key === 'origin' ? $origin : ($key === 'status' ? $status : '');
+            $isActive = $key !== '' && $wanted !== '' && $current === $wanted;
             $html .= '<a class="ts-card ts-card-link' . ($isActive ? ' is-active' : '') . '" href="' . self::esc(self::url($href)) . '">'
                 . '<span class="ts-card-value">' . self::esc($value) . '</span>'
                 . '<span class="ts-card-label">' . self::esc($label) . '</span></a>';
@@ -14916,6 +14935,13 @@ final class PageView
             . ($csrf !== null ? '<a class="ts-btn ts-btn-new" href="' . self::url(['view' => 'new']) . '">New</a>' : '')
             . '</form>';
 
+        // Paginated before the note is written, because "Showing 46 of 46" on a
+        // page that holds 20 rows contradicts the pager right below it. The
+        // matched total is still reported - it is what the filter matched.
+        [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
+        $shownFrom = $pageRows === [] ? 0 : ($pager['page'] - 1) * Config::PAGE_SIZE + 1;
+        $shownTo   = $pageRows === [] ? 0 : $shownFrom + count($pageRows) - 1;
+
         if ($filtered) {
             $criteria = [];
             if ($search !== '') {
@@ -14927,8 +14953,11 @@ final class PageView
             if ($origin !== '') {
                 $criteria[] = 'origin ' . $origin;
             }
-            $html .= '<p class="ts-note">Showing ' . count($rows) . ' of ' . count($all)
-                . ' template(s) — ' . self::esc(implode(', ', $criteria)) . '.</p>';
+            $html .= '<p class="ts-note">'
+                . (count($rows) > Config::PAGE_SIZE
+                    ? 'Showing ' . $shownFrom . '–' . $shownTo . ' of ' . count($rows) . ' matching template(s)'
+                    : 'Showing ' . count($rows) . ' of ' . count($all) . ' template(s)')
+                . ' — ' . self::esc(implode(', ', $criteria)) . '.</p>';
         }
 
         if ($counts['shadowed'] > 0) {
@@ -14945,11 +14974,17 @@ final class PageView
         if ($origin !== '') { $keep['origin'] = $origin; }
 
         if ($rows === []) {
-            $html .= '<div class="ts-empty"><p>No templates found.</p>'
-                . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
-                . 'Create one in Docker → Add Container, then reload this page.</p></div>';
+            // A filter that matches nothing is not an empty installation: the
+            // "create one in Docker" advice is wrong there, and following it
+            // cannot produce the missing row.
+            $html .= $filtered
+                ? '<div class="ts-empty"><p>No templates match this filter.</p>'
+                    . '<p class="ts-muted">Clear the search or the Status/Origin filters to see all '
+                    . count($all) . ' template(s).</p></div>'
+                : '<div class="ts-empty"><p>No templates found.</p>'
+                    . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
+                    . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
-            [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
             $hasWritableRows = $csrf !== null && count(array_filter(
                 $pageRows,
                 static fn(array $row): bool => (bool)$row['writable']

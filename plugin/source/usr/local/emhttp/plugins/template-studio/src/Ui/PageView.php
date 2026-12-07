@@ -158,7 +158,12 @@ final class PageView
             ['System (read-only)', (string)$counts['system'], ['view' => 'list', 'origin' => Config::ORIGIN_SYSTEM], 'origin'],
             ['Needs attention', (string)$counts['invalid'], ['view' => 'list', 'status' => 'attention'], 'status'],
         ] as [$label, $value, $href, $key]) {
-            $isActive = $key !== '' && (($key === 'origin' && $origin !== '') || ($key === 'status' && $status !== ''));
+            // Active means "this card's own filter value is the one in force",
+            // not "some filter of this kind is set" — otherwise picking User
+            // lit up System too, and the pair looked like one wide selection.
+            $wanted  = (string)($href[$key] ?? '');
+            $current = $key === 'origin' ? $origin : ($key === 'status' ? $status : '');
+            $isActive = $key !== '' && $wanted !== '' && $current === $wanted;
             $html .= '<a class="ts-card ts-card-link' . ($isActive ? ' is-active' : '') . '" href="' . self::esc(self::url($href)) . '">'
                 . '<span class="ts-card-value">' . self::esc($value) . '</span>'
                 . '<span class="ts-card-label">' . self::esc($label) . '</span></a>';
@@ -199,6 +204,13 @@ final class PageView
             . ($csrf !== null ? '<a class="ts-btn ts-btn-new" href="' . self::url(['view' => 'new']) . '">New</a>' : '')
             . '</form>';
 
+        // Paginated before the note is written, because "Showing 46 of 46" on a
+        // page that holds 20 rows contradicts the pager right below it. The
+        // matched total is still reported - it is what the filter matched.
+        [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
+        $shownFrom = $pageRows === [] ? 0 : ($pager['page'] - 1) * Config::PAGE_SIZE + 1;
+        $shownTo   = $pageRows === [] ? 0 : $shownFrom + count($pageRows) - 1;
+
         if ($filtered) {
             $criteria = [];
             if ($search !== '') {
@@ -210,8 +222,11 @@ final class PageView
             if ($origin !== '') {
                 $criteria[] = 'origin ' . $origin;
             }
-            $html .= '<p class="ts-note">Showing ' . count($rows) . ' of ' . count($all)
-                . ' template(s) — ' . self::esc(implode(', ', $criteria)) . '.</p>';
+            $html .= '<p class="ts-note">'
+                . (count($rows) > Config::PAGE_SIZE
+                    ? 'Showing ' . $shownFrom . '–' . $shownTo . ' of ' . count($rows) . ' matching template(s)'
+                    : 'Showing ' . count($rows) . ' of ' . count($all) . ' template(s)')
+                . ' — ' . self::esc(implode(', ', $criteria)) . '.</p>';
         }
 
         if ($counts['shadowed'] > 0) {
@@ -228,11 +243,17 @@ final class PageView
         if ($origin !== '') { $keep['origin'] = $origin; }
 
         if ($rows === []) {
-            $html .= '<div class="ts-empty"><p>No templates found.</p>'
-                . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
-                . 'Create one in Docker → Add Container, then reload this page.</p></div>';
+            // A filter that matches nothing is not an empty installation: the
+            // "create one in Docker" advice is wrong there, and following it
+            // cannot produce the missing row.
+            $html .= $filtered
+                ? '<div class="ts-empty"><p>No templates match this filter.</p>'
+                    . '<p class="ts-muted">Clear the search or the Status/Origin filters to see all '
+                    . count($all) . ' template(s).</p></div>'
+                : '<div class="ts-empty"><p>No templates found.</p>'
+                    . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
+                    . 'Create one in Docker → Add Container, then reload this page.</p></div>';
         } else {
-            [$pageRows, $pager] = self::paginate($rows, $get, Config::PAGE_SIZE);
             $hasWritableRows = $csrf !== null && count(array_filter(
                 $pageRows,
                 static fn(array $row): bool => (bool)$row['writable']
