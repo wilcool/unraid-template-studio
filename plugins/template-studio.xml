@@ -32,5 +32,19 @@
 
   <Icon>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png</Icon>
 
+  <!--
+    CA listing screenshots, in workflow order. Each URL resolves to a committed
+    file under assets/screenshots/ (see assets/ca/README.md for the authoring
+    rules). Keep the filenames stable when replacing an image so these four
+    lines never need to change.
+  -->
+  <Screenshot>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/assets/screenshots/01-template-list.png</Screenshot>
+
+  <Screenshot>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/assets/screenshots/02-template-editor.png</Screenshot>
+
+  <Screenshot>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/assets/screenshots/03-template-add.png</Screenshot>
+
+  <Screenshot>https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/assets/screenshots/04-template-create-manually.png</Screenshot>
+
   <License>MIT</License>
 </Plugin>

@@ -114,30 +114,6 @@ The release version comes from `plugin/VERSION`; `MIN_VERSION` in
 commit `plugin/template-studio.plg` after changing either — CI fails when the
 committed manifest is stale.
 
-## Roadmap
-
-| Phase | Scope | Status |
-| --- | --- | --- |
-| 0 | Discovery and compatibility spike | ✅ done |
-| 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
-| 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
-| 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | ✅ done |
-| 4 | Import and export (Add Template chooser: Compose, `.xml`, ZIP, Git clone; bulk export from the list) | ✅ done |
-
-All functional requirements in the PRD (§7 FR-001 … FR-018) are implemented;
-`docs/PRD.md` §10.1 maps each one to where it lives.
-
-Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
-Unraid's own pipeline, the JSON API, and CSRF against the live WebGUI token.
-The Phase 4 import workflow was verified end to end on the same box: a real
-`git clone` over https, a real ZIP streamed through nginx, and the chooser
-measured in a browser. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance
-criteria and the full test matrix, and
-[`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the on-device
-verification record, which separates what was run from what still needs a human.
-
-Still **not** implemented: drag-and-drop ordering.
-
 ## License
 
 [MIT](LICENSE). Copyright © 2026 wilcool.

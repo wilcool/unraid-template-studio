@@ -3,6 +3,37 @@
 All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
+## [2026.12.08.043442]
+### Added — the CA listing shows the four workflows
+`plugins/template-studio.xml` now carries four `<Screenshot>` elements, in the
+order a new user meets them: the template list, the editor, the Add Template
+chooser, and manual creation. They point at GitHub Raw URLs for the images
+already committed under `assets/screenshots/` on `main`, so the listing renders
+without an upload step that could drift from the repository. `assets/ca/README.md`
+records the authoring rules — the originals are committed as captured, real
+interfaces only, sensitive values masked, and filenames kept stable when an
+image is replaced so the XML references stay valid.
+
+The plugin install URL, minimum version and every other metadata field are
+unchanged; this release touches the listing and the documentation only.
+
+### Changed
+- **release:** plugin version bumped to `2026.12.08.043442` and the `.plg`
+  rebuilt from `plugin/VERSION` so the manifest and the changelog agree
+- **docs:** the README roadmap section is gone — heading, phase table and the
+  prose that followed it. Every section before it is untouched
+
+### Fixed — the dashboard cards compared the wrong thing
+Picking **User (editable)** marked both origin cards active, because the
+highlight tested "is any origin filter set" instead of "is this card's own
+value the one in force". Clicking through to System then showed a list of user
+templates under a card that had also claimed to be selected. Each card is now
+active only for its own value, so exactly one is highlighted.
+
+A filter that matched nothing also handed out the empty-installation advice —
+"create one in Docker → Add Container" — for a catalog that had templates, just
+not that kind. It now says nothing matches the filter and how to clear it.
+
 ## [2026.12.07.210013]
 ### Changed — a release that develop already prepared is not re-stamped
 `develop` owns the version, so a release can be finished by hand: stamp
