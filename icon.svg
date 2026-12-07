@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="ts-title">
+  <title id="ts-title">Template Studio</title>
+  <!--
+    Repository icon, read by Community Applications through
+    ca_profile.xml > Icon.
+
+    This is a vector redraw of the plugin's own icon
+    (plugin/source/usr/local/emhttp/plugins/template-studio/images/template-studio.png),
+    so the repository card and the Unraid Plugins row show the same mark. The
+    geometry below was measured from that PNG on its 128x128 canvas: a 7px
+    stroke, a left rounded-rect outline spanning x 6-55 / y 10-117, and four
+    7px bars spanning x 68-122 at y centres 23, 50, 77 and 104.
+
+    CA's starter layout expects the repository icon at the repository root as
+    icon.svg, which is why the profile points here rather than at the PNG.
+  -->
+  <g id="ts-mark" fill="none" stroke="#5F787B" stroke-width="7">
+    <!-- Template outline. Outer edge x 6-55, y 10-117. -->
+    <rect x="9.5" y="13.5" width="42" height="100" rx="12"/>
+    <!-- Four field rows. Round caps end at x 68 and 122, so the centreline
+         stops half a stroke short of each end. -->
+    <line x1="71.5" y1="23" x2="118.5" y2="23" stroke-linecap="round"/>
+    <line x1="71.5" y1="50" x2="118.5" y2="50" stroke-linecap="round"/>
+    <line x1="71.5" y1="77" x2="118.5" y2="77" stroke-linecap="round"/>
+    <line x1="71.5" y1="104" x2="118.5" y2="104" stroke-linecap="round"/>
+  </g>
+
+  <!--
+    #5F787B is the colour the shipped PNG uses. It reads at 4.7:1 on white but
+    only 3.6:1 on CA's dark background, so the stroke lightens when the page is
+    dark. Renderers that ignore the media query simply keep the light-mode
+    colour.
+  -->
+  <style>
+    @media (prefers-color-scheme: dark) {
+      #ts-mark { stroke: #93AEB1; }
+    }
+  </style>
+</svg>

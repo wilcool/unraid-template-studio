@@ -9,7 +9,13 @@ use TemplateStudio\Fs\FilesystemAdapter;
 /** Local, versioned settings for the optional advanced validation layers. */
 final class ValidationSettingsStore
 {
-    private const FILE = 'validation-settings.json';
+    /**
+     * Fixed-name settings files this store owns. Public so a data purge can
+     * name the same files instead of duplicating the literal.
+     */
+    public const FILES = ['validation-settings.json'];
+
+    private const FILE = self::FILES[0];
 
     public function __construct(private readonly FilesystemAdapter $fs) {}
 

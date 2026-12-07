@@ -39,7 +39,7 @@ tests/
   run.php                       test entry point (runs every suite)
   support.php                   assertion harness (no PHPUnit)
   suites/                       phase0, filesystem, parser, catalog, writer, api, package
-  fixtures/xml/                 corpus (synthetic + real-world)
+  fixtures/xml/                 corpus (synthetic + real-world), stored as *.xml.fixture
 ```
 
 `src/Diagnostics.php` holds the Phase 0 scanning helpers; `src/DiagnosticsView.php`
@@ -226,8 +226,9 @@ changes (`AGENTS.md` rule 15).
 
 ### Line endings and versions
 
-`.gitattributes` forces LF for `*.sh`, `*.plg`, `*.page`, `*.php`, `*.xml`.
-Do not commit CRLF — a CRLF shell script or PLG fails on Unraid.
+`.gitattributes` forces LF for `*.sh`, `*.plg`, `*.page`, `*.php`, `*.xml` and
+`*.xml.fixture` (the template fixtures). Do not commit CRLF — a CRLF shell
+script or PLG fails on Unraid.
 
 `make-plg.sh` reads the version from `plugin/VERSION` (`YYYY.MM.DD.HHMMSS`, the
 build time in `Asia/Shanghai`) so the manifest and the changelog cannot drift,
@@ -272,3 +273,14 @@ A green `verify` alone does not mean the plugin installs.
 
 Use `tests/fixtures/xml/`. Never copy real credentials, tokens or
 private registry logins into the repository.
+
+Fixtures are stored as `*.xml.fixture`, not `*.xml`. CA scans every `*.xml` in
+the repository recursively and submits each one as an app, so a fixture named
+`plex.xml` is reported to CA as a duplicate of binhex's Plex and
+`malformed-unclosed.xml` as a broken Docker template. The suffix keeps the bytes
+identical while staying invisible to that scan.
+
+Adding a fixture means adding `my-case.xml.fixture`; reference it in tests by its
+logical name (`TsTest::fixture('my-case.xml')`), which resolves the suffix. The
+`community_apps` suite fails if any bare `*.xml` appears outside
+`ca_profile.xml` and `plugins/*.xml` — details in `docs/COMMUNITY_APPS.md` §1a.

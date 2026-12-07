@@ -16,8 +16,8 @@ files.
 ## Features
 
 - **Template list** with search, origin tagging (user vs. system), per-template
-  status, and a de-prefixed display name (`my-mi-gpt-copy.xml` → "mi-gpt-copy").
-  Both the list and Recent activity are paginated.
+  status, and a de-prefixed display name. Both the list and Recent activity are
+  paginated.
 - **Create, edit, duplicate, and delete** templates. Delete keeps a recoverable
   backup; a "Deleted templates" panel restores it — or forgets it for good once
   a restore is no longer wanted.
@@ -38,19 +38,6 @@ files.
   with clear error and warning reporting.
 - **Import / export** single `.xml` files, with an operation log that redacts
   masked values.
-
-## Compatibility
-
-| | |
-| --- | --- |
-| **Tested on** | Unraid OS **7.4.1** (PHP 8.4.28): install, upgrade, uninstall, page rendering through Unraid's own WebGUI pipeline, the JSON API and CSRF against the live token. See [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md). |
-| **Minimum supported** | Unraid OS **7.4.1** — declared as `min` in `plugin/template-studio.plg` and `<MinVer>` in `plugins/template-studio.xml`. |
-| **Not claimed** | 7.0 – 7.3. Nothing in the plugin is deliberately version-specific, but there is no on-device record for those releases, so no support is claimed for them. |
-
-The minimum lives in one place (`MIN_VERSION` in `plugin/make-plg.sh`) and is
-mirrored by the CA wrapper; `tests/suites/community_apps.php` fails the build
-if the two disagree. Lower it only together with an on-device test record for
-the older release.
 
 ## Installation
 
@@ -83,12 +70,16 @@ Until then, install manually with one of the methods below.
 2. WebGUI → **Plugins → Install Plugin** → select the local file.
 3. Open **Tools → Template Studio**.
 
-> **Note:** use the `raw.githubusercontent.com` URL above, not the GitHub
-> `.../blob/...` page URL — the `blob` URL returns an HTML page, while the
-> `raw` URL returns the plugin file itself.
-
 Uninstall removes plugin code only; your templates and backups under
 `/boot/config/plugins/template-studio/` are preserved.
+
+Because that state survives, reinstalling brings back the "Deleted
+templates" panel and the "Recent activity" log exactly as they were. To
+start clean, use **Settings → Plugin data**: one button clears backups of
+deleted templates together with the log and local settings, another also
+clears the versions of templates that still exist (which drops every
+restore point). Templates in dockerMan are never touched by either, and a
+cleared install shows neither panel after a reinstall.
 
 ### Build from source
 
@@ -101,16 +92,6 @@ The release version comes from `plugin/VERSION`; `MIN_VERSION` in
 `plugin/make-plg.sh` sets the declared minimum Unraid version. Rebuild and
 commit `plugin/template-studio.plg` after changing either — CI fails when the
 committed manifest is stale.
-
-## Repository layout
-
-``` text
-plugin/                    .plg builder, version file, plugin sources
-plugins/template-studio.xml  Community Applications plugin wrapper
-ca_profile.xml             Community Applications repository profile
-tests/                     zero-dependency PHP suite (php tests/run.php)
-docs/                      product, architecture, security and test records
-```
 
 ## Roadmap
 
@@ -129,40 +110,6 @@ test matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for
 the on-device verification record.
 
 Still **not** implemented: drag-and-drop ordering and ZIP import/export.
-
-## Testing
-
-``` bash
-php tests/run.php                  # every suite (no PHPUnit, no dependencies)
-php tests/run.php community_apps   # Community Applications metadata only
-```
-
-Assertion counts are **per suite and never additive**: each run covers a
-different scope, and the on-device figures come from a snapshot of the suite, so
-they differ slightly from a local run.
-
-| Suite | Where it ran | Latest result |
-| --- | --- | --- |
-| `tests/run.php` | local, PHP 8.4.1 | **689 assertions, 0 failures** |
-| `tests/run.php` | on the 7.4.1 server | 638 assertions, 0 failures (2026-12-05) |
-| `ts-devtest`, `ts-webgui`, `ts-webgui-json`, `ts-csrf`, `ts-phase2` | on the 7.4.1 server | 169 assertions, 0 failures (2026-12-05) |
-
-`php tests/run.php` needs the PHP `dom`, `xml` and `libxml` extensions — Unraid
-ships them, and the CI matrix installs them explicitly.
-
-## Documentation
-
-| Document | Purpose |
-| --- | --- |
-| [PRD](docs/PRD.md) | Product scope, user stories, requirements |
-| [Architecture](docs/ARCHITECTURE.md) | Runtime architecture and module boundaries |
-| [Data Model](docs/DATA_MODEL.md) | Internal template representation |
-| [XML Specification](docs/XML_SPEC.md) | XML mapping, compatibility, round-trip rules |
-| [API Specification](docs/API_SPEC.md) | Backend endpoints and contracts |
-| [UI Specification](docs/UI_SPEC.md) | Pages, interactions, UX |
-| [Security](docs/SECURITY.md) | Threat model and implementation rules |
-| [Roadmap](docs/ROADMAP.md) | Milestones, acceptance criteria, test plan |
-| [Development](docs/DEVELOPMENT.md) | Build, install, checks, layout |
 
 ## License
 

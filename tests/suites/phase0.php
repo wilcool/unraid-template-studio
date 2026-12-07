@@ -35,15 +35,11 @@ TsTest::ok('diagnostics success branch uses uppercase OK', str_contains($diagnos
 
 TsTest::section('phase 0: fixture corpus');
 
-$corpus = array_merge(
-    glob(TsTest::root() . '/tests/fixtures/xml/*.xml') ?: [],
-    glob(TsTest::root() . '/tests/fixtures/xml/real-world/*.xml') ?: []
-);
+$corpus = TsTest::corpus();
 TsTest::ok('corpus is non-empty', count($corpus) >= 16, 'count=' . count($corpus));
 
-foreach ($corpus as $file) {
-    $r    = ts_parse_template($file);
-    $name = basename($file);
+foreach ($corpus as $name => $file) {
+    $r = ts_parse_template($file);
     if (strpos($name, 'malformed') !== false) {
         TsTest::ok($name . ' rejected as malformed', $r['parse'] === 'malformed', 'got ' . $r['parse']);
         continue;
