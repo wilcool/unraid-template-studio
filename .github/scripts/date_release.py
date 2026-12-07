@@ -636,7 +636,7 @@ def report_unparsed(unparsed):
 
 
 def plan_markdown(today, version, current_version, publishable, parsed, unparsed,
-                  latest_tag):
+                  latest_tag, prepared=False):
     lines = [
         "## Release plan",
         "",
@@ -647,11 +647,23 @@ def plan_markdown(today, version, current_version, publishable, parsed, unparsed
         f"- Pending commits: {len(parsed) + len(unparsed)}",
         f"- Decision: {'release' if publishable else 'sync only'}",
         "",
+    ]
+
+    if prepared:
+        lines.extend([
+            "`develop` already carries a prepared release "
+            f"(`plugin/VERSION`, a `## [{version}]` CHANGELOG section and a "
+            "`.plg` declaring it), so that version is published as it stands "
+            "instead of stamping a new build time.",
+            "",
+        ])
+
+    lines.extend([
         "### Commits",
         "",
         *describe_commits(parsed, unparsed),
         "",
-    ]
+    ])
 
     if unparsed:
         lines.extend([
@@ -665,6 +677,72 @@ def plan_markdown(today, version, current_version, publishable, parsed, unparsed
         ])
 
     return "\n".join(lines)
+
+
+def prepared_release_version(current_version, released):
+    """The version develop already prepared and main has not published yet.
+
+    `develop` owns the version, so a human may have stamped a build time by
+    hand together with a hand-written CHANGELOG section and a rebuilt `.plg`.
+    That is a finished release waiting to be merged, and minting a new build
+    time on top of it would orphan the prose that was written for it.
+
+    The test is deliberately the same one `verify` applies: the exact
+    `## [version]` section must exist and be non-empty, and the committed
+    `.plg` must declare that version with a `<CHANGES>` block starting at
+    `### version`. A version at or below the newest tag is never "prepared" -
+    it already shipped.
+    """
+    if not VERSION_PATTERN.fullmatch(current_version):
+        return None
+
+    if released and version_key(current_version) <= version_key(released[-1]):
+        return None
+
+    if not CHANGELOG_FILE.is_file():
+        return None
+
+    try:
+        section = extract_section(
+            CHANGELOG_FILE.read_text(encoding="utf-8"), current_version
+        )
+    except RuntimeError:
+        # Two sections for one version: ambiguous, let the normal path decide.
+        return None
+
+    if not section:
+        return None
+
+    plg_file = ROOT / "plugin/template-studio.plg"
+
+    if not plg_file.is_file():
+        return None
+
+    try:
+        document = xml.dom.minidom.parse(str(plg_file))
+    except Exception:
+        return None
+
+    plugins = document.getElementsByTagName("PLUGIN")
+
+    if not plugins or plugins[0].getAttribute("version") != current_version:
+        return None
+
+    changes_nodes = plugins[0].getElementsByTagName("CHANGES")
+
+    if not changes_nodes:
+        return None
+
+    text = "".join(
+        node.data
+        for node in changes_nodes[0].childNodes
+        if node.nodeType in (node.TEXT_NODE, node.CDATA_SECTION_NODE)
+    ).strip()
+
+    if not text or text.splitlines()[0].strip() != f"### {current_version}":
+        return None
+
+    return current_version
 
 
 def prepare(args):
@@ -700,6 +778,14 @@ def prepare(args):
     released = published_versions()
     latest_tag = f"v{released[-1]}" if released else ""
 
+    # A version develop prepared by hand - stamped VERSION, written section,
+    # rebuilt .plg - is a finished release waiting for main, not something to
+    # re-stamp. Reusing it keeps the prose that was written for it.
+    prepared = prepared_release_version(current_version, released) if publishable else None
+
+    if prepared:
+        version = prepared
+
     plan = plan_markdown(
         today,
         version,
@@ -708,6 +794,7 @@ def prepare(args):
         parsed,
         unparsed,
         latest_tag,
+        prepared=bool(prepared),
     )
 
     if publishable:
@@ -775,8 +862,12 @@ def prepare(args):
 
         if args.dry_run:
             log(plan)
-            log(f"dry-run: would commit the release on {branch}, push it, and "
-                f"open a {branch} -> main PR")
+            if prepared:
+                log(f"dry-run: would open a {branch} -> main PR publishing the "
+                    f"prepared version {version}, with no new commit")
+            else:
+                log(f"dry-run: would commit the release on {branch}, push it, "
+                    f"and open a {branch} -> main PR")
             set_output(
                 create_pr="false",
                 dry_run="true",
@@ -789,6 +880,42 @@ def prepare(args):
             set_summary(
                 f"## Release plan\n\n{plan}\n\nDry run: no commit, no push, "
                 "no PR, no tag, no Release was created.\n"
+            )
+            return
+
+        # develop already prepared this release: nothing to stamp, nothing to
+        # archive. The PR is just develop -> main, exactly like a sync PR, and
+        # publish-release.yml picks the version up from the merge.
+        if prepared:
+            set_output(
+                create_pr="true",
+                dry_run="false",
+                push="false",
+                branch=branch,
+                title=f"release: {version}",
+                version=version,
+                tag=tag,
+                plan=plan,
+                body=(
+                    f"Release {version}, prepared on `develop` and not yet "
+                    "published.\n\n"
+                    f"- `plugin/VERSION`, the `## [{version}]` CHANGELOG "
+                    "section and `plugin/template-studio.plg` already agree, "
+                    f"and `{version}` is newer than the newest tag "
+                    f"(`{latest_tag or 'none'}`).\n"
+                    "- No new commit is created: re-stamping a build time here "
+                    "would orphan the notes written for this version.\n"
+                    "- This PR is a **full merge of `develop`**.\n"
+                    f"- After merge, `v{version}` and the GitHub Release are "
+                    "created on main.\n\n"
+                    "Required CI checks must pass before the merge."
+                ),
+            )
+            log(plan)
+            log(f"prepared release PR for the already-stamped {version}")
+            set_summary(
+                f"## Release plan\n\n{plan}\n\n`develop` already carries "
+                f"`{version}`; a plain `{branch}` -> main PR was prepared.\n"
             )
             return
 

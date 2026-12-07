@@ -820,6 +820,71 @@ class PrepareTests(SandboxTestCase):
             f"chore(release): {RELEASE_VERSION}",
         )
 
+    def test_a_prepared_release_on_develop_is_published_as_it_stands(self):
+        """A hand-stamped version with its notes and .plg is not re-stamped.
+
+        Re-minting a build time here would orphan the section written for this
+        version, so the PR is a plain develop -> main merge and the version that
+        develop already carries is the one that ships.
+        """
+
+        prepared = "2026.12.06.100000"
+
+        self.sandbox.write("plugin/VERSION", prepared + "\n")
+        self.sandbox.write(
+            "CHANGELOG.md",
+            DEFAULT_CHANGELOG.replace(
+                "## [2020.01.01.000000]",
+                f"## [{prepared}]\n\n### Changed\n"
+                "- Hand-written note for the prepared version.\n\n"
+                "## [2020.01.01.000000]",
+            ),
+        )
+
+        self.assertEqual(self.sandbox.make_plg().returncode, 0)
+        self.sandbox.git("commit", "-am", "chore: prepare the release")
+        self.sandbox.git("push", "origin", "develop")
+
+        self.sandbox.commit("feat: add the shared thing")
+
+        head_before = self.sandbox.git("log", "-1", "--format=%s").strip()
+
+        result, output = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output["version"], prepared)
+        self.assertEqual(output["tag"], "v" + prepared)
+        self.assertEqual(output["push"], "false")
+        self.assertEqual(output["create_pr"], "true")
+        self.assertIn("already carries", output["plan"])
+
+        # No release commit was created: develop's tip is still the feature.
+        self.assertEqual(
+            self.sandbox.git("log", "-1", "--format=%s").strip(), head_before
+        )
+        self.assertEqual(self.sandbox.version_on_disk(), prepared)
+
+        # The section appears once and the hand-written prose survived.
+        changelog = self.sandbox.changelog_on_disk()
+        self.assertEqual(changelog.count(f"## [{prepared}]"), 1, changelog)
+        self.assertIn("Hand-written note for the prepared version", changelog)
+
+    def test_a_stamped_version_without_a_section_is_not_reused(self):
+        """The version alone is not enough: the notes and the .plg must match."""
+
+        self.sandbox.write("plugin/VERSION", "2026.12.06.100000\n")
+        self.sandbox.git("commit", "-am", "chore: bump the version only")
+        self.sandbox.git("push", "origin", "develop")
+
+        self.sandbox.commit("feat: add the shared thing")
+
+        result, output = self.sandbox.prepare()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # It stamped a fresh build time instead of trusting the bare value.
+        self.assertNotEqual(output["version"], "2026.12.06.100000")
+        self.assertEqual(output["push"], "true")
+
     def test_multiline_pr_body_is_exported(self):
         self.sandbox.commit("fix: repair the thing")
 

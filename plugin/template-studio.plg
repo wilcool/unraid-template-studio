@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.07.205607">
+<!ENTITY version    "2026.12.07.210013">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,13 +15,22 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.07.205607
-Added
-- phase4: share bundles, GitHub repositories and one import pipeline
-- ui: one page, one save, one XML display
+### 2026.12.07.210013
+Changed — a release that develop already prepared is not re-stamped
+`develop` owns the version, so a release can be finished by hand: stamp
+`plugin/VERSION` with the build time, write the `## [version]` section, rebuild
+the `.plg`. The job now recognises that and publishes that version instead
+of minting a new build time on top of it.
 
-CI
-- release: generate the CHANGELOG section from commits, drop [Unreleased]
+The check is the one `verify` already applies: the value must be strictly newer
+than the newest tag, its CHANGELOG section must exist and be non-empty, and the
+committed `.plg` must declare it with a `&lt;CHANGES&gt;` block starting at
+`### version`. All three or none: a bare hand edit to `plugin/VERSION` still
+gets a fresh build time, because a version with no notes must not ship.
+
+Without this, the next run would have stamped a second version for the same
+batch of commits and left the prose written for the first one orphaned in a
+section that could never be released.
 </CHANGES>
 
 <!--
