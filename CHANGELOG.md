@@ -4,6 +4,32 @@ All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
 ## [Unreleased]
+### Fixed — the Actions column was clipped on the template list
+- **The right edge of the list was cut off, so the Actions buttons were only
+  half visible.** Under `table-layout: fixed` a cell's `width` is its *content*
+  width, and the cells were content-box, so the 20 px of horizontal padding was
+  added on top of every declared column width. Eight columns summed to
+  1222 px inside a 1180 px panel; the table overflowed its own scroll box and
+  the last column fell outside it. Cells are now `box-sizing: border-box`, so
+  the declared widths are the real footprint, and the widths were re-budgeted
+  to 1092 px — Actions grows from 170 px to 190 px because "Duplicate" is the
+  widest label and two of them plus the grid gap and padding need it.
+- **The list cannot silently overflow again.** `tests/suites/phase4ui.php` now
+  asserts both halves of the contract: that table cells are border-box, and
+  that the declared widths plus the select and actions columns stay within the
+  1180 px panel.
+- **The status and origin filters were still 333 px wide.** The previous round
+  gave them a content-sized width via `.ts-filter`, but those selects also
+  carry `.ts-input`, and `.ts-input` is declared later in the file with
+  `flex: 1 1 320px` and `max-width: 520px`. Both selectors are a single class,
+  so the later one won: the selects reverted to 333 px each and squeezed the
+  search box down to 273 px. The override is now scoped to
+  `.ts-toolbar .ts-filter` — two classes beat one regardless of source order —
+  and the measured result is Status 212 px, Origin 118 px, search 420 px.
+
+Tests: 848 assertions, 0 failures. Verified on a 7.4.1 device: the table
+measures 1180 px inside a 1180 px panel with no horizontal scroll and no
+clipped button, and all 170 on-device harness assertions pass.
 
 ## [2026.12.07.084757]
 ### Added

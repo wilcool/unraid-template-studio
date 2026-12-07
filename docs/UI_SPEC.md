@@ -6,7 +6,7 @@ Single menu entry, three server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
-| Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, content-sized status and origin filters, origin/status badges, Category column, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
+| Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, content-sized status and origin filters, origin/status badges, Category column, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row inside a column sized so the panel never overflows), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, save-state badge, XML editor with a line-number gutter and highlighting, Save/Format XML/Preview source XML/Advanced validation/Compare, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy (placed below its source), remove, Add an entry, Preview, Apply fields |
 | New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML whose Appdata default follows the configured prefix |
@@ -130,14 +130,49 @@ preview because they are not represented in independent Unraid templates.
 
 ## 4. Template list
 
-Columns: - Name - Repository - Category - Config count - Validation
-status - Last modified - Actions
+Columns, left to right: select checkbox, Template (display name + filename),
+Origin, Repository, Category, Status (word plus an "N warn" badge), Modified,
+Actions. There is no Config-count column: the count cost width without telling
+the reader anything the row did not already show, and it was removed on user
+feedback after the Actions buttons started being clipped.
 
-Actions: - Edit - Duplicate - Validate - Export - View XML - Backup -
-Delete
+Actions, in a 2×2 grid so the column stays narrow: Edit, Duplicate, Download,
+Delete. Read-only (system) templates offered Duplicate and Download only —
+Edit and Delete are not rendered at all for them.
 
-Search should match filename, template name and repository. Filters
-should include validation status and category when available.
+**The list must fit its panel.** The panel is capped at 1180 px, and the table
+uses `table-layout: fixed` so a long repository string truncates instead of
+stretching a column. Two rules make that work, and breaking either one
+silently clips the Actions column:
+
+- Table cells are `box-sizing: border-box`. Under `table-layout: fixed` a
+  cell's `width` is its *content* width, so content-box cells add their 20 px
+  of horizontal padding on top of every declared width. That is exactly what
+  used to happen: eight columns summed to 1222 px inside a 1180 px panel, the
+  table overflowed its scroll box and the Actions buttons were cut in half.
+- The declared widths must total less than the panel: 36 (select) + 180
+  (template) + 72 (origin) + 200 (repository) + 180 (category) + 102 (status)
+  + 132 (modified) + 190 (actions) = 1092 px. Each one is sized to its widest
+  real content — the actions column must stay at 190 px because "Duplicate" is
+  the widest label and two of them plus the 6 px grid gap and 20 px of padding
+  need it.
+
+`tests/suites/phase4ui.php` asserts the border-box rule and the width budget,
+so a future column change that overflows the panel fails the suite instead of
+only showing up as a clipped button on a device.
+
+Search matches filename, template name and repository. Filters are validation
+status and origin; both are sized to their content rather than to a shared
+track, because Origin only has two real values and looked absurdly wide next
+to a three-option status filter.
+
+That override must be scoped to `.ts-toolbar .ts-filter` (two classes), not to
+`.ts-filter` alone. The selects also carry `.ts-input`, which is declared
+later in the stylesheet with `flex: 1 1 320px` and `max-width: 520px`; at
+equal specificity the later single class won, so the filters rendered 333 px
+each and squeezed the search box to 273 px. Two classes beat one regardless of
+source order, so the intent no longer depends on where the rule sits in the
+file. Measured after the fix: Status 212 px, Origin 118 px, search 420 px.
 
 ## 5. Builder workspace
 

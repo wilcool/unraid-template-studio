@@ -99,16 +99,22 @@
 
 /* Toolbar selects size to their content, not to a shared 170px track: Origin
    offers three short options and looked absurdly wide next to Status, which
-   needs room for "Needs attention (any problem)". */
-.ts-filter {
+   needs room for "Needs attention (any problem)".
+   These selects also carry `.ts-input`, and `.ts-input` is declared further
+   down this file — so at equal specificity (one class each) its
+   `flex: 1 1 320px` / `max-width: 520px` / `min-width: 220px` won and the
+   selects rendered 333px wide, squeezing the search box to 273px. That is
+   why the rules below are scoped to the toolbar: two classes beat one
+   regardless of order, so the intent survives any future reshuffle. */
+.ts-toolbar .ts-filter {
   flex: 0 0 auto;
   width: auto;
   min-width: 104px;
   max-width: 240px;
 }
 
-.ts-filter-status { min-width: 210px; }
-.ts-filter-origin { min-width: 118px; }
+.ts-toolbar .ts-filter-status { min-width: 196px; }
+.ts-toolbar .ts-filter-origin { min-width: 118px; }
 
 .ts-toolbar {
   display: flex;
@@ -397,8 +403,16 @@
 
 .ts-table-list { min-width: 1040px; table-layout: fixed; }
 
+/* Cells must be border-box, not content-box. Under `table-layout: fixed` the
+   `width` on a column is the cell's content width, so the 20 px of horizontal
+   padding per column was added ON TOP of the declared widths: eight columns
+   summed to 1062 px of content plus 160 px of padding = 1222 px inside a
+   1180 px panel. The table overflowed its own scroll box, which clipped the
+   right edge and cut the Actions buttons in half. With border-box the padding
+   is part of the declared width, so the widths below are the real footprint. */
 .ts-table th,
 .ts-table td {
+  box-sizing: border-box;
   border-bottom: 1px solid rgba(128, 128, 128, .22);
   padding: 8px 10px;
   text-align: left;
@@ -422,8 +436,11 @@
 .ts-actions-col { text-align: right; white-space: nowrap; }
 
 /* The list's action cell holds a 2x2 grid of buttons; reserve enough room so
-   it never collapses under `table-layout: fixed`. */
-.ts-table-list .ts-actions-col { width: 170px; }
+   it never collapses under `table-layout: fixed`. Measured: the widest label
+   ("Duplicate", 12 px, nowrap, 11 px side padding) needs 80 px, so two of
+   them plus the 6 px grid gap is 166 px of content, plus the cell's 20 px of
+   border-box padding = 190 px. Anything less and the labels are clipped. */
+.ts-table-list .ts-actions-col { width: 190px; }
 
 .ts-name { font-weight: 600; }
 .ts-muted { opacity: .65; font-size: 12px; }
@@ -447,14 +464,21 @@
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
    very long repository string truncates instead of stretching its column.
-   The sum leaves a flexible remainder for Template, so the table fits the
-   panel instead of overflowing and pushing Actions out of view. */
-.ts-col-template { width: 190px; }
-.ts-col-repository { width: 210px; }
-.ts-col-category { width: 190px; }
-.ts-col-origin { width: 78px; }
-.ts-col-status { width: 86px; }
-.ts-col-modified { width: 104px; }
+   Because cells are border-box, each number below is the column's real
+   footprint: content + 20 px of padding. The eight add up to 1090 px inside a
+   1180 px panel, so the table fits without overflowing and `width: 100%`
+   hands the spare room back to every column instead of pushing Actions out
+   of view. Each value is sized to its widest real content:
+     Origin      52 + 20 — the "USER"/"SYSTEM" badge
+     Status      82 + 20 — "OK" plus the "N warn" badge
+     Modified   112 + 20 — "YYYY-MM-DD HH:MM" is 16 monospace characters
+   Shrinking those below their content makes the cell wrap and blinds the row. */
+.ts-col-template { width: 180px; }
+.ts-col-repository { width: 200px; }
+.ts-col-category { width: 180px; }
+.ts-col-origin { width: 72px; }
+.ts-col-status { width: 102px; }
+.ts-col-modified { width: 132px; }
 
 .ts-badge {
   display: inline-block;

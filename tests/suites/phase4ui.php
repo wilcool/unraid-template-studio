@@ -81,6 +81,50 @@ TsTest::ok('no table cell carries the ellipsis class directly',
 TsTest::ok('truncated cells clip a wrapper instead',
     substr_count($listPage, '<div class="ts-ellipsis"') >= 2);
 
+// The list must fit its panel. Column widths are binding under
+// `table-layout: fixed`, and a cell's `width` is its CONTENT width unless the
+// cell is border-box — so 20 px of horizontal padding per column used to be
+// added on top of every declared width. The eight columns then measured
+// 1222 px inside a 1180 px panel, the table overflowed its own scroll box, and
+// the Actions buttons were clipped at the right edge. Both halves of that
+// contract are asserted here because either one alone regresses silently.
+$listCss = (string)file_get_contents(TsTest::root() . '/plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
+preg_match('/\.ts-table th,\s*\.ts-table td\s*\{(.*?)\}/s', $listCss, $cellRule);
+TsTest::ok('table cells are border-box so declared widths include their padding',
+    isset($cellRule[1]) && str_contains($cellRule[1], 'box-sizing: border-box'));
+
+$colWidths = [];
+foreach (['template', 'repository', 'category', 'origin', 'status', 'modified'] as $col) {
+    preg_match('/\.ts-col-' . $col . '\s*\{\s*width:\s*(\d+)px/', $listCss, $m);
+    $colWidths[$col] = isset($m[1]) ? (int)$m[1] : 0;
+}
+preg_match('/\.ts-select-col\s*\{\s*width:\s*(\d+)px/', $listCss, $sel);
+preg_match('/\.ts-table-list \.ts-actions-col\s*\{\s*width:\s*(\d+)px/', $listCss, $act);
+// The panel is capped at 1180 px, so that is the budget the columns must fit.
+preg_match('/\.ts\s*\{[^}]*max-width:\s*(\d+)px/', $listCss, $panel);
+$panelWidth = isset($panel[1]) ? (int)$panel[1] : 0;
+$declared = array_sum($colWidths) + (int)($sel[1] ?? 0) + (int)($act[1] ?? 0);
+TsTest::ok('every list column declares a width', $colWidths !== [] && !in_array(0, $colWidths, true),
+    json_encode($colWidths));
+TsTest::ok('the declared column widths fit inside the panel', $panelWidth > 0 && $declared <= $panelWidth,
+    $declared . ' > ' . $panelWidth);
+// The actions cell holds a 2x2 grid; the widest label plus padding must fit.
+$actionsWidth = (int)($act[1] ?? 0);
+TsTest::ok('the actions column leaves room for two "Duplicate" buttons', $actionsWidth >= 190,
+    (string)$actionsWidth);
+
+// The filters also carry `.ts-input`, whose `flex: 1 1 320px` / `max-width:
+// 520px` is declared later in the file and therefore won at equal
+// specificity — both selects rendered 333 px wide and squeezed the search box
+// to 273 px. Scoping the override to `.ts-toolbar` (two classes) is what makes
+// the intent stick; asserting the scope keeps a future "simplification" from
+// reverting it to a single class that loses again.
+$toolbarFilter = '/\.ts-toolbar \.ts-filter\s*\{[^}]*flex:\s*0 0 auto[^}]*max-width:\s*240px/s';
+TsTest::ok('the toolbar filter width overrides .ts-input with a two-class selector',
+    preg_match($toolbarFilter, $listCss) === 1);
+TsTest::ok('the filter override is not declared as a bare single class',
+    preg_match('/^\.ts-filter\s*\{/m', $listCss) === 0);
+
 TsTest::section('phase4 ui: FR-009 line numbers');
 
 $editPage = PageView::render(['view' => 'edit', 'id' => TemplateCatalog::idFor('user', 'kept.xml')], 'csrf-ui', $catalog, $backup, $log, $fs);
