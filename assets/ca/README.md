@@ -24,9 +24,9 @@ sequence follows the workflows a new user meets first.
 
 ## Authoring rules
 
-- **No resizing.** Commit the capture exactly as the browser produced it. CA
-  scales the image to the card, so the four files in use are byte-for-byte the
-  originals — not cropped, not downscaled.
+- **No resizing.** Commit the capture exactly as the browser produced it: do not
+  crop it and do not downscale it. CA scales the image to the card itself, so
+  the file only has to be the real screen.
 - **Formats:** PNG or JPG. PNG is preferred for interface captures — the flat
   backgrounds compress well and stay crisp.
 - **Show the real interface.** A mock-up, a wireframe, or a screenshot of a
