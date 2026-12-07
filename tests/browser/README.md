@@ -60,3 +60,49 @@ Unraid's shell logs `Permissions policy violation: unload is not allowed` on
 every page it renders. It is not the plugin's and has no behavioural effect;
 `browser-live.js` filters exactly that string so the check can still fail for a
 real reason.
+
+## `live-uipolish.js` — the five UI changes, on the box
+
+Covers the round that removed "Apply fields", made the field panel a view of the
+document, added sortable headings, unified every XML display and fixed the ZIP
+plan's Decision column. It reports 67 checks and needs a live session.
+
+``` bash
+# 1. build and install the fixtures ON THE DEVICE
+php -d auto_prepend_file= tests/dev-harness/make-live-fixtures.php
+
+# 2. copy the conflict archive back (the new-row one is optional)
+scp root@<server>:/tmp/ts-live-conflict.zip tests/browser/
+
+# 3. run it
+TS_SID=<session id> node tests/browser/live-uipolish.js
+```
+
+`make-live-fixtures.php` writes `ts-live-longline.xml` into the user root (its
+longest Config line is 494 characters, which is what the horizontal-scroll check
+measures) and two archives. Nothing is committed: the line length is part of the assertion, so a
+committed template would drift the moment someone reformatted it, and the
+repository tracks no binaries beyond the plugin icon. The script refuses to run
+outside an Unraid template root, so point `TS_USER_ROOT` at a copy if you are
+not on the box.
+
+The **conflict** archive is the important one. A Compare button is rendered only
+for a row whose file already exists with different contents, so an all-new
+archive renders the select alone — and the defect this round fixed ("the
+rightmost button is cut out and does nothing") is in that button. The harness
+therefore reads the row's default decision and the button geometry on the
+conflict plan, and uses the new-row archive only for the write path.
+
+Remove the fixtures when done: `rm /boot/config/plugins/dockerMan/templates-user/ts-live-*.xml`.
+
+Two things the script is careful about, because both produced false failures:
+
+- **It writes a fresh value on every run.** Writing a value the file already
+  holds is not an edit — `setValue` returns early when the document would not
+  change — so a fixed string made the "unsaved" check fail on the second run,
+  which is the opposite of the defect it is looking for.
+- **It reads the badge by waiting, not by sampling.** The dirty state arrives
+  with the coalesced `fields-sync` request (~220 ms), not on the keystroke.
+
+The harness leaves `ts-live-longline.xml` in place (it is the fixture, and the
+import replaces that same file), which the cleanup line above removes.

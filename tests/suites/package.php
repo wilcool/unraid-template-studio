@@ -132,9 +132,13 @@ TsTest::ok('apply reuses the verified temporary document for its response model'
     str_contains($writer, '$this->verifier($profile, $entry[\'origin\'], $entry[\'filename\'], $current[\'revision\'], false, $modelCallback)')
     && str_contains($writer, '$validatedDocument->toModel(true)')
     && !str_contains($writer, '$this->parser->parseString($formattedXml'));
+// The history is a history of the document, not of the form: each step stores
+// the XML it produced, and undoing writes that XML back and re-renders the
+// panel from it. A history of form markup could restore a card list that no
+// longer matched the textarea.
 TsTest::ok('field drafts have bounded undo/redo history', str_contains($js, 'fieldHistoryLimit = 50')
     && str_contains($js, 'function undoFields()') && str_contains($js, 'function redoFields()')
-    && str_contains($js, 'form.innerHTML = state'));
+    && str_contains($js, 'function restoreDocument(previous)'));
 TsTest::ok('field type changes update only the property presentation', str_contains($js, 'function refreshTypeFields(card)')
     && str_contains($js, 'field.hidden = !!type'));
 
@@ -200,14 +204,24 @@ TsTest::eq('the plg launch target is the page path without a space', 'Tools/Temp
 TsTest::section('packaging: confirmations stay in the page');
 
 TsTest::ok('no browser confirm() is used', !str_contains($js, 'window.confirm'));
-TsTest::ok('new entries are sent as attribute objects', str_contains($js, 'entries.push({ attributes: attributes })'));
-TsTest::ok('apply and restore report through a notice instead of a reload', str_contains($js, 'notice=applied')
-    && str_contains($js, 'notice=restored'));
+// A copied entry travels as `{attributes: {...}}`, which is what the server's
+// TemplateEditor reads; sending the attributes at the top level produced
+// "A new Config needs a Name and a Target" for a card that had both.
+TsTest::ok('a copied entry is sent as an attribute object',
+    str_contains($js, 'add: [{ attributes: attributes }]'));
+// There is no separate "apply" any more: the panel writes into the source and
+// Save persists it, so the only post-save notice left is the restore one.
+TsTest::ok('restore reports through a notice instead of a reload',
+    str_contains($js, 'notice=restored'));
+TsTest::ok('the panel edits land in the editor, not in a second save call',
+    str_contains($js, "request('fields-sync'"));
 TsTest::ok('save returns to the list', str_contains($js, "go('?view=list&notice=saved')"));
 TsTest::ok('the preview dialog is width-capped', str_contains($css, '.ts-dialog-wide')
     && str_contains($css, 'max-width: 920px'));
-TsTest::ok('the preview dialog ships its own form', str_contains($ui, 'data-preview-apply')
-    && str_contains($ui, 'data-preview-close'));
+// The preview dialog is a read-only view of the XML: it cannot write, so it has
+// no apply button — the only way to save is Save.
+TsTest::ok('the preview dialog is read-only', str_contains($ui, 'data-preview-close')
+    && !str_contains($ui, 'data-preview-apply'));
 TsTest::ok('the shell renders an in-page dialog', str_contains($ui, 'id="ts-dialog"'));
 TsTest::ok('the dialog uses a method="dialog" form', str_contains($ui, 'method="dialog"'));
 

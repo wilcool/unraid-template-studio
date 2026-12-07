@@ -115,11 +115,25 @@ final class PageView
         }
         $filters = ['status' => $status, 'origin' => $origin];
 
+        // Sorting is a property of the view, not of the catalog: the API keeps
+        // its stable user-then-filename order so an id cannot appear to move
+        // between two calls, and the list decides what a reader sees first.
+        // Newest change first is the default because that is the answer to
+        // "what did I just do".
+        $sort = (string)($get['sort'] ?? 'modified');
+        if (!in_array($sort, self::SORTS, true)) {
+            $sort = 'modified';
+        }
+        $dir = strtolower((string)($get['dir'] ?? ''));
+        if (!in_array($dir, ['asc', 'desc'], true)) {
+            $dir = $sort === 'modified' ? 'desc' : 'asc';
+        }
+
         // Counts describe the whole catalog, never the filtered view: a card
         // that says "3 user templates" must not change to "1" just because a
         // search is active, or the numbers stop meaning anything.
         $all    = $catalog->all();
-        $rows   = $catalog->list($search !== '' ? $search : null, $filters);
+        $rows   = self::sortRows($catalog->list($search !== '' ? $search : null, $filters), $sort, $dir);
         $filtered = $search !== '' || $status !== '' || $origin !== '';
 
         $counts = ['user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
@@ -153,6 +167,10 @@ final class PageView
 
         $html .= '<form class="ts-toolbar" method="get" action="">'
             . '<input type="hidden" name="view" value="list">'
+            // The current order travels with the search form, so pressing
+            // Search does not silently drop the sort the user just picked.
+            . '<input type="hidden" name="sort" value="' . self::esc($sort) . '">'
+            . '<input type="hidden" name="dir" value="' . self::esc($dir) . '">'
             . '<input class="ts-input ts-search" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<label class="ts-filter-label" for="ts-filter-status">Status</label>'
             . '<select class="ts-input ts-filter ts-filter-status" id="ts-filter-status" name="status" aria-label="Filter by validation status">'
@@ -176,7 +194,7 @@ final class PageView
             . '<option value="system"' . ($origin === 'system' ? ' selected' : '') . '>System</option>'
             . '</select>'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($filtered ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . ($filtered ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list', 'sort' => $sort, 'dir' => $dir]) . '">Clear</a>' : '')
             . '<span class="ts-toolbar-spacer"></span>'
             . ($csrf !== null ? '<a class="ts-btn ts-btn-new" href="' . self::url(['view' => 'new']) . '">New</a>' : '')
             . '</form>';
@@ -200,6 +218,14 @@ final class PageView
             $html .= '<p class="ts-note">' . self::esc((string)$counts['shadowed'])
                 . ' system template(s) share a filename with a user template and are shadowed by it.</p>';
         }
+
+        // Only validated values travel into the sort links: the search term is a
+        // free string but is escaped on the way out, the two filters are
+        // already known to be in their enums.
+        $keep = [];
+        if ($search !== '') { $keep['search'] = $search; }
+        if ($status !== '') { $keep['status'] = $status; }
+        if ($origin !== '') { $keep['origin'] = $origin; }
 
         if ($rows === []) {
             $html .= '<div class="ts-empty"><p>No templates found.</p>'
@@ -230,9 +256,16 @@ final class PageView
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th class="ts-select-col"><input type="checkbox" data-batch-select-all aria-label="Select all editable templates on this page"'
                 . ($hasWritableRows ? '' : ' disabled') . '></th>'
-                . '<th class="ts-col-template">Template</th><th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
+                // Only the two columns that answer a real question are sortable
+                // ("which is this" and "what changed last"); sorting by
+                // Repository or Status would put a badge above a name, which
+                // reads as a shuffled list rather than an ordered one.
+                . '<th class="ts-col-template">' . self::sortHeader('name', 'Template', $sort, $dir, $keep) . '</th>'
+                . '<th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
                 . '<th class="ts-col-category">Category</th>'
-                . '<th class="ts-col-status">Status</th><th class="ts-col-modified">Modified</th><th class="ts-actions-col">Actions</th>'
+                . '<th class="ts-col-status">Status</th>'
+                . '<th class="ts-col-modified">' . self::sortHeader('modified', 'Modified', $sort, $dir, $keep) . '</th>'
+                . '<th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
             foreach ($pageRows as $row) {
@@ -254,6 +287,100 @@ final class PageView
      * values, and only a fixed set of context keys is rendered, so this panel
      * cannot leak a template's contents (SECURITY.md §7).
      */
+    /**
+     * Sort keys the list accepts, and the direction each one starts in.
+     *
+     * `modified` starts descending (newest first) and `name` ascending,
+     * because those are the two orders a reader actually wants: "what changed"
+     * and "where is that template". Clicking the active column flips it; the
+     * key is compared against this list, never passed through to a comparator.
+     */
+    public const SORTS = ['name', 'modified'];
+    private const SORT_DEFAULT_DIR = ['name' => 'asc', 'modified' => 'desc'];
+    private const SORT_LABEL = ['name' => 'Template', 'modified' => 'Modified'];
+
+    /**
+     * Order the rows for display.
+     *
+     * The catalog's own order (user first, then filename) is the tiebreaker for
+     * every sort, so two rows with the same mtime — a batch import writes both
+     * inside one second — never swap places between two requests and a pager
+     * cannot show the same row twice.
+     *
+     * @param list<array> $rows
+     * @return list<array>
+     */
+    private static function sortRows(array $rows, string $sort, string $dir): array
+    {
+        if (!in_array($sort, self::SORTS, true)) {
+            return $rows;
+        }
+        $sign = $dir === 'desc' ? -1 : 1;
+
+        // Rank by the catalog's original position and use it as the tiebreaker:
+        // usort is not stable on the keys it is not comparing, so the fallback
+        // is materialised explicitly instead of being assumed.
+        $ranks = [];
+        foreach (array_values($rows) as $rank => $row) {
+            $ranks[(string)$row['id']] = $rank;
+        }
+        usort($rows, static function (array $a, array $b) use ($sort, $sign, $ranks): int {
+            $tie = ($ranks[(string)$a['id']] ?? 0) <=> ($ranks[(string)$b['id']] ?? 0);
+            if ($sort === 'modified') {
+                $left  = (string)($a['modifiedAt'] ?? '');
+                $right = (string)($b['modifiedAt'] ?? '');
+                // A file with no mtime has nothing to sort on; it goes to the
+                // end of a newest-first list rather than pretending to be the
+                // newest thing on flash.
+                if ($left === '' || $right === '') {
+                    if ($left === $right) {
+                        return $tie;
+                    }
+                    return $left === '' ? 1 : -1;
+                }
+                // ISO-8601 UTC strings compare correctly as bytes.
+                $cmp = strcmp($left, $right);
+                return $cmp !== 0 ? $sign * $cmp : $tie;
+            }
+
+            $cmp = strcasecmp(
+                (string)($a['displayName'] ?? $a['name'] ?? ''),
+                (string)($b['displayName'] ?? $b['name'] ?? '')
+            );
+            return $cmp !== 0 ? $sign * $cmp : $tie;
+        });
+        return $rows;
+    }
+
+    /**
+     * One clickable column heading.
+     *
+     * A link, not a script-driven button: the list is server-rendered and works
+     * without JavaScript, and a sort is a URL. The arrow is in the label so the
+     * direction is readable even without the colour, and `aria-sort` carries it
+     * for a screen reader.
+     *
+     * `$keep` carries only values that were already validated against their
+     * enums by the caller. Reading them from `$get` here put an unknown
+     * `status=…` straight back into the URL: harmless (it is escaped) but it
+     * made "an unknown filter is ignored" quietly untrue.
+     *
+     * @param array<string,string> $keep
+     */
+    private static function sortHeader(string $key, string $label, string $sort, string $dir, array $keep): string
+    {
+        $active = $sort === $key;
+        $next   = $active && $dir === 'asc' ? 'desc' : ($active ? 'asc' : self::SORT_DEFAULT_DIR[$key]);
+        $params = ['view' => 'list', 'sort' => $key, 'dir' => $next] + $keep;
+        $arrow = $active ? ($dir === 'asc' ? '&uarr;' : '&darr;') : '';
+        $title = $active
+            ? 'Sorted by ' . strtolower($label) . ' (' . ($dir === 'asc' ? 'ascending' : 'descending') . ') — click to reverse'
+            : 'Sort by ' . strtolower($label);
+        return '<a class="ts-sort' . ($active ? ' is-active' : '') . '" href="' . self::esc(self::url($params)) . '"'
+            . ' title="' . self::esc($title) . '" aria-sort="' . ($active ? ($dir === 'asc' ? 'ascending' : 'descending') : 'none') . '">'
+            . self::esc($label) . '<span class="ts-sort-arrow" aria-hidden="true">' . $arrow . '</span></a>';
+    }
+
     /**
      * Deleted templates whose backups are still on flash (AGENTS.md rule 8).
      * Rendered only when there is something to recover.
@@ -351,13 +478,22 @@ final class PageView
         $offset = ($page - 1) * $size;
         $slice  = array_slice($rows, $offset, $size);
 
-        // Preserve the search term and the active filters across pages,
-        // otherwise page 2 silently widens back to the whole catalog.
+        // Preserve the search term, the active filters and the chosen order
+        // across pages, otherwise page 2 silently widens back to the whole
+        // catalog and reverts to the default sort.
         $extra = [];
         foreach (['search', 'status', 'origin'] as $key) {
             $value = (string)($get[$key] ?? '');
             if ($value !== '') {
                 $extra[$key] = $value;
+            }
+        }
+        if ($section === 'list') {
+            $sort = (string)($get['sort'] ?? '');
+            $dir  = strtolower((string)($get['dir'] ?? ''));
+            if (in_array($sort, self::SORTS, true) && in_array($dir, ['asc', 'desc'], true)) {
+                $extra['sort'] = $sort;
+                $extra['dir']  = $dir;
             }
         }
 
@@ -533,13 +669,20 @@ final class PageView
 
         if ($doc !== null) {
             $html .= self::summaryTable($entry, $doc);
-            $html .= self::fieldEditor([
-                'id'       => $id,
-                'doc'      => $doc,
-                'writable' => $writable,
-                'csrf'     => $csrf,
-                'mode'     => 'edit',
-            ]);
+            // The panel is re-rendered by the server after every structural
+            // change, so it is wrapped in an id the script can replace. That is
+            // what makes the panel and the source one document instead of two
+            // views that drift: the panel is a rendering of the XML, not a
+            // second copy of it.
+            $html .= '<div id="ts-panel" data-panel-mode="edit">'
+                . self::fieldEditor([
+                    'id'       => $id,
+                    'doc'      => $doc,
+                    'writable' => $writable,
+                    'csrf'     => $csrf,
+                    'mode'     => 'edit',
+                ])
+                . '</div>';
         }
 
         if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
@@ -556,13 +699,7 @@ final class PageView
             // undo stack, form submission and accessibility, and the layer only
             // paints colours and numbers. Without JavaScript the textarea is
             // still complete, so this degrades to the old plain editor.
-            . '<div class="ts-code" data-code-editor>'
-            . '<div class="ts-code-gutter" aria-hidden="true" data-code-gutter></div>'
-            . '<div class="ts-code-main">'
-            . '<pre class="ts-code-highlight ts-mono" aria-hidden="true" data-code-highlight></pre>'
-            . '<textarea id="ts-xml" name="xml" class="ts-textarea ts-mono ts-code-input" spellcheck="false" rows="' . self::rowsFor($xml) . '"' . $readonly . '>'
-            . self::esc($xml) . '</textarea>'
-            . '</div></div>'
+            . XmlView::editor('xml', $xml, 'ts-xml', '', self::rowsFor($xml), $readonly, !$writable)
             . '</form>';
 
         // Feedback next to the source buttons as well: the header flash sits at
@@ -571,10 +708,13 @@ final class PageView
         $html .= '<div id="ts-flash-editor" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>';
         $html .= '<div class="ts-actions">';
         if ($writable) {
+            // One save action for the whole document. The field panel writes
+            // into this same textarea as the user types, so there is nothing
+            // left for a second "Apply fields" button to do.
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-editor"' . ($csrf === null ? ' disabled' : '') . '>Format XML</button>';
-        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-editor"' . ($csrf === null ? ' disabled' : '') . '>Format</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview</button>';
         $html .= '<button class="ts-btn" type="button" data-action="advanced-validation" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Advanced validation</button>';
 
         // Compare sits inline with the save row, as a compact select + button.
@@ -1001,6 +1141,25 @@ final class PageView
     }
 
     /**
+     * Render just the field panel for a document.
+     *
+     * Used by the sync endpoint: after the script sends a change set, the server
+     * parses the XML it produced and returns this, so the panel is always a
+     * rendering of the bytes in the editor and never a second copy of them.
+     * Public because it is an output of the API, not an internal helper.
+     */
+    public static function fieldPanel(TemplateDocument $doc, string $id, bool $writable, ?string $csrf, string $mode = 'edit'): string
+    {
+        return self::fieldEditor([
+            'id'       => $id,
+            'doc'      => $doc,
+            'writable' => $writable,
+            'csrf'     => $csrf,
+            'mode'     => $mode,
+        ]);
+    }
+
+    /**
      * Structured field editor (Phase 2).
      *
      * Sends a change set to the server instead of XML: the server edits the
@@ -1070,11 +1229,11 @@ final class PageView
             ['Icon', 'Icon URL', 200],
             ['WebUI', 'Web UI', 200],
         ] as [$field, $label, $max]) {
-            $placeholder = $field === 'WebUI' ? 'http://[IP]:[PORT:8080]' : '';
+            $hint = $field === 'WebUI' ? 'http://[IP]:[PORT:8080]' : '';
             $html .= '<label class="ts-field"><span>' . self::esc($label) . '</span>'
                 . '<input class="ts-input" type="text" data-container="' . self::esc($field) . '"'
                 . ' data-original="' . self::esc($value($field)) . '"'
-                . ' placeholder="' . self::esc($placeholder) . '"'
+                . ' placeholder="' . self::esc($hint) . '"'
                 . ' maxlength="' . (int)$max . '" value="' . self::esc($value($field)) . '"' . $disabled . '></label>';
         }
         $html .= '<label class="ts-field ts-field-wide"><span>Description</span>'
@@ -1083,19 +1242,30 @@ final class PageView
             . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
 
         $configs = $doc->configs();
+        // Undo/redo earns its place now that every edit is written into the
+        // source: an accidental Copy or Remove in the panel has no other way
+        // back (a form control offers no undo stack of its own). Each step
+        // stores the XML it belonged to as well as the fields, so undoing a
+        // removal restores the document and the panel together.
         $html .= '<div class="ts-actions ts-history-actions" data-history-controls>'
             . '<button class="ts-btn" type="button" data-action="undo-fields" disabled>Undo</button>'
             . '<button class="ts-btn" type="button" data-action="redo-fields" disabled>Redo</button>'
-            . '<span class="ts-muted">Undo and redo field changes before applying.</span>'
+            . '<span class="ts-muted">Every change here is written into the XML below straight away.</span>'
             . '</div>';
         $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted" data-config-count>(' . count($configs) . ')</span></h4>'
             . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
             . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
-            // Always rendered, even with zero entries: new entries are appended
-            // here, so a template without Configs must still have the container.
+            // Always rendered, even with zero entries: a template without
+            // Configs must still have the container the cards live in.
             . '<div class="ts-config-list" id="ts-config-list">';
+        // Cards are addressed by their position among the <Config> children,
+        // never by the parser's derived hash. The hash includes Name, Target
+        // and order, so renaming one entry changed the id of every entry after
+        // it — which is why a name could not be edited in this panel at all and
+        // why the second edit of a renamed entry referred to nothing.
+        $index = 0;
         foreach ($configs as $config) {
-            $cid = self::esc($config->id);
+            $cid = self::esc('#' . $index);
             $html .= '<details class="ts-config" data-config-entry="' . $cid . '" draggable="true">'
                 . '<summary>'
                     . '<span class="ts-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;&#8942;</span>'
@@ -1106,10 +1276,11 @@ final class PageView
                         . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
                         . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
                         . '<button type="button" class="ts-btn ts-btn-icon" data-duplicate-entry title="Copy this entry after itself"' . $disabled . '>Copy</button>'
-                        . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove this entry"' . $disabled . '>&times;</button>'
                     . '</span>'
                 . '</summary>'
                 . '<div class="ts-config-body">'
+                    . self::configInput('Name', $cid, $config->name, 120, $disabled)
                     . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
                     . self::configInput('Target', $cid, $config->target, 200, $disabled)
                     . self::configInput('Mode', $cid, $config->mode, 20, $disabled, false, ['Path', 'Port', 'Device'], $config->type)
@@ -1119,32 +1290,17 @@ final class PageView
                     . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled, ['Variable'], $config->type)
                     . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
                 . '</div></details>';
+            $index++;
         }
         $html .= '</div>';
 
-        // A new entry is not a separate "add" form: pressing the button clones
-        // the template below into the list above, after the last existing
-        // entry. It is an ordinary card, same markup and same width, and Apply
-        // sends every card that carries data-new-entry.
-        $html .= '<div class="ts-actions ts-add-actions">'
-            . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add an entry</button>'
-            . '<span class="ts-muted">The new entry is added after the last one and written when you press Apply fields. '
-            . 'Mode defaults to rw for a Path and tcp for a Port.</span>'
-            . '</div>';
-        $html .= self::newEntryTemplate($disabled);
-
+        // One Save, not three. A field edit is pushed into the source straight
+        // away (see app.js), so there is nothing left for an "Apply fields" to
+        // do that Save would not do, and a second button for the same write is
+        // exactly the ambiguity this page had.
         $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
-            . '<div class="ts-actions" data-field-panel-actions>'
-            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview fields</button>'
-            . ($create
-                ? '<button class="ts-btn ts-btn-primary" type="button" data-action="create"' . $disabled . '>Create template</button>'
-                : '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>')
-            . '<span class="ts-muted">'
-            . ($create
-                ? 'Preview opens the XML that would be written, without creating anything. Create validates the file and writes it to the templates folder.'
-                : 'Preview opens the XML Apply would write, without saving. Apply goes through the same backup and revision checks as the XML editor.')
-            . '</span>'
-            . '</div>'
+            . '<p class="ts-muted">Changes in this panel are written into the XML below immediately, '
+            . 'then saved with <strong>Save</strong> at the bottom of the page.</p>'
             . '</' . $wrapper . '></details>';
 
         return $html;
@@ -1309,18 +1465,27 @@ final class PageView
      */
     private static function addChooserView(?string $csrf): string
     {
+        // Ordered by what a user most often wants, not by when the mode was
+        // built: writing a template from scratch and importing one file are
+        // everyday actions, cloning a repository is not.
         $modes = [
+            [
+                'mode'  => 'manual',
+                'icon'  => '&#9998;',
+                'title' => 'Create Manually',
+                'text'  => 'Start from a blank template and fill in the editor.',
+            ],
+            [
+                'mode'  => 'xml',
+                'icon'  => '&#128196;',
+                'title' => 'Import an existing template',
+                'text'  => 'Open one existing Unraid XML file in the editor.',
+            ],
             [
                 'mode'  => 'compose',
                 'icon'  => '&#128230;',
                 'title' => 'Import Docker Compose',
                 'text'  => 'Import one or more services from a Docker Compose file.',
-            ],
-            [
-                'mode'  => 'xml',
-                'icon'  => '&#128196;',
-                'title' => 'Import an existing template (.xml)',
-                'text'  => 'Import an existing Unraid XML template.',
             ],
             [
                 'mode'  => 'zip',
@@ -1333,12 +1498,6 @@ final class PageView
                 'icon'  => '&#128279;',
                 'title' => 'Import from Git Repository',
                 'text'  => 'Clone a Git repository and select XML templates to import.',
-            ],
-            [
-                'mode'  => 'manual',
-                'icon'  => '&#9998;',
-                'title' => 'Create Manually',
-                'text'  => 'Create a new Unraid Docker template manually.',
             ],
         ];
 
@@ -1412,8 +1571,8 @@ final class PageView
 
         return '<section class="ts-section">'
             . self::addModeHeader(
-                'Import an existing template (.xml)',
-                'Choose a <code>.xml</code> file. It is read in your browser and placed into the editor below; '
+                'Import an existing template',
+                'Choose an <code>.xml</code> file. It is read in your browser and placed into the editor below; '
                 . 'nothing is written until you press Create, and it is validated on the server first.'
             )
             . '<div class="ts-panel-body">'
@@ -1586,16 +1745,10 @@ final class PageView
         $html .= '<label class="ts-label" for="ts-new-xml">Source XML</label>'
             . '<p class="ts-muted">Editing the source keeps unknown elements, comments and namespaces. '
             . 'Changes are validated on the server before anything is written.</p>'
-            . '<div class="ts-code" data-code-editor>'
-            . '<div class="ts-code-gutter" aria-hidden="true" data-code-gutter></div>'
-            . '<div class="ts-code-main">'
-            . '<pre class="ts-code-highlight ts-mono" aria-hidden="true" data-code-highlight></pre>'
-            . '<textarea id="ts-new-xml" name="xml" class="ts-textarea ts-mono ts-code-input" spellcheck="false" rows="' . self::rowsFor($starter) . '"' . ($csrf === null ? ' readonly' : '') . '>'
-            . self::esc($starter) . '</textarea>'
-            . '</div></div>'
+            . XmlView::editor('xml', $starter, 'ts-new-xml', '', self::rowsFor($starter), '', $csrf === null)
             . '<div class="ts-actions">'
-            . '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-new"' . $disabled . '>Format XML</button>'
-            . '<button class="ts-btn" type="button" data-action="create-preview"' . $disabled . '>Preview XML</button>'
+            . '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-new"' . $disabled . '>Format</button>'
+            . '<button class="ts-btn" type="button" data-action="create-preview"' . $disabled . '>Preview</button>'
             . '</div>'
             . '<div id="ts-flash-editor" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
             . '<div class="ts-actions">'
@@ -1705,11 +1858,11 @@ final class PageView
             . '<h3 class="ts-dialog-title">Preview · nothing is written</h3>'
             . '<p class="ts-dialog-body ts-preview-status" data-preview-status></p>'
             . '<ul class="ts-preview-issues" data-preview-issues hidden></ul>'
-            . '<div class="ts-preview-code"><div class="ts-preview-gutter" aria-hidden="true" data-preview-gutter></div>'
-            . '<pre class="ts-preview-xml" data-preview-xml></pre></div>'
+            // Same structure as the source editor, so a preview and the editor
+            // cannot disagree about indentation, gutter width or scrolling.
+            . XmlView::block('', 'ts-xmlbox-preview', true)
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
-            . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
             . '</div>'
             . '</form></dialog>';
     }
@@ -1751,8 +1904,7 @@ final class PageView
             . '<h3 class="ts-dialog-title">Preview · Source XML</h3>'
             . '<p class="ts-dialog-body ts-preview-status" data-source-preview-status></p>'
             . '<ul class="ts-preview-issues" data-source-preview-issues hidden></ul>'
-            . '<div class="ts-preview-code"><div class="ts-preview-gutter" aria-hidden="true" data-source-preview-gutter></div>'
-            . '<pre class="ts-preview-xml" data-source-preview-xml></pre></div>'
+            . XmlView::block('', 'ts-xmlbox-preview', true)
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
             . '</div>'
@@ -1765,13 +1917,10 @@ final class PageView
             . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
             . '<h3 class="ts-dialog-title" data-diff-title>Compare</h3>'
             . '<p class="ts-dialog-body" data-diff-status></p>'
-            // A scrollable wrapper with a gutter, mirroring the preview dialog:
-            // without it long lines were clipped by dialog overflow:hidden and
-            // the user could not tell which XML line a change touched.
-            . '<div class="ts-preview-code ts-diff-code">'
-            . '<div class="ts-preview-gutter" aria-hidden="true" data-diff-gutter></div>'
-            . '<pre class="ts-preview-xml ts-diff-body" data-diff-lines></pre>'
-            . '</div>'
+            // Same frame as every other XML block: one scroll box, a sticky
+            // gutter, and a <pre> as wide as its longest line. A diff whose long
+            // lines were clipped by the dialog could not show the change.
+            . XmlView::block('', 'ts-xmlbox-preview ts-xmlbox-diff', true)
             . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
             . '</form></dialog>';
     }
@@ -1795,6 +1944,14 @@ final class PageView
             'purgeddata'    => 'Plugin data cleared. Backups, the operation log and local settings were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');
+        if ($notice === 'imported') {
+            // The count is a number the script puts in the URL after an import.
+            // Clamped, never echoed as given: the query string is user input.
+            $count = max(0, min(999, (int)($get['count'] ?? 0)));
+            return '<p class="ts-note ts-note-ok" role="status">'
+                . self::esc($count > 0 ? $count . ' template(s) imported.' : 'Import finished.')
+                . ' The archive you uploaded was released.</p>';
+        }
         if (!isset($messages[$notice])) {
             return '';
         }

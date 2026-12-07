@@ -223,9 +223,13 @@ TsTest::ok('the code input stays transparent when focused',
     && str_contains($script, 'function setValue(next)'));
 TsTest::ok('programmatic value changes repaint the layer',
     str_contains($script, 'target.setValue(formatted)'));
+// One XML display for the editor, both previews and the diff: the block is
+// emitted by src/Ui/XmlView.php and painted by one script function, so the
+// four callers cannot drift apart.
 TsTest::ok('previews render with a line-number gutter',
-    str_contains($settingsPage, 'ts-preview-code')
-    || str_contains($script, 'function paintNumberedLines'));
+    str_contains($settingsPage, 'ts-xmlbox')
+    && str_contains($script, 'function paintXmlBlock')
+    && str_contains($editPage, 'ts-xmlbox-gutter'));
 TsTest::ok('the painted layer scrolls with the textarea',
     str_contains($script, 'highlight.style.transform')
     && str_contains($script, 'gutter.style.transform'));

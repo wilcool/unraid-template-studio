@@ -632,7 +632,10 @@ $manual = $render(['view' => 'new', 'mode' => 'manual']);
 TsTest::ok('manual creation uses the shared filename field', str_contains($manual, 'id="ts-filename"'));
 TsTest::ok('manual creation renders the field editor', str_contains($manual, 'data-mode="create"'));
 TsTest::ok('manual creation renders Config cards', str_contains($manual, 'data-config-entry='));
-TsTest::ok('manual creation has an add-entry control', str_contains($manual, 'data-action="add-entry"'));
+// "Add an entry" is gone: an entry is added by copying an existing card, which
+// the server writes into the document and the panel is re-rendered from.
+TsTest::ok('manual creation has no add-entry control', !str_contains($manual, 'data-action="add-entry"'));
+TsTest::ok('manual creation can copy an entry instead', str_contains($manual, 'data-duplicate-entry'));
 TsTest::ok('manual creation keeps the source editor', str_contains($manual, 'id="ts-new-xml"'));
 TsTest::ok('manual creation offers a preview', str_contains($manual, 'data-action="create-preview"'));
 TsTest::ok('manual creation offers Create', str_contains($manual, 'data-action="create"'));
@@ -669,9 +672,10 @@ TsTest::ok(
 // The create mode hides the panel's own undo/redo and Preview/Apply row. Those
 // rules hang on an id, so the id must exist on the <div> as well as the <form>.
 TsTest::ok('the create field panel carries an id', str_contains($manual, 'id="ts-fields-new"'));
-TsTest::ok('the stylesheet hides the create panel undo row', str_contains($css, '#ts-fields-new .ts-history-actions'));
-TsTest::ok('the stylesheet hides the create panel action row', str_contains($css, '#ts-fields-new [data-field-panel-actions]'));
-TsTest::ok('the create panel marks its own action row', (bool)preg_match('/data-field-panel-actions/', $manual));
+// The create panel keeps its undo row (every panel edit is a document edit and
+// undo is the only way back), so nothing about it is hidden any more.
+TsTest::ok('the create panel keeps its undo row', str_contains($manual, 'data-action="undo-fields"'));
+TsTest::ok('the create panel no longer hides an apply row', !str_contains($manual, 'data-field-panel-actions'));
 // `hidden` is a UA rule and loses to any explicit display, so a hidden import
 // button rendered as a live control that did nothing.
 TsTest::ok(
@@ -697,7 +701,8 @@ TsTest::ok('a created template is in the catalog', $editRow !== null);
 if ($editRow !== null) {
     $editPage = $render(['view' => 'edit', 'id' => $editRow['id']]);
     TsTest::ok('the edit page still renders the field editor', str_contains($editPage, 'id="ts-fields"'));
-    TsTest::ok('the edit page still renders Apply fields', str_contains($editPage, 'data-action="apply"'));
+    TsTest::ok('the edit page has the one save action', str_contains($editPage, 'data-action="save"')
+        && !str_contains($editPage, 'data-action="apply"'));
     TsTest::ok('the edit page does not offer Create', !str_contains($editPage, 'data-action="create"'));
     // The two pages differ in one structural way, and it is the one that broke
     // the Create page in a browser: the panel is a <form> here and a <div> there.

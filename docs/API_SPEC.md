@@ -41,7 +41,10 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   successful items when another item fails.
 - Extra: `validate` (`POST`, returns validation plus the indented `xml`,
   instead of saving) and `preview` (`POST`, returns the XML `apply` would
-  write, plus its validation, without writing or backing up).
+  write, plus its validation, without writing or backing up). `fields-sync`
+  (`POST`) is the UI's live path: it applies one change set to a draft and
+  returns the XML and the re-rendered panel, so the editor and the panel are
+  always the same document.
 - Compose: `compose-preview` takes YAML `source` (up to 1 MiB) and a filename
   `prefix`; it returns independent XML previews, warnings and errors for each
   service. `compose-import` takes the same values plus a JSON `services` list
@@ -273,6 +276,33 @@ written plus its validation. Nothing is written and no backup is created.
 The XML that `create` would write, plus its validation. Takes `xml` and an
 optional `fields` change set, so the Create page's field panel and its source
 area describe the same document. Nothing is written.
+
+### POST /fields-sync
+
+Apply one field change set to a draft and return both the resulting XML and the
+field panel re-rendered from it. Nothing is written and no backup is created.
+
+| Field | Meaning |
+| --- | --- |
+| `xml` | The XML currently in the editor. |
+| `fields` | One change set, in the same shape `apply` accepts. |
+| `id` | Optional. When given, a system template yields a read-only panel. |
+| `mode` | Optional. `create` renders the panel as the Create page's `<div>`. |
+
+Response: `{ "xml": "…", "panel": "…", "valid": true }`.
+
+This exists so the field panel and the source editor are one document rather
+than two views that can drift: the script posts the change the user just made,
+writes the returned `xml` into the textarea, and replaces the panel with
+`panel`. Because it runs the same `TemplateEditor` an `apply` runs, a change the
+panel accepts is exactly a change a save would accept — a refused attribute
+fails in the request that made it instead of at Save time.
+
+Config entries are addressed in this payload by **position** (`"#0"`, `"#1"`, …)
+as well as by their derived `cfg-…` id. The derived id covers `Name`, `Target`
+and order, so it changes when an entry is renamed or moved; a position does not,
+which is what makes a Name editable in the panel at all. Both forms address
+nothing but a `<Config>` child of the document being edited.
 
 ### Compose actions
 

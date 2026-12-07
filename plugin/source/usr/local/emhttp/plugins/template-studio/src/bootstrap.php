@@ -42,5 +42,7 @@ require_once __DIR__ . '/Api/Csrf.php';
 require_once __DIR__ . '/Api/JsonResponse.php';
 require_once __DIR__ . '/Api/Router.php';
 require_once __DIR__ . '/Api/Endpoint.php';
+// XmlView before PageView: every XML display in the plugin is emitted from it.
+require_once __DIR__ . '/Ui/XmlView.php';
 require_once __DIR__ . '/Ui/PageView.php';
 require_once __DIR__ . '/Factory.php';

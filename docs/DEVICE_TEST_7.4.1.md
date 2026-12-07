@@ -904,3 +904,109 @@ changed, and the earlier rounds measured a different product.
 - **The plugin-data purge of a stale `repository.json`** left over from the
   withdrawn 4.2 work. The constant is still cleaned, but no round has been run
   against a box that actually had that file.
+
+---
+
+## Round 5 — the five UI requests, on the box (2026-12-07, evening)
+
+Server: `192.168.2.6` (`Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli), 46 user
+templates before and after. Plugin `2026.12.07.203000`.
+
+This round verified the five UI changes the user asked for. Three of them were
+things only a browser on the box could settle: whether a long XML line can be
+scrolled to its end, whether the rightmost control in the import table is
+reachable, and whether a panel edit actually becomes the document that gets
+saved.
+
+### Two harness failures first, and neither was the product
+
+Both are worth writing down because they look exactly like defects.
+
+1. **The `.plg` was 50 seconds older than `app.js`.** `plugin install` of that
+   package installed the *previous* JavaScript, so the box kept offering
+   "Apply fields" while the working tree had removed it. Two of the failures
+   were real, and they were real about an old file. `md5sum` of
+   `assets/js/app.js` against the working tree is the cheap check that catches
+   this; do it before believing any UI failure on the device.
+2. **`plugin install` refuses the same version.** After repacking, the install
+   was a no-op with `not reinstalling same version`, and the files stayed stale.
+   `rm /boot/config/plugins/template-studio.plg` first, or bump the version.
+
+A third one is a property of this box, not of the plugin:
+
+3. **`auto_prepend_file=/usr/local/emhttp/webGui/include/local_prepend.php`**
+   runs for CLI PHP too, and it `chdir`s to `/usr/local/emhttp`. Any harness
+   using a path relative to the repository root then reads nothing. Run the
+   suites as `php -d auto_prepend_file= tests/run.php`; without that, `package`
+   and `community_apps` fail for reasons unrelated to the code (they were 0/7
+   and 0/29 respectively until the flag was added).
+
+### The round
+
+| Run | Assertions | Failures |
+| --- | --- | --- |
+| offline suite on the device (`php -d auto_prepend_file= tests/run.php`) | 1179 | 0 |
+| CLI harnesses (`ts-devtest`, `ts-webgui`, `ts-webgui-json`, `ts-csrf`, `ts-phase2`) | 69 + 30 + 5 + 14 + 52 | 0 |
+| live browser (`tests/browser/live-uipolish.js`) | 67 | 0 |
+
+What the browser run measured, per request:
+
+1. **The chooser** leads with Create Manually, "Import an existing template"
+   is second, and its title no longer repeats the format. Five cards, one row,
+   no sideways scroll.
+2. **The editor** has exactly one `Save`, no `Apply fields`, no second field
+   preview and no `Add an entry`; the editor row reads Save / Format / Preview.
+   The create page's buttons are `Format` and `Preview`, not "Format XML"
+   /"Preview XML".
+3. **A panel edit becomes the document.** Typing a Name writes
+   `<Name>…</Name>` into the textarea; editing a Config Target writes
+   `Target="…"`; the badge moves to "Unsaved changes"; Save returns to the list
+   and re-opening the template shows the saved values. The panel keeps its
+   fields across the sync (no re-render that throws the reader out of the card
+   being edited).
+4. **The list sorts** by Template and by Modified, both as links, with Modified
+   descending by default; clicking a heading reverses it; name order was checked
+   against a sorted copy of the rendered labels.
+5. **A 494-character XML line** in the editor: `scrollWidth 3388` against
+   `clientWidth 1178`, `scrollLeft` reaches 2210, the end of the line
+   (`end-of-a-very-long-line`) is on screen, the gutter stays `sticky` and the
+   page does not scroll sideways.
+6. **The import table's Decision column** — measured on a *conflicting* row,
+   which is the only class that renders both a select and a Compare button — is
+   fully inside its scroll box, the button is 86 × 24 px and inside the box, and
+   clicking it opens a real diff with added/removed lines.
+7. **A finished import** returns to `?view=list&notice=imported&count=N` and the
+   reopened panel has no plan and an empty picker.
+
+### Two defects this round found, both in the ZIP panel
+
+Both passed every structural assertion first, and both are the same shape: a
+control that is correct and does nothing.
+
+1. **Ticking a row left its Decision at `Skip`.** A conflicting row defaults to
+   Skip (overwriting is not something to do by accident), but the tick is the
+   instruction: the row now promotes Skip to its writable action
+   (`Replace`/`Import`) when it is ticked. Before that, "tick the row, press
+   Import" wrote nothing, and the button was blamed.
+2. **The zero-write refusal was one sentence for two situations.** "Select at
+   least one template to import" was shown to a user who had one selected and
+   set to Skip — an instruction that cannot be followed. The two causes now get
+   their own message, and the Skip one names the Decision column. The Git panel
+   had the same code and the same fix.
+
+Neither is reachable from a captured page: in both cases the row, the select and
+the button are all rendered correctly, and only pressing them shows the fault.
+
+### What this round did not verify
+
+- **No human clicked through it.** Every step is scripted. Whether the wording
+  reads well to a person is not something 67 assertions can say.
+- **ZIP import of a `new` row through the browser.** The browser round used a
+  conflicting archive (that is the only way to get a Compare button), and the
+  new-row write path stayed with `ts-import-http.sh` and the `new` case in the
+  API suite.
+- **Very large archives in the browser.** The 4 MiB cap and the entry count are
+  checked at the API level; a 4 MiB base64 upload through the real file input
+  was not timed.
+- **Docker → Add Container.** The Config order in the file is verified; that
+  dockerMan draws it in that order is still inferred, not observed.

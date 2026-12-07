@@ -7,8 +7,8 @@ Single menu entry, five server-rendered views:
 | View | URL | Contents |
 | --- | --- | --- |
 | Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, content-sized status and origin filters, origin/status badges, Category column, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row inside a column sized so the panel never overflows), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
-| Editor (source mode) | `?view=edit&id=…` | read-only summary, save-state badge, XML editor with a line-number gutter and highlighting, Save/Format XML/Preview source XML/Advanced validation/Compare, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
-| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy (placed below its source), remove, Add an entry, Preview, Apply fields |
+| Editor (source mode) | `?view=edit&id=…` | read-only summary, save-state badge, XML editor with a line-number gutter and highlighting, Save / Format / Preview / Advanced validation / Compare, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
+| Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Name/Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy (placed below its source), remove — every change is written into the source XML immediately, and **Save** is the only write |
 | Add Template (chooser) | `?view=new` | five cards: Compose, `.xml`, ZIP, Git, manual. Each links to its own mode page and nothing else is rendered |
 | Add Template (mode) | `?view=new&mode=compose\|xml\|zip\|git\|manual` | one panel per mode: Compose preview, single-file editor, ZIP analyse/import, Git clone/import, or the edit page's field editor on a blank template |
 | Settings | `?view=settings` | four titled groups: Validation (strictness + additional layers + Best practices severity, one save), Templates (appdata prefix), Backups (retention policy, location and history move), Plugin data (clear with stated consequences) |
@@ -225,24 +225,46 @@ switching types does not clear their values, and the server only changes an
 attribute explicitly included in the change set. Unknown types show all
 documented controls so a legacy entry remains inspectable.
 
-The field editor has Undo and Redo for its unsaved draft, including value
-edits, add/remove, ordering and type changes. History is local to the current
-page and bounded to 50 states. Apply remains the only field-editor action that
-writes the template; the source XML textarea uses the browser's native edit
-history.
+The field editor has Undo and Redo, including value edits, copy/remove,
+ordering and type changes. History is local to the current page and bounded to
+50 states, and each step stores the XML it produced — undoing writes that
+document back into the editor and re-renders the panel from it, so the history
+is a history of the document rather than of the form. **Save** is the only
+action that writes the template; the panel itself only edits the draft in the
+textarea.
 
-### Adding an entry
+### The panel is a view of the XML
 
-"Add an entry" is not a form of its own. It clones a server-rendered
-`<template>` into the entry list, so the new card is the *same* card as every
-existing one — same markup, same three-column grid, same width — and it lands
-after the last existing entry. Its `Name` field is editable there (an existing
-entry shows its Name in the row because the parser derives the id from
-Name + Target). The card starts with `Type=Path` and `Mode=rw`; changing Type
-to `Port` switches Mode to `tcp`. New cards are sent in the `add` group and are
-never part of the `order` group: the server appends them, and after Apply they
-are ordinary entries. `×` on a new card discards it; nothing is written until
-Apply.
+There is one document on this page, and the panel is a rendering of it. Every
+control in the panel sends its change to `fields-sync`, which applies it to the
+parsed draft with the same `TemplateEditor` a save uses and returns both the
+resulting XML and the panel re-rendered from those bytes. The XML goes into the
+textarea and the panel replaces itself, so:
+
+- a name typed in the panel appears in `<Name>` and a line edited in the
+  textarea appears in the panel — neither can hold a value the other lacks;
+- a change the editor would refuse (an unknown attribute, an empty Target) is
+  refused in the request that made it, not at Save time;
+- unknown nodes, comments and namespaces survive, because nothing is
+  re-generated from the form.
+
+This is why there is no "Apply fields" button: the panel had already written
+what Apply would have written.
+
+### Adding and copying an entry
+
+There is no "Add an entry" button and no skeleton card. A new entry is a **copy**
+of an existing one (`Copy` on the card), which the server writes into the
+document and the panel is re-rendered from. Two reasons: a blank entry has to
+invent a Name and a Target, which the panel cannot do for the user, and a
+skeleton card was a second description of an entry that did not exist yet —
+exactly the kind of duplicate a rename later desynchronised.
+
+The copy is named `<name>-copy`, then `-copy-2`, `-copy-3`, … so the derived ids
+stay distinct and the duplicate-name rule is not tripped. It lands directly
+below its source (the panel sends the full sequence in `order`, including a
+`new:0` token for the copy). Changing a card's Type to `Port` switches its Mode
+to `tcp`, as Unraid's own Add Container form does.
 
 ### Ordering
 
@@ -378,12 +400,12 @@ code. The differences are all about identity:
 | --- | --- | --- |
 | Filename | a heading | an input |
 | Revision | hidden field, checked on save | absent — nothing to protect |
-| Primary button | **Apply fields** / **Save** | **Create** |
+| Primary button | **Save** | **Create** |
 | Rest of the page | backups, compare, advanced validation | none |
 
-The field panel's own Preview/Apply row is hidden on this page by CSS
-(`#ts-new [data-mode="create"] …`), so there is one way to save rather than two
-that mean the same thing. **Preview XML** shows exactly what Create would write.
+The same panel and the same `fields-sync` path serve this page, so a field edit
+here is written into the starter XML exactly as it is on the Edit page, and the
+panel keeps its Undo/Redo. **Preview** shows exactly what Create would write.
 
 ## 12. Bulk export from the template list
 

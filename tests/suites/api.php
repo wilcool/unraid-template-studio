@@ -817,29 +817,41 @@ TsTest::ok('diff is a read action, not a mutation', in_array('diff', \TemplateSt
 
 $editFieldsPage = PageView::render(['view' => 'edit', 'id' => $fieldsId], 'csrf-test', $catalog, $backup, $log);
 TsTest::ok('the edit page offers the field editor', str_contains($editFieldsPage, 'id="ts-fields"'));
-TsTest::ok('the edit page has an apply action', str_contains($editFieldsPage, 'data-action="apply"'));
+// One save action for the whole document. The panel writes into the source as
+// the user types, so a second "Apply fields" button would offer the same write
+// twice and disagree with the editor whenever the two were not in step.
+TsTest::ok('the edit page has exactly one save action',
+    str_contains($editFieldsPage, 'data-action="save"')
+    && !str_contains($editFieldsPage, 'data-action="apply"')
+    && !str_contains($editFieldsPage, 'data-action="preview"'));
+TsTest::ok('the panel says its edits go into the XML',
+    str_contains($editFieldsPage, 'written into the XML below'));
 TsTest::ok('the field editor carries config ids for editing', str_contains($editFieldsPage, 'data-attribute="Target"'));
 // The form must know each field's original value: the change set sends only
 // what the user edited, so untouched attributes are never rewritten.
 TsTest::ok('every container field records its original value', substr_count($editFieldsPage, 'data-original=') >= 12);
-TsTest::ok('the field editor offers ordering and preview', str_contains($editFieldsPage, 'data-move="up"')
-    && str_contains($editFieldsPage, 'data-action="preview"')
-    && str_contains($editFieldsPage, '>Preview fields</button>')
-    && str_contains($editFieldsPage, '>Preview source XML</button>'));
+TsTest::ok('the field editor offers ordering and a single preview', str_contains($editFieldsPage, 'data-move="up"')
+    && str_contains($editFieldsPage, 'data-action="source-preview"')
+    && str_contains($editFieldsPage, '>Preview</button>')
+    && !str_contains($editFieldsPage, 'Preview source XML'));
 TsTest::ok('the field editor provides disabled undo and redo controls', str_contains($editFieldsPage, 'data-action="undo-fields" disabled')
     && str_contains($editFieldsPage, 'data-action="redo-fields" disabled'));
 TsTest::ok('type-specific controls retain their hidden values in the form', str_contains($editFieldsPage, 'data-visible-types="Path,Port,Device"')
     && str_contains($editFieldsPage, 'data-visible-types="Variable" hidden'));
-// A new entry is not a separate "add" form any more: pressing the button
-// clones a full Config card (from <template>) into the list, so it looks and
-// measures exactly like the entries around it and appears after the last one.
-TsTest::ok('the add action targets the entry list, not a separate form', str_contains($editFieldsPage, 'data-action="add-entry"')
-    && str_contains($editFieldsPage, 'id="ts-config-list"'));
-TsTest::ok('the new-entry skeleton is a Config card, not a second grid', str_contains($editFieldsPage, 'id="ts-add-template"')
-    && str_contains($editFieldsPage, 'class="ts-config ts-config-added"')
-    && !str_contains($editFieldsPage, 'ts-add-form'));
-TsTest::ok('the skeleton carries every editable attribute', substr_count($editFieldsPage, 'data-new="') >= 9);
-TsTest::ok('the skeleton is not part of the submitted document', !preg_match('/data-new-entry="[^"]*"\s+data-config-entry=/', $editFieldsPage));
+// "Add an entry" is gone: every card here is an entry of the document, and a
+// new one is created by copying an existing card (which the server writes and
+// the panel is re-rendered from). There is no skeleton, no `data-new`, and no
+// second way to describe an entry that does not exist yet.
+TsTest::ok('the panel no longer ships an add-entry skeleton',
+    !str_contains($editFieldsPage, 'data-action="add-entry"')
+    && !str_contains($editFieldsPage, 'id="ts-add-template"')
+    && !str_contains($editFieldsPage, 'data-new='));
+TsTest::ok('the entry list is still the panel body', str_contains($editFieldsPage, 'id="ts-config-list"'));
+TsTest::ok('an entry can still be copied', str_contains($editFieldsPage, 'data-duplicate-entry'));
+TsTest::ok('cards are addressed by document position, not a derived hash',
+    str_contains($editFieldsPage, 'data-config-entry="#0"')
+    && !preg_match('/data-config-entry="cfg-[a-f0-9]{12}"/', $editFieldsPage));
+TsTest::ok('every entry can have its Name edited', str_contains($editFieldsPage, 'data-attribute="Name"'));
 TsTest::ok('field feedback has a local flash target', str_contains($editFieldsPage, 'id="ts-flash-local"'));
 TsTest::ok('the source buttons have their own flash target', str_contains($editFieldsPage, 'id="ts-flash-editor"'));
 // The API cannot live on the page URL: nginx routes /Tools/... through
@@ -855,18 +867,18 @@ TsTest::ok('every backup can be deleted from the page', str_contains($editFields
 TsTest::ok('the backup list offers comparison', str_contains($editFieldsPage, 'data-action="diff"')
     && str_contains($editFieldsPage, '>Compare</button>'));
 TsTest::ok('backup comparison has its own dialog', str_contains($editFieldsPage, 'id="ts-diff-dialog"')
-    && str_contains($editFieldsPage, 'data-diff-lines'));
+    && str_contains($editFieldsPage, 'ts-xmlbox-diff'));
 $diffScript = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
 $diffStyles = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/css/app.css');
 TsTest::ok('backup comparison renders typed lines as text nodes', str_contains($diffScript, 'ts-diff-line-')
-    && str_contains($diffScript, 'row.textContent =') && str_contains($diffScript, 'diffLines.appendChild(row)')
+    && str_contains($diffScript, 'row.textContent =') && str_contains($diffScript, 'code.appendChild(row)')
     && !str_contains($diffScript, "createTextNode('\\n')"));
 TsTest::ok('added and removed comparison lines have distinct highlight styles',
     str_contains($diffStyles, '.ts-diff-line-added') && str_contains($diffStyles, '.ts-diff-line-removed')
     && str_contains($diffStyles, 'background: rgba(34, 197, 94, .15)')
     && str_contains($diffStyles, 'background: rgba(239, 68, 68, .15)'));
 TsTest::ok('preview opens in a dialog, not an inline panel', str_contains($editFieldsPage, 'id="ts-preview-dialog"')
-    && str_contains($editFieldsPage, 'data-preview-xml') && !str_contains($editFieldsPage, 'id="ts-preview"'));
+    && str_contains($editFieldsPage, 'data-xmlbox') && !str_contains($editFieldsPage, 'id="ts-preview"'));
 // A <form> cannot be nested in another, so the dialog lives in the shell.
 preg_match('/<form id="ts-fields"[\s\S]*?<\/form>/', $editFieldsPage, $fieldsForm);
 TsTest::ok('the preview dialog is not nested inside the fields form',

@@ -3,7 +3,81 @@
 All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
-## [Unreleased]
+## [2026.12.07.203000]
+### Fixed — found on the device, in the ZIP panel
+Ticking a row whose Decision was `Skip` left the decision at `Skip`, so
+"tick the row, press Import" wrote nothing. A conflicting row defaults to `Skip`
+because overwriting is not something to do by accident, but once the user ticks
+it the tick is the instruction: the row's writable action is selected for it.
+
+The refusal for a zero-write import also collapsed two different situations into
+one sentence. "Select at least one template to import" was shown to a user who
+had one selected and set to `Skip` — an instruction that cannot be followed, on
+a button that looked dead. The two causes now get their own message, and the
+`Skip` one names the control that changes it. The Git panel had the same code
+and the same fix.
+
+## [2026.12.07.195500]
+### Changed — one page, one save, one XML display
+- **The Add Template chooser leads with the two everyday actions.** Create
+  Manually is first and "Import an existing template" second; Compose, ZIP and
+  Git follow. The `.xml` in the second title is gone — the page it opens is an
+  XML editor, so naming the format twice said nothing.
+- **The editor's two format-named buttons are just Format and Preview.** "Format
+  XML" and "Preview source XML" both live inside an XML editor.
+- **"Add an entry" and the Apply/Preview row are gone; Save is the only write.**
+  The field panel is now a *view of the document*: every control sends its change
+  to a new `fields-sync` action, which applies it with the same `TemplateEditor`
+  a save uses and returns the resulting XML plus the panel re-rendered from it.
+  The XML goes into the textarea and the panel replaces itself, so a name typed
+  in the panel appears in `<Name>` and a line edited in the textarea appears in
+  the panel — neither can hold a value the other lacks. Undo/Redo now stores the
+  XML each step produced, so undoing writes that document back.
+  Config entries are addressed by position (`#0`, `#1`, …) instead of the
+  parser's derived `cfg-…` hash. The hash covers Name, Target and order, so
+  renaming one entry changed the id of every entry after it — which is why a
+  Name could not be edited in the panel at all.
+- **A new entry is a copy of an existing one.** There is no blank skeleton to
+  fill in: `Copy` sends the entry's attributes as `add` and the server writes it
+  directly below its source. A skeleton card was a second description of an
+  entry that did not exist yet — the duplicate a rename later desynchronised.
+- **The list is sortable by Template and Modified, newest change first by
+  default.** The headings are links, so a sort is a URL that works without a
+  script and can be bookmarked; the arrow is in the label and `aria-sort` carries
+  the direction. Sorting keeps the active search and filters, and the search form
+  keeps the current sort.
+
+### Fixed — the XML was clipped and could not be scrolled
+The source editor painted its highlighted copy inside a box that could not
+scroll horizontally and translated the copy with a CSS transform, so a long line
+simply ran out from under the right edge — there was nothing to scroll to and no
+part of the text beyond the frame could be read. Measured: `scrollWidth` equalled
+`clientWidth`, so the frame reported "not scrollable" for a 208-character line.
+
+Every XML display now comes from one emitter (`src/Ui/XmlView.php`) with one
+structure: a frame, **one** scroll box, a `position: sticky` gutter and a `<pre>`
+as wide as its longest line. The editor's textarea is an absolute overlay of the
+painted copy — that way the `<pre>` decides the width (a textarea cannot size
+itself to its content) and the textarea inherits it exactly. The same block
+renders both preview dialogs and the diff, which used to have their own paddings
+and their own gutter.
+
+### Fixed — the import plan's Decision column was cut off
+The last column holds a `<select>` and a `Compare` button. Under auto table
+layout the widest cell decided the column widths and the table grew past its
+scroll box, so the only column with a control in it was clipped — and the
+"Import selected" button below it looked dead because the row it acted on could
+not be set. The table now has a fixed layout with an explicit per-column budget
+and the decision cell lays its two controls out in a wrapping row.
+
+### Fixed — a finished ZIP import left the archive in the page
+The archive was held as a base64 string and the plan table stayed on screen
+after the write, with the file picker still holding the same file. A successful
+import now releases the archive, clears the picker and returns to the list with
+the count (`?view=list&notice=imported&count=N`), where the new templates are.
+A request that fails keeps the archive so the import can be retried; an import
+that writes nothing reports why instead of looking successful.
+
 ### Fixed — four defects found on a 7.4.1 device, after the structural tests passed
 - **The Add Template chooser was 4+1, not 5.** The grid used `auto-fit`; at the
   panel's 1180 px the fifth card wrapped onto a second row. Five explicit

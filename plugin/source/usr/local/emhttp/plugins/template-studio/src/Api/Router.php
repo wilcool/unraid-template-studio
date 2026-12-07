@@ -47,7 +47,7 @@ final class Router
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save', 'settings-save', 'backup-location-move', 'zip-export', 'zip-export-preview', 'zip-preview', 'zip-import', 'git-clone', 'git-import', 'git-discard', 'import-compare', 'create-preview'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save', 'settings-save', 'backup-location-move', 'zip-export', 'zip-export-preview', 'zip-preview', 'zip-import', 'git-clone', 'git-import', 'git-discard', 'import-compare', 'create-preview', 'fields-sync'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
@@ -56,6 +56,7 @@ final class Router
         'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
         'settings', 'settings-save', 'backup-location', 'backup-location-move',
         'zip-export', 'zip-export-preview', 'zip-preview', 'zip-import', 'git-clone', 'git-import', 'git-discard', 'import-compare', 'create-preview',
+        'fields-sync',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -135,6 +136,7 @@ final class Router
             'git-discard' => $this->gitDiscard($input),
             'import-compare' => $this->importCompare($input),
             'create-preview' => $this->createPreview($input),
+            'fields-sync' => $this->fieldsSync($input),
         };
     }
 
@@ -496,6 +498,73 @@ final class Router
             'changed'  => true,
             'errors'   => $result['errors'],
             'warnings' => $result['warnings'],
+        ];
+    }
+
+    /**
+     * Apply a field change set to a *draft* and return both the XML and the
+     * re-rendered panel. Writes nothing.
+     *
+     * This is what keeps the panel and the source one document. The browser
+     * sends the XML currently in the editor plus the change the user just made;
+     * the answer is the XML that change produces and the panel rendered from
+     * it. The panel is therefore always a view of the textarea's contents —
+     * a name typed in the summary appears in `<Name>` and vice versa, without
+     * two code paths that could disagree.
+     *
+     * It deliberately shares `TemplateEditor` with `apply`, so a change the
+     * panel accepts is exactly a change a save would accept: a field the editor
+     * refuses (an unknown attribute, an empty Target) is refused here, in the
+     * request that produced it, instead of at Save time.
+     *
+     * No `id` and no revision: the draft may not correspond to a file at all
+     * (the Create page), and nothing is read from or written to flash.
+     */
+    private function fieldsSync(array $input): array
+    {
+        $xml = $this->requireXml($input);
+        $writable = true;
+        $id = $this->optionalString($input, 'id') ?? '';
+        if ($id !== '' && !PathPolicy::isSafeId($id)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid template ID.', ['reason' => 'id']);
+        }
+        if ($id !== '') {
+            // A system template is read-only: the panel there renders disabled
+            // controls and must not become a way to edit one.
+            try {
+                $writable = $this->fs->isWritableOrigin($this->catalog->get($id)['origin']);
+            } catch (TemplateStudioException) {
+                $writable = false;
+            }
+        }
+
+        $doc = $this->parser->parseString($xml, '');
+        $raw = $this->optionalString($input, 'fields');
+        if ($raw !== null) {
+            $payload = json_decode($raw, true);
+            if (!is_array($payload)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'fields must be a JSON object.', ['reason' => 'fields']);
+            }
+            (new TemplateEditor())->applyDocument($doc, $payload);
+        }
+
+        $next = TemplateSerializer::toXmlFormatted($doc);
+        // Re-parse the bytes the editor will hold, not the DOM that produced
+        // them: the panel must describe what is in the textarea, and the
+        // serialiser is what decides that. If the result does not parse, the
+        // change was rejected before it could reach the editor.
+        $parsed = $this->parser->parseString($next, '');
+
+        return [
+            'xml'    => $next,
+            'panel'  => \TemplateStudio\Ui\PageView::fieldPanel(
+                $parsed,
+                $id,
+                $writable,
+                \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null),
+                $this->optionalString($input, 'mode') === 'create' ? 'create' : 'edit'
+            ),
+            'valid'  => true,
         ];
     }
 
