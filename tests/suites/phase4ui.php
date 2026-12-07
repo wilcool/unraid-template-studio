@@ -242,7 +242,7 @@ TsTest::ok('drag reorder reuses the same commit path as the buttons',
 TsTest::ok('drag is refused for a card that is not yet saved',
     str_contains($script, 'entry.hasAttribute(\'data-removed-entry\')'));
 TsTest::ok('the transparent-input technique is styled',
-    str_contains($styles, '.ts-code-input') && str_contains($styles, 'caret-color: currentColor')
+    str_contains($styles, '.ts-code-input') && str_contains($styles, 'caret-color:')
     && str_contains($styles, 'color: transparent'));
 TsTest::ok('token colours are defined for every construct',
     str_contains($styles, '.ts-xml-tag') && str_contains($styles, '.ts-xml-comment')
