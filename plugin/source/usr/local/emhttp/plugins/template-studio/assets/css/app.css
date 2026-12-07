@@ -797,12 +797,25 @@
   background-color: transparent !important;
   box-shadow: none;
   color: transparent;
-  caret-color: currentColor;
+  /* The caret must stay visible even when the glyphs are painted by the
+     highlight layer behind it. `currentColor` resolved to transparent here
+     and made the caret invisible, which looked like the field was read-only. */
+  caret-color: #2f7fd1;
   min-height: 240px;
   height: 100%;
   overflow: auto;
   white-space: pre;
   overflow-wrap: normal;
+}
+
+/* No-JS / degraded fallback: when the highlight layer did not initialise
+   (wrap, gutter or highlight missing), the transparent text below would make
+   the textarea look empty and read-only. The codeEditorInit() adds this class
+   to the wrapper on success; when it is absent we restore visible text. */
+.ts-code:not([data-code-ready]) .ts-code-input,
+.ts-code-input.ts-code-input-degraded {
+  color: CanvasText;
+  caret-color: auto;
 }
 
 /* The focus ring belongs to the frame, not to the transparent textarea, or the
@@ -1230,11 +1243,32 @@
   box-shadow: inset 2px 0 0 #2f7fd1;
 }
 
+.ts-diff-body {
+  /* The diff rows paint their own background; reset the shared preview
+     padding so green/red fills run edge-to-edge and long lines scroll. */
+  padding: 4px 0;
+}
+
 .ts-diff-line {
   display: block;
   min-height: 1.5em;
-  padding: 0 6px;
+  padding: 0 10px;
   border-left: 3px solid transparent;
+}
+
+/* Diff gutter: one row per diff line, aligned to the same line-height as
+   .ts-diff-line so numbers and text never drift apart. The gutter itself is
+   inside the shared scroll container (.ts-preview-code), so it scrolls with
+   the body vertically but stays fixed horizontally via sticky positioning. */
+.ts-diff-gutter-row {
+  display: block;
+  min-height: 1.5em;
+  padding: 0 6px;
+  text-align: right;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: .55;
+  user-select: none;
 }
 
 .ts-diff-line-added {

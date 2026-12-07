@@ -1424,7 +1424,13 @@ final class PageView
             . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
             . '<h3 class="ts-dialog-title" data-diff-title>Compare</h3>'
             . '<p class="ts-dialog-body" data-diff-status></p>'
-            . '<pre class="ts-preview-xml" data-diff-lines></pre>'
+            // A scrollable wrapper with a gutter, mirroring the preview dialog:
+            // without it long lines were clipped by dialog overflow:hidden and
+            // the user could not tell which XML line a change touched.
+            . '<div class="ts-preview-code ts-diff-code">'
+            . '<div class="ts-preview-gutter" aria-hidden="true" data-diff-gutter></div>'
+            . '<pre class="ts-preview-xml ts-diff-body" data-diff-lines></pre>'
+            . '</div>'
             . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
             . '</form></dialog>';
     }

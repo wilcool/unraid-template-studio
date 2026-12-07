@@ -158,8 +158,13 @@
     var highlight = wrap && wrap.querySelector('[data-code-highlight]');
     var gutter = wrap && wrap.querySelector('[data-code-gutter]');
     if (!wrap || !input || !highlight || !gutter) {
+      // Degraded mode: the highlight layer is missing, so keep the textarea's
+      // own glyphs visible. Without this, the CSS transparent text made the
+      // editor look empty / read-only even though it was editable.
+      if (input) { input.classList.add('ts-code-input-degraded'); }
       return null;
     }
+    wrap.setAttribute('data-code-ready', '1');
 
     var lineCount = 0;
 
@@ -871,13 +876,25 @@
         + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
         + (data.truncated ? ' The displayed diff is truncated.' : '');
       var diffLines = dlg.querySelector('[data-diff-lines]');
+      var gutter = dlg.querySelector('[data-diff-gutter]');
       var prefixes = { added: '+ ', removed: '- ', same: '  ' };
       diffLines.replaceChildren();
+      if (gutter) { gutter.textContent = ''; }
+      // Both sides (left = backup, right = current) are unfolded into a single
+      // stream; we number each displayed row so the user can reference it.
+      var rowNo = 0;
       (data.lines || []).forEach(function (line) {
+        rowNo++;
         var row = document.createElement('span');
         row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
         row.textContent = (prefixes[line.type] || '  ') + line.text;
         diffLines.appendChild(row);
+        if (gutter) {
+          var g = document.createElement('span');
+          g.className = 'ts-diff-gutter-row';
+          g.textContent = String(rowNo);
+          gutter.appendChild(g);
+        }
       });
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
@@ -902,13 +919,23 @@
       + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
       + (data.truncated ? ' The displayed diff is truncated.' : '');
     var diffLines = dlg.querySelector('[data-diff-lines]');
+    var gutter = dlg.querySelector('[data-diff-gutter]');
     var prefixes = { added: '+ ', removed: '- ', same: '  ' };
     diffLines.replaceChildren();
+    if (gutter) { gutter.replaceChildren(); }
+    var rowNo = 0;
     (data.lines || []).forEach(function (line) {
+      rowNo++;
       var row = document.createElement('span');
       row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
       row.textContent = (prefixes[line.type] || '  ') + line.text;
       diffLines.appendChild(row);
+      if (gutter) {
+        var g = document.createElement('span');
+        g.className = 'ts-diff-gutter-row';
+        g.textContent = String(rowNo);
+        gutter.appendChild(g);
+      }
     });
   }
 
