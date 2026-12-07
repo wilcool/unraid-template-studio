@@ -331,7 +331,12 @@ $page = PageView::render(['view' => 'list'], 'csrf-test', $catalog, $backup);
 TsTest::ok('list page renders', str_contains($page, 'Template Studio'));
 TsTest::ok('list page carries the CSRF token', str_contains($page, 'data-csrf="csrf-test"'));
 TsTest::ok('list page has the search form', str_contains($page, 'name="search"'));
-TsTest::ok('list page no longer shows the Configs column', !str_contains($page, '<th>Configs</th>'));
+// FR-001 asks the list to show the category. The Configs column was shown for
+// a while and then dropped by user request: the count is already in the row
+// summary on the edit page, and in the list it only cost width.
+TsTest::ok('list page shows the Category column and no Configs column',
+    str_contains($page, 'ts-col-category') && str_contains($page, '>Category</th>')
+    && !str_contains($page, 'ts-col-configs') && !str_contains($page, '>Configs</th>'));
 TsTest::ok('list page renders user-template batch controls', str_contains($page, 'data-batch-item')
     && str_contains($page, 'data-action="batch-delete"')
     && str_contains($page, 'data-action="batch-category-add"')
@@ -419,7 +424,9 @@ TsTest::ok('activity records delete', in_array('delete', $actions, true));
 TsTest::ok('activity is newest first', ($activity['entries'][0]['action'] ?? '') === 'create');
 TsTest::ok('activity names the template file', str_contains(json_encode($activity['entries']), 'xss.xml'));
 TsTest::ok('activity never contains Config values', !str_contains(json_encode($activity), '/mnt/user/x'));
-$allowedKeys = ['ts', 'action', 'origin', 'filename', 'from_filename', 'profile', 'backup', 'revision'];
+// The reader's whitelist is AuditLog::CONTEXT_KEYS, the same constant the
+// writer filters on. A second hand-written array here drifted from it once.
+$allowedKeys = array_merge(['ts', 'action'], \TemplateStudio\Service\AuditLog::CONTEXT_KEYS);
 $keysOk = true;
 foreach ($activity['entries'] as $entry) {
     if (array_diff(array_keys($entry), $allowedKeys) !== []) {

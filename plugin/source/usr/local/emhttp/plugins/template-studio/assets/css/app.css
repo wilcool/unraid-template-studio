@@ -70,6 +70,52 @@
 .ts-card-value { font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
 .ts-card-label { font-size: 12px; opacity: .65; margin-top: 2px; }
 
+/* The dashboard cards double as filters, so they must read as links without
+   losing the card shape, and show which filter is active. */
+.ts-card-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color .12s ease, background-color .12s ease;
+}
+
+.ts-card-link:hover {
+  border-color: rgba(128, 128, 128, .55);
+  background: rgba(128, 128, 128, .1);
+}
+
+.ts-card-link.is-active {
+  border-color: #2f7fd1;
+  box-shadow: inset 0 0 0 1px rgba(47, 127, 209, .45);
+}
+
+.ts-card-link .ts-card-value { display: block; }
+
+.ts-filter-label {
+  font-size: 12px;
+  opacity: .7;
+  white-space: nowrap;
+}
+
+/* Toolbar selects size to their content, not to a shared 170px track: Origin
+   offers three short options and looked absurdly wide next to Status, which
+   needs room for "Needs attention (any problem)".
+   These selects also carry `.ts-input`, and `.ts-input` is declared further
+   down this file — so at equal specificity (one class each) its
+   `flex: 1 1 320px` / `max-width: 520px` / `min-width: 220px` won and the
+   selects rendered 333px wide, squeezing the search box to 273px. That is
+   why the rules below are scoped to the toolbar: two classes beat one
+   regardless of order, so the intent survives any future reshuffle. */
+.ts-toolbar .ts-filter {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 104px;
+  max-width: 240px;
+}
+
+.ts-toolbar .ts-filter-status { min-width: 196px; }
+.ts-toolbar .ts-filter-origin { min-width: 118px; }
+
 .ts-toolbar {
   display: flex;
   gap: 8px;
@@ -355,10 +401,18 @@
   margin: 0;
 }
 
-.ts-table-list { min-width: 820px; table-layout: fixed; }
+.ts-table-list { min-width: 1040px; table-layout: fixed; }
 
+/* Cells must be border-box, not content-box. Under `table-layout: fixed` the
+   `width` on a column is the cell's content width, so the 20 px of horizontal
+   padding per column was added ON TOP of the declared widths: eight columns
+   summed to 1062 px of content plus 160 px of padding = 1222 px inside a
+   1180 px panel. The table overflowed its own scroll box, which clipped the
+   right edge and cut the Actions buttons in half. With border-box the padding
+   is part of the declared width, so the widths below are the real footprint. */
 .ts-table th,
 .ts-table td {
+  box-sizing: border-box;
   border-bottom: 1px solid rgba(128, 128, 128, .22);
   padding: 8px 10px;
   text-align: left;
@@ -382,8 +436,11 @@
 .ts-actions-col { text-align: right; white-space: nowrap; }
 
 /* The list's action cell holds a 2x2 grid of buttons; reserve enough room so
-   it never collapses under `table-layout: fixed`. */
-.ts-table-list .ts-actions-col { width: 170px; }
+   it never collapses under `table-layout: fixed`. Measured: the widest label
+   ("Duplicate", 12 px, nowrap, 11 px side padding) needs 80 px, so two of
+   them plus the 6 px grid gap is 166 px of content, plus the cell's 20 px of
+   border-box padding = 190 px. Anything less and the labels are clipped. */
+.ts-table-list .ts-actions-col { width: 190px; }
 
 .ts-name { font-weight: 600; }
 .ts-muted { opacity: .65; font-size: 12px; }
@@ -406,12 +463,22 @@
 
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
-   very long repository string truncates instead of stretching its column. */
-.ts-col-template { width: 220px; }
-.ts-col-repository { width: 240px; }
-.ts-col-origin { width: 90px; }
-.ts-col-status { width: 90px; }
-.ts-col-modified { width: 110px; }
+   very long repository string truncates instead of stretching its column.
+   Because cells are border-box, each number below is the column's real
+   footprint: content + 20 px of padding. The eight add up to 1090 px inside a
+   1180 px panel, so the table fits without overflowing and `width: 100%`
+   hands the spare room back to every column instead of pushing Actions out
+   of view. Each value is sized to its widest real content:
+     Origin      52 + 20 — the "USER"/"SYSTEM" badge
+     Status      82 + 20 — "OK" plus the "N warn" badge
+     Modified   112 + 20 — "YYYY-MM-DD HH:MM" is 16 monospace characters
+   Shrinking those below their content makes the cell wrap and blinds the row. */
+.ts-col-template { width: 180px; }
+.ts-col-repository { width: 200px; }
+.ts-col-category { width: 180px; }
+.ts-col-origin { width: 72px; }
+.ts-col-status { width: 102px; }
+.ts-col-modified { width: 132px; }
 
 .ts-badge {
   display: inline-block;
@@ -460,6 +527,124 @@
 .ts-flash-warn { color: #b7791f; font-weight: 600; }
 
 .ts-title { margin: 2px 0 4px; font-size: 19px; letter-spacing: -.01em; }
+
+/* Settings: four titled groups instead of a flat column of sections.
+   Each group is a card with its own header, so a page of eight similar form
+   rows reads as four decisions rather than one long form. */
+.ts-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 820px;
+  margin-top: 12px;
+}
+
+.ts-settings-group {
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .035);
+  overflow: hidden;
+}
+
+.ts-settings-head {
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(128, 128, 128, .2);
+  background: rgba(128, 128, 128, .06);
+}
+
+.ts-settings-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.005em;
+}
+
+.ts-settings-purpose {
+  margin: 2px 0 0;
+  font-size: 12px;
+  opacity: .7;
+}
+
+.ts-settings-body { padding: 14px 16px; }
+
+/* A destructive group is marked at the edge rather than by shouting: the
+   heading stays legible, the consequence lives in the help text. */
+.ts-settings-group-danger { border-color: rgba(192, 57, 43, .35); }
+.ts-settings-group-danger .ts-settings-head { background: rgba(192, 57, 43, .07); }
+.ts-settings-group-danger .ts-settings-title { color: #c0392b; }
+
+.ts-form { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+
+.ts-field-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+/* Inside a field block the stack is vertical, so a flex-basis would size the
+   control's *height*: `flex: 1 1 320px` from .ts-input stretched every select
+   into a 320px-tall box. Height comes from the control, width from the row. */
+.ts-field-block .ts-input,
+.ts-field-block select {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 520px;
+  height: 30px;
+}
+
+.ts-field-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ts-stat { font-size: 12px; opacity: .65; margin-left: auto; }
+
+.ts-field-help {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: .68;
+}
+
+.ts-form-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+/* Retention uses three short fields side by side; they are too small to be
+   worth a full row each, and stacking them hid how they interact. */
+.ts-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.ts-input-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* A checkbox with a name and a one-line reason. The default label stacked the
+   box, a word and inline markup into one undifferentiated line. */
+.ts-check-list { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; }
+
+.ts-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid rgba(128, 128, 128, .2);
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ts-check:hover { background: rgba(128, 128, 128, .07); }
+.ts-check input { margin: 2px 0 0; flex: 0 0 auto; }
+.ts-check-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ts-check-label { font-weight: 500; }
+.ts-check-hint { font-size: 12px; opacity: .68; line-height: 1.45; }
+
+.ts-location-table { max-width: none; }
+.ts-location-table th { width: 150px; }
+.ts-data-table th { width: 220px; }
 
 /* Collapsible panel used on the New template page to separate the two import
    shortcuts from the Source XML editor. A bordered box with a clear heading
@@ -533,6 +718,165 @@
 }
 
 .ts-textarea[readonly] { opacity: .8; }
+
+/* Source editor with line numbers and highlighting.
+   The <textarea> is the control; the gutter and the painted copy sit behind
+   it. Both use identical font metrics, padding and line-height, and the
+   textarea's own glyphs are transparent — only the caret is visible — so the
+   layer and the input cannot drift apart. */
+.ts-code {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+  overflow: hidden;
+  min-height: 240px;
+}
+
+/* Focus is shown on the frame. The textarea inside is transparent, so it must
+   never paint a ring of its own (see .ts-code-input:focus). */
+.ts-code:focus-within {
+  border-color: rgba(47, 127, 209, .7);
+  box-shadow: 0 0 0 2px rgba(47, 127, 209, .25);
+}
+
+.ts-code-gutter {
+  flex: 0 0 auto;
+  min-width: 46px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: inherit;
+  opacity: .45;
+  white-space: pre;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .25);
+  background: rgba(128, 128, 128, .05);
+  will-change: transform;
+}
+
+.ts-code-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ts-code-highlight {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow: hidden;
+  pointer-events: none;
+  tab-size: 2;
+  color: inherit;
+  will-change: transform;
+}
+
+.ts-code-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  /* Unraid's own rule paints a focused textarea with the theme's focus colour.
+     It is more specific than a bare class selector, so the transparent
+     background above was dropped the moment the editor got focus and the
+     textarea's solid fill hid the painted text behind it — the editor looked
+     empty exactly while being edited. Re-asserting transparency, with the
+     extra specificity to win, keeps the painted layer visible. */
+  background-color: transparent !important;
+  box-shadow: none;
+  color: transparent;
+  /* The caret must stay visible even when the glyphs are painted by the
+     highlight layer behind it. `currentColor` resolved to transparent here
+     and made the caret invisible, which looked like the field was read-only. */
+  caret-color: #2f7fd1;
+  min-height: 240px;
+  height: 100%;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* No-JS / degraded fallback: when the highlight layer did not initialise
+   (wrap, gutter or highlight missing), the transparent text below would make
+   the textarea look empty and read-only. The codeEditorInit() adds this class
+   to the wrapper on success; when it is absent we restore visible text. */
+.ts-code:not([data-code-ready]) .ts-code-input,
+.ts-code-input.ts-code-input-degraded {
+  color: CanvasText;
+  caret-color: auto;
+}
+
+/* The focus ring belongs to the frame, not to the transparent textarea, or the
+   theme's outline would draw a second box inside the code frame. */
+.ts-code-input:focus,
+.ts-code-input:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background-color: transparent !important;
+}
+
+.ts-code-input::selection {
+  background: rgba(47, 127, 209, .35);
+  color: transparent;
+}
+
+/* Token colours use hue only, so both the light and the dark Unraid theme stay
+   readable: every colour is a mid-tone that contrasts with either background
+   instead of assuming a white or black canvas. */
+.ts-xml-tag { color: #2f7fd1; }
+.ts-xml-tagclose { color: #2f7fd1; opacity: .85; }
+.ts-xml-pi { color: #8b5cf6; }
+.ts-xml-comment { color: #6b7280; font-style: italic; }
+.ts-xml-cdata { color: #b45309; }
+
+.ts-line-jump {
+  display: inline;
+  padding: 0 6px;
+  margin-left: 4px;
+  border: 1px solid rgba(47, 127, 209, .5);
+  border-radius: 9px;
+  background: rgba(47, 127, 209, .1);
+  color: #2f7fd1;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ts-line-jump:hover { background: rgba(47, 127, 209, .2); }
+
+/* Save state (UX §8). One word, coloured by consequence: neutral for saved,
+   warn for unsaved, error for failed, and a distinct colour for a conflict so
+   it cannot be mistaken for a plain failure. */
+.ts-save-state {
+  display: inline-block;
+  padding: 0 7px;
+  border: 1px solid rgba(128, 128, 128, .45);
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.7;
+  vertical-align: baseline;
+}
+
+.ts-save-state-clean,
+.ts-save-state-saved { opacity: .7; }
+.ts-save-state-dirty { border-color: rgba(208, 139, 31, .8); color: #b7791f; }
+.ts-save-state-saving { border-color: rgba(47, 127, 209, .7); color: #2f7fd1; }
+.ts-save-state-failed { border-color: rgba(192, 57, 43, .8); color: #c0392b; }
+.ts-save-state-conflict { border-color: rgba(139, 92, 246, .9); color: #7c3aed; background: rgba(139, 92, 246, .1); }
+
+.ts-conflict[hidden] { display: none; }
 
 .ts-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 
@@ -645,6 +989,25 @@
 }
 
 .ts-config:hover { border-color: rgba(128, 128, 128, .45); }
+
+/* Drag handle: a hint, not a control. The whole card is draggable, and the
+   up/down buttons remain the accessible path, so this is decoration only
+   (aria-hidden in the markup) and never the sole way to reorder. */
+.ts-drag-handle {
+  flex: 0 0 auto;
+  letter-spacing: -2px;
+  opacity: .35;
+  cursor: grab;
+  font-size: 13px;
+  user-select: none;
+}
+
+.ts-config > summary:active .ts-drag-handle { cursor: grabbing; }
+
+.ts-config-dragging {
+  opacity: .5;
+  border-style: dashed;
+}
 
 .ts-config[open] {
   background: rgba(128, 128, 128, .065);
@@ -827,27 +1190,85 @@
   display: none;
 }
 
-.ts-preview-xml {
-  margin: 0;
+/* Numbered preview: the gutter and the XML share one scroll box, so the
+   numbers cannot drift out of step with the lines they label. */
+.ts-preview-code {
+  display: flex;
+  align-items: stretch;
   flex: 1 1 auto;
   min-height: 140px;
   overflow: auto;
+  border: 1px solid rgba(128, 128, 128, .25);
+  border-radius: 5px;
+  background: rgba(128, 128, 128, .1);
+}
+
+.ts-preview-gutter {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  opacity: .45;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .22);
+}
+
+.ts-preview-xml {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
-  background: rgba(128, 128, 128, .1);
-  border: 1px solid rgba(128, 128, 128, .25);
-  border-radius: 5px;
+  background: none;
+  border: 0;
+  border-radius: 0;
   padding: 10px;
+}
+
+.ts-preview-line {
+  display: block;
+  min-height: 1.5em;
+}
+
+.ts-preview-line.is-target {
+  background: rgba(47, 127, 209, .18);
+  box-shadow: inset 2px 0 0 #2f7fd1;
+}
+
+.ts-diff-body {
+  /* The diff rows paint their own background; reset the shared preview
+     padding so green/red fills run edge-to-edge and long lines scroll. */
+  padding: 4px 0;
 }
 
 .ts-diff-line {
   display: block;
   min-height: 1.5em;
-  padding: 0 6px;
+  padding: 0 10px;
   border-left: 3px solid transparent;
+}
+
+/* Diff gutter: one row per diff line, aligned to the same line-height as
+   .ts-diff-line so numbers and text never drift apart. The gutter itself is
+   inside the shared scroll container (.ts-preview-code), so it scrolls with
+   the body vertically but stays fixed horizontally via sticky positioning. */
+.ts-diff-gutter-row {
+  display: block;
+  min-height: 1.5em;
+  padding: 0 6px;
+  text-align: right;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: .55;
+  user-select: none;
 }
 
 .ts-diff-line-added {

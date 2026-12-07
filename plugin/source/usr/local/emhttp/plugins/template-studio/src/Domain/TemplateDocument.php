@@ -26,11 +26,36 @@ final class TemplateDocument
         private readonly bool $sourceOnly = false,
         private readonly array $container = [],
         private readonly array $configs = [],
+        /** @var array<string,int> element name / "Config:<id>" => source line */
+        private readonly array $lines = [],
     ) {}
 
     public function dom(): \DOMDocument
     {
         return $this->dom;
+    }
+
+    /**
+     * Source line for a finding's field, or null when it cannot be located.
+     *
+     * `config.<id>` (the field shape the advanced layers use) resolves to that
+     * entry's own line. A coarse field (`config.name`, `config.target`) is
+     * deliberately NOT mapped: several entries can produce the same code, so
+     * any single line would point at the wrong one — the duplicate-name case
+     * reported the *first* entry when the duplicate was the second. Those
+     * findings keep `null` and the UI shows no line, which is honest.
+     */
+    public function lineFor(string $field): ?int
+    {
+        if ($field === '') {
+            return null;
+        }
+        if (str_starts_with($field, 'config.')) {
+            $id = substr($field, 7);
+            return $this->lines['Config:' . $id] ?? null;
+        }
+        $key = strtolower($field);
+        return $this->lines[$key] ?? null;
     }
 
     public function revision(): string

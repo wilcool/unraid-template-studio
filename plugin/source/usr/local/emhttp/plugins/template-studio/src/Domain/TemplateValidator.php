@@ -73,10 +73,10 @@ final class TemplateValidator
 
             if ($profile === self::PROFILE_STRICT) {
                 if (trim($entry->name) === '') {
-                    $errors[] = ['code' => 'config-name-empty', 'message' => 'A Config entry has no name.', 'field' => 'config.name'];
+                    $errors[] = ['code' => 'config-name-empty', 'message' => 'A Config entry has no name.', 'field' => 'config.' . $entry->id];
                 }
                 if (trim($entry->target) === '') {
-                    $errors[] = ['code' => 'config-target-empty', 'message' => 'Config "' . ($entry->name ?: '(unnamed)') . '" has no target.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'config-target-empty', 'message' => 'Config "' . ($entry->name ?: '(unnamed)') . '" has no target.', 'field' => 'config.' . $entry->id];
                 }
                 if (!in_array($type, TemplateParser::EDITABLE_CONFIG_TYPES, true)) {
                     $warnings[] = [
@@ -85,19 +85,19 @@ final class TemplateValidator
                     ];
                 }
                 if ($type === 'Path' && $entry->target !== '' && !str_starts_with($entry->target, '/')) {
-                    $errors[] = ['code' => 'path-target-relative', 'message' => 'Path Config "' . $entry->name . '" must use an absolute container path.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'path-target-relative', 'message' => 'Path Config "' . $entry->name . '" must use an absolute container path.', 'field' => 'config.' . $entry->id];
                 }
                 if ($type === 'Port' && $entry->target !== '' && !ctype_digit($entry->target)) {
-                    $errors[] = ['code' => 'port-target-not-numeric', 'message' => 'Port Config "' . $entry->name . '" must use a numeric container port.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'port-target-not-numeric', 'message' => 'Port Config "' . $entry->name . '" must use a numeric container port.', 'field' => 'config.' . $entry->id];
                 }
                 if ($type === 'Port' && $entry->target !== '' && isset($seenPorts[$entry->target])) {
-                    $errors[] = ['code' => 'duplicate-port-target', 'message' => 'Container port ' . $entry->target . ' is mapped more than once.', 'field' => 'config.target'];
+                    $errors[] = ['code' => 'duplicate-port-target', 'message' => 'Container port ' . $entry->target . ' is mapped more than once.', 'field' => 'config.' . $entry->id];
                 }
                 if ($type === 'Port') {
                     $seenPorts[$entry->target] = true;
                 }
                 if ($entry->name !== '' && isset($seenNames[$entry->name])) {
-                    $errors[] = ['code' => 'duplicate-config-name', 'message' => 'Config name "' . $entry->name . '" is used more than once.', 'field' => 'config.name'];
+                    $errors[] = ['code' => 'duplicate-config-name', 'message' => 'Config name "' . $entry->name . '" is used more than once.', 'field' => 'config.' . $entry->id];
                 }
                 $seenNames[$entry->name] = true;
             }
@@ -116,15 +116,44 @@ final class TemplateValidator
         return [
             'valid'    => count($errors) === 0,
             'profile'  => $profile,
-            'errors'   => $errors,
-            'warnings' => $warnings,
+            'errors'   => $this->withLines($errors, $doc),
+            'warnings' => $this->withLines($warnings, $doc),
             'policy'   => $profile === self::PROFILE_STRICT
                 ? 'Strict rules are Template Studio policy, not official Unraid requirements.'
                 : '',
         ];
     }
 
-    /** Four-layer, value-redacted diagnostics. Rules are conservative and never probe the host. */
+    /**
+     * Attach a source line to every finding that can be located (FR-009).
+     *
+     * A finding without a resolvable line keeps `line => null` rather than
+     * pointing at line 1: a wrong line is worse than none, because it sends
+     * the user to edit the wrong element.
+     *
+     * @param list<array<string,mixed>> $findings
+     * @return list<array<string,mixed>>
+     */
+    private function withLines(array $findings, TemplateDocument $doc): array
+    {
+        foreach ($findings as $index => $finding) {
+            if (isset($finding['line']) && is_int($finding['line'])) {
+                continue;
+            }
+            $findings[$index]['line'] = $doc->lineFor((string)($finding['field'] ?? ''));
+        }
+        return $findings;
+    }
+
+    /**
+     * Layer diagnostics: checks that run *in addition to* the profile.
+     *
+     * This used to call validate() again inside the compatibility layer, which
+     * meant every profile error appeared twice (once from the profile, once
+     * restated under "Unraid Compatibility") and, when the configured profile
+     * was strict, the layer judged by the wrong rules. A layer now reports only
+     * what the profile does not already cover, so one problem is one finding.
+     */
     public function validateAdvanced(TemplateDocument $doc, array $settings): array
     {
         $enabled = $settings['layers'] ?? [];
@@ -147,8 +176,11 @@ final class TemplateValidator
             foreach ($singletonCounts as $tag => $count) if ($count > 1) $add('schema', 'error', 'duplicate-singleton', strtolower($tag), 'A singleton container element is repeated.');
         }
         if ($layers['unraidCompatibility']['enabled']) {
-            $base = $this->validate($doc, self::PROFILE_COMPATIBILITY);
-            foreach ($base['errors'] as $finding) $add('unraidCompatibility', 'error', (string)$finding['code'], (string)($finding['field'] ?? 'container'), (string)$finding['message']);
+            // Deliberately no validate() call here. The profile already judged
+            // these rules and its findings are shown above this panel; calling
+            // it again restated each one under a second heading and, with a
+            // strict profile configured, judged by different rules. Only the
+            // checks the profile does not make belong to this layer.
             $network = trim((string)($doc->container()['network'] ?? ''));
             if ($network !== '' && (preg_match('/[\x00-\x20]/', $network) || !preg_match('/^[A-Za-z0-9_.:-]+$/', $network))) $add('unraidCompatibility', 'error', 'network-invalid', 'network', 'Network contains an invalid value.');
             foreach ($doc->configs() as $entry) {
@@ -183,6 +215,11 @@ final class TemplateValidator
             if (preg_match('/(?:^|:)latest$/i', trim((string)($container['repository'] ?? '')))) $add('bestPractices', 'warning', 'latest-image-tag', 'repository', 'The image uses the mutable latest tag.');
         }
         foreach ($layers as $key => $layer) if (!$layer['enabled']) $layers[$key]['state'] = 'disabled'; else $layers[$key]['state'] = 'checked';
+        // Layer findings name a field too (`config.<id>`, `repository`, ...),
+        // so they get the same line treatment as the profile findings.
+        foreach ($layers as $key => $layer) {
+            $layers[$key]['findings'] = $this->withLines($layer['findings'], $doc);
+        }
         $errors = []; foreach ($layers as $layer) foreach ($layer['findings'] as $f) if ($f['severity'] === 'error') $errors[] = $f;
         return ['valid' => $errors === [], 'layers' => $layers, 'errors' => $errors, 'policy' => $policy];
     }

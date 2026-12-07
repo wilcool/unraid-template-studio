@@ -10,7 +10,10 @@ require_once __DIR__ . '/Config.php';
 require_once __DIR__ . '/Error/TemplateStudioException.php';
 require_once __DIR__ . '/Fs/PathPolicy.php';
 require_once __DIR__ . '/Fs/FilesystemAdapter.php';
+// Settings before BackupManager: the backup root is resolved from settings.
+require_once __DIR__ . '/Service/SettingsStore.php';
 require_once __DIR__ . '/Fs/BackupManager.php';
+require_once __DIR__ . '/Service/BackupRelocator.php';
 require_once __DIR__ . '/Domain/ConfigEntry.php';
 require_once __DIR__ . '/Domain/TemplateDocument.php';
 require_once __DIR__ . '/Domain/TemplateParser.php';

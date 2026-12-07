@@ -76,6 +76,19 @@ final class Config
     /** Origins allowed by the filesystem policy. */
     public const ORIGIN_USER = 'user';
     public const ORIGIN_SYSTEM = 'system';
+
+    /**
+     * Fixed-name files this plugin may read or write under PLUGIN_DIR.
+     *
+     * One list, checked by FilesystemAdapter before any settings read/write and
+     * by PluginDataPurger when clearing them, so a new settings file cannot be
+     * added in one place and forgotten in the other. Never derived from a
+     * browser value: these are literals matched by exact string.
+     */
+    public const SETTING_FILES = [
+        'validation-settings.json',
+        'settings.json',
+    ];
 }
 
 /*

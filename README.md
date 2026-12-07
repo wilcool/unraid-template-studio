@@ -15,18 +15,21 @@ files.
 
 ## Features
 
-- **Template list** with search, origin tagging (user vs. system), per-template
-  status, and a de-prefixed display name. Both the list and Recent activity are
-  paginated.
+- **Template list** with search, status and origin filters, origin tagging
+  (user vs. system), per-template status, Category and Config count, and a
+  de-prefixed display name. The dashboard counts are also filter links, and
+  both the list and Recent activity are paginated.
 - **Create, edit, duplicate, and delete** templates. Delete keeps a recoverable
   backup; a "Deleted templates" panel restores it — or forgets it for good once
   a restore is no longer wanted.
-- **Source XML editor** with safe round-trip parsing and serialization.
-  Malformed files open as raw source for repair, and Save validates the whole
-  document before writing.
+- **Source XML editor** with a line-number gutter, XML highlighting and safe
+  round-trip parsing and serialization. Malformed files open as raw source for
+  repair, Save validates the whole document before writing, and a validation
+  finding links to the line it names.
 - **Field editor** (metadata plus one card per Config entry) that sends a change
   set — never raw XML — so the server edits the retained document and unknown
-  content survives.
+  content survives. Entries can be copied, removed, and reordered by drag or by
+  the keyboard-accessible up/down buttons.
 - **Preview and Apply** with indented, readable XML. Preview opens in a
   width-capped dialog and shows exactly what Apply would write, without writing
   it.
@@ -35,9 +38,15 @@ files.
   age, mixed and keep-forever retention policies protect the newest recovery
   version and locked backups.
 - **Validation** at three levels — syntax, basic semantics, and compatibility —
-  with clear error and warning reporting.
+  with clear error and warning reporting, plus a four-layer advanced view
+  (syntax, schema, compatibility, best practices).
 - **Import / export** single `.xml` files, with an operation log that redacts
   masked values.
+- **Settings** for backup retention, the default appdata prefix a new template
+  starts from, validation strictness, and where backups are stored (flash or
+  appdata, with a verified move of the existing history).
+- **Save state** is always visible (saved, unsaved, saving, failed, or changed
+  elsewhere), and navigating away with unsaved edits asks first.
 
 ## Installation
 
@@ -100,8 +109,11 @@ committed manifest is stale.
 | 0 | Discovery and compatibility spike | ✅ done |
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
 | 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
-| 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | ✅ implemented |
+| 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | ✅ done |
 | 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | 🚧 CA metadata ready, submission pending |
+
+All functional requirements in the PRD (§7 FR-001 … FR-018) are implemented;
+`docs/PRD.md` §10.1 maps each one to where it lives.
 
 Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
 Unraid's own pipeline, the JSON API, and CSRF against the live WebGUI token.
@@ -109,7 +121,8 @@ See [`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance criteria and the full
 test matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for
 the on-device verification record.
 
-Still **not** implemented: drag-and-drop ordering and ZIP import/export.
+Still **not** implemented: drag-and-drop ordering. Archive (ZIP) import and
+export are out of scope: a template moves as one `.xml` file.
 
 ## License
 

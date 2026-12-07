@@ -38,13 +38,43 @@ final class TemplateCatalog
     }
 
     /**
+     * Filter values the list accepts (FR-002).
+     *
+     * `attention` is the composite the dashboard already counts: anything not
+     * `ok`. `warning` is separate because a template can parse cleanly and
+     * still carry parser warnings, which is a different thing to chase.
+     */
+    public const FILTER_STATUSES = ['ok', 'attention', 'warning', 'invalid', 'empty', 'too-large', 'unreadable'];
+
+    /**
      * @param string|null $search case-insensitive substring over filename,
      *        name, repository and category
+     * @param array{status?:string,origin?:string} $filters
      * @return list<array>
      */
-    public function list(?string $search = null): array
+    public function list(?string $search = null, array $filters = []): array
     {
         $rows = $this->all();
+
+        $status = (string)($filters['status'] ?? '');
+        if ($status !== '' && in_array($status, self::FILTER_STATUSES, true)) {
+            $rows = array_values(array_filter($rows, static function (array $row) use ($status): bool {
+                return match ($status) {
+                    'attention' => $row['validationStatus'] !== 'ok',
+                    'warning'   => (int)$row['warningCount'] > 0,
+                    default     => $row['validationStatus'] === $status,
+                };
+            }));
+        }
+
+        $origin = (string)($filters['origin'] ?? '');
+        if (in_array($origin, [Config::ORIGIN_USER, Config::ORIGIN_SYSTEM], true)) {
+            $rows = array_values(array_filter(
+                $rows,
+                static fn(array $row): bool => $row['origin'] === $origin
+            ));
+        }
+
         if ($search === null || trim($search) === '') {
             return $rows;
         }

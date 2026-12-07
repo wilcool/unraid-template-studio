@@ -5,6 +5,41 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+## [2026.12.07.091721]
+### Fixed — the Actions column was clipped on the template list
+- **The right edge of the list was cut off, so the Actions buttons were only
+  half visible.** Under `table-layout: fixed` a cell's `width` is its *content*
+  width, and the cells were content-box, so the 20 px of horizontal padding was
+  added on top of every declared column width. Eight columns summed to
+  1222 px inside a 1180 px panel; the table overflowed its own scroll box and
+  the last column fell outside it. Cells are now `box-sizing: border-box`, so
+  the declared widths are the real footprint, and the widths were re-budgeted
+  to 1092 px — Actions grows from 170 px to 190 px because "Duplicate" is the
+  widest label and two of them plus the grid gap and padding need it.
+- **The list cannot silently overflow again.** `tests/suites/phase4ui.php` now
+  asserts both halves of the contract: that table cells are border-box, and
+  that the declared widths plus the select and actions columns stay within the
+  1180 px panel.
+- **The status and origin filters were still 333 px wide.** The previous round
+  gave them a content-sized width via `.ts-filter`, but those selects also
+  carry `.ts-input`, and `.ts-input` is declared later in the file with
+  `flex: 1 1 320px` and `max-width: 520px`. Both selectors are a single class,
+  so the later one won: the selects reverted to 333 px each and squeezed the
+  search box down to 273 px. The override is now scoped to
+  `.ts-toolbar .ts-filter` — two classes beat one regardless of source order —
+  and the measured result is Status 212 px, Origin 118 px, search 420 px.
+Tests: 848 assertions, 0 failures. Verified on a 7.4.1 device: the table
+measures 1180 px inside a 1180 px panel with no horizontal scroll and no
+clipped button, and all 170 on-device harness assertions pass.
+
+### Added
+- implement the last PRD requirements and withdraw ZIP export
+
+### Fixed
+- repair the editor, previews, list layout and settings hierarchy
+- **ui:** stop the list table from overflowing its panel
+- **ui:** make Compare dialog scrollable with line numbers and keep Source XML caret visible
+
 ## [2026.12.07.084757]
 ### Added
 - **settings:** let the user clear the flash state uninstall keeps
@@ -14,6 +49,156 @@ All notable changes are documented here. Versions are the build time in
 
 ### Documentation
 - **readme:** drop compatibility, testing, docs index and layout sections
+
+## [2026.12.06.214213]
+### Fixed — the editor, previews, the list and the settings page
+- **The source editor looked empty while being edited.** Unraid's theme paints
+  a focused `textarea` with the focus colour, and that rule is more specific
+  than the plugin's transparent background, so the textarea's own fill covered
+  the painted text behind it. The transparency is now re-asserted with the
+  specificity to win, and the focus ring moved to the frame.
+- **Format XML appeared to do nothing.** The formatted text was assigned to the
+  textarea's `value`, which fires no `input` event, so the painted layer kept
+  the old text — and because the textarea's glyphs are transparent, the editor
+  showed no change. Programmatic writes now go through the editor so the layer
+  and the gutter are repainted, and the message says what changed.
+- **Previews had no line numbers.** The field preview and the source preview
+  showed raw XML in a `<pre>`; a finding like "duplicate-config-name on line 7"
+  had to be counted by hand. Both now render a gutter, and a finding inside a
+  preview jumps to its line in the dialog.
+- **A copied Config entry moved to the end of the file.** The browser placed the
+  copy below its source, but the payload could only describe existing entries,
+  so the server appended it and the preview disagreed with the screen. The
+  order list now carries `new:<n>` tokens, and one token addresses each entry
+  the same payload adds.
+- **The list was visually broken.** `.ts-ellipsis` was applied directly to
+  `<td>` elements, and its `display: block` took those cells out of the table
+  box — the rows lost their top border and the Repository and Category cells
+  drifted out of their columns. The clamp now wraps the content instead. The
+  Configs column is removed by request, and the toolbar's status and origin
+  selects size to their content instead of a shared 170px track.
+- **The settings page was eight flat sections.** It is now four titled groups
+  (Validation, Templates, Backups, Plugin data) with one-line purposes, and the
+  fields inside each group state their role.
+- **"Validation strictness" and "Advanced validation" read as a duplicate.**
+  They were two sections, two stores and two save buttons with no stated
+  relationship: one picks how strict the main pass is, the other which extra
+  passes run. They are one group with one save. The profile no longer appears
+  under the template defaults.
+- **Every profile error was reported twice.** The compatibility layer called
+  `validate()` again, so a finding appeared once from the profile and once
+  restated under "Unraid Compatibility" — and with a strict profile it was
+  judged by compatibility rules. The layer now adds only the checks the profile
+  does not make.
+
+Tests: 842 assertions, 0 failures. The new ones pin the copy's position
+(`order` with `new:<n>`), the single-report rule for validation, the absence of
+a Configs column, the ellipsis never sitting on a `<td>`, and the settings
+grouping.
+
+## [2026.12.06.202955]
+### Changed — the last PRD requirements are implemented, ZIP export withdrawn
+- **ZIP export and import are withdrawn from the spec, not postponed.** A
+  template is a single `.xml` file and the plugin now says so everywhere:
+  PRD FR-013, `API_SPEC` (the `POST /export/zip` endpoint is gone),
+  `SECURITY.md` §6, `ROADMAP`, `UI_SPEC` and the README. Archive handling
+  only exists to defend against archive path traversal, so removing the
+  feature removes that whole threat surface rather than leaving a control
+  documented for code that was never written.
+- **`list` accepts `status` and `origin` filters (FR-002).** The dashboard
+  cards are now links to the list they count, and the toolbar has real
+  select fields. Both the catalog and the router validate against an enum:
+  an unknown value widens the list instead of reaching the filter, so a
+  crafted `status=…` cannot become a second behaviour to reason about.
+  Filters are preserved across pagination — page 2 used to silently widen
+  back to the whole catalog.
+- **A Config entry can be copied (FR-007).** The copy button clones the card
+  in the browser and sends it through the same `add` path "Add an entry"
+  uses, so there is one write path, not two. The copy gets a `-copy` Name
+  because two entries with the same Name make the derived ids ambiguous.
+  A saved card has no Name control (its Name is in the summary), so the copy
+  synthesises one — without it the server refused the add.
+- **The source editor has line numbers and XML highlighting (FR-009).** A
+  gutter and a painted `<pre>` sit behind an unchanged `<textarea>`, which
+  keeps the caret, selection, undo stack, form submission and screen-reader
+  behaviour; the textarea's own glyphs are transparent so the painted copy is
+  what is seen. Highlighting escapes the whole document before adding spans,
+  so template content can never inject elements. Without JavaScript the
+  textarea is still the complete editor.
+- **Validation findings carry a source line.** `DOMNode::getLineNo()` gives
+  the real position libxml recorded during the parse, exposed as
+  `TemplateDocument::lineFor()` and attached to every profile and layer
+  finding. A finding that cannot be located reports `null` rather than a
+  guessed line, and the issue list renders a button that puts the caret on
+  that line.
+- **The list shows Category and Configs again (FR-001).** The column was
+  removed earlier for layout reasons; it is back with explicit widths and the
+  table's minimum width raised, so Actions cannot be pushed off screen.
+- **Save state is visible (UX §8).** clean → dirty → saving → saved →
+  failed → conflict, rendered as a badge beside the file metadata. Unsaved
+  edits arm `beforeunload`. `REVISION_CONFLICT` is handled on its own: the
+  draft is kept, nothing is retried, and one explicit action reloads the
+  current file — a generic "save failed" invite a blind retry that would
+  overwrite somebody else's change.
+- **Config entries can be dragged to reorder.** The up/down buttons stay and
+  are the documented fallback (UI_SPEC §10 forbids drag-only ordering, and it
+  is unusable by keyboard or touch). Only saved entries are draggable: a new
+  card is appended by the server, so dragging one into the middle would show
+  an order the write cannot honour.
+
+### Added — settings the PRD asked for (FR-017)
+- **Default appdata path.** A `/mnt/...` prefix that pre-fills a new
+  template's Appdata entry. It is validated as a path (no `..`, no control
+  characters, must start `/mnt/`) and then written as text — the plugin never
+  opens, creates or probes it, so a typo costs a wrong default, never a
+  filesystem access.
+- **Backup location, as an enum.** `flash` or `appdata`, both constants. A
+  dropdown of enumerated roots cannot be turned into an arbitrary write
+  target, which is what a path field would allow (AGENTS rule 3).
+  `BackupManager` resolves its root from the setting on construction;
+  an unreadable settings file falls back to flash, the location that works
+  without the array mounted.
+- **Moving the history is copy → verify → switch → delete.** Each file is
+  copied, re-read and hash-compared before the setting changes, and the old
+  tree is removed only after the new location is persisted. A failure in any
+  earlier step leaves the previous location and every restore point intact.
+- **Validation strictness.** `compatibility` or `strict`, applied to every
+  save/apply/validate that does not carry an explicit profile. It is surfaced
+  as "Template Studio policy, not an Unraid requirement", the same wording the
+  strict profile already uses.
+- **`settings.json` joined `Config::SETTING_FILES`.** FilesystemAdapter and
+  PluginDataPurger now read that one list, so a settings file cannot be added
+  in one place and forgotten in the other — the purge would otherwise leave
+  the new file behind.
+
+### Fixed
+- **A duplicate-config finding pointed at the wrong line.** The coarse field
+  `config.name` was mapped to the first `<Config>` element, so a duplicate on
+  the *second* entry sent the user to edit the first, valid one. Findings now
+  name the entry (`config.<id>`) and a coarse `config.*` field resolves to no
+  line at all — a wrong line is worse than none. Found on device; the offline
+  fixture was single-line, where every answer is line 1.
+- **The audit whitelist existed twice and had drifted.** `settings-save` logged
+  an `appdata` key that the writer's regex allowed and the reader's separate
+  array rejected, so the plugin failed its own audit assertion on a key it had
+  just written. The whitelist is now `AuditLog::CONTEXT_KEYS`, used by both the
+  writer and `Router::activity()`, and the writer additionally refuses any key
+  not on it.
+- **The backup-move preview reported appdata as not writable.** It checked only
+  `dirname()`, and `template-studio/` does not exist before the first move, so
+  a plainly writable share was reported unwritable. The check now walks up to
+  the first existing ancestor.
+- **`PageView::render()` read the global `Factory` for three settings
+  panels.** It took injected services for everything else, which made the
+  settings panels and the starter XML they feed untestable and let a test
+  write to the real plugin directory. The filesystem adapter is now injected
+  like the rest.
+
+### Tests
+- New suites `phase4` (43 assertions) and `phase4ui` (45): filter enums,
+  entry copy through the `add` path, line numbers, settings validation, a
+  real copy/switch/purge relocation in temporary roots, and the rendered
+  markup each feature binds to. Total: **818 assertions**.
 
 ## [2026.12.06.193854]
 ### Added — explicit purge of the state uninstall keeps

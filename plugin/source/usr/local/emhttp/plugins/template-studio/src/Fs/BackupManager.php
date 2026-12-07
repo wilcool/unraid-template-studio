@@ -14,18 +14,42 @@ namespace TemplateStudio\Fs;
 
 use TemplateStudio\Config;
 use TemplateStudio\Error\TemplateStudioException;
+use TemplateStudio\Service\SettingsStore;
 
 final class BackupManager
 {
+    private readonly string $root;
     private readonly int $maxVersions;
     private readonly int $maxTotalBytes;
     private bool $settingsReadable = true;
 
+    /**
+     * The backup root the settings currently name (PRD FR-017).
+     *
+     * Read from the local settings file rather than a constant so switching
+     * the location actually moves where new versions are written. The value is
+     * an enumerated location resolved through SettingsStore::LOCATIONS — never
+     * a path from the browser. A settings file that cannot be read falls back
+     * to flash, which is the location that works without the array mounted.
+     */
+    public static function configuredRoot(?FilesystemAdapter $fs = null): string
+    {
+        try {
+            $location = (new SettingsStore($fs ?? new FilesystemAdapter()))->get()['backupLocation'];
+            return SettingsStore::backupRootFor($location);
+        } catch (\Throwable) {
+            return SettingsStore::LOCATIONS[SettingsStore::LOCATION_FLASH];
+        }
+    }
+
     public function __construct(
-        private readonly string $root = Config::PLUGIN_DIR . '/backups',
+        string $root = '',
         ?int $maxVersions = null,
         ?int $maxTotalBytes = null,
     ) {
+        // Not a promoted property: an empty argument means "whatever the
+        // settings say", which can only be resolved after construction starts.
+        $this->root = $root !== '' ? $root : self::configuredRoot();
         $this->maxVersions = max(1, $maxVersions ?? Config::BACKUP_VERSIONS_PER_TEMPLATE);
         $this->maxTotalBytes = max(1, $maxTotalBytes ?? Config::BACKUP_BYTES_TOTAL);
     }

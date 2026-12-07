@@ -159,13 +159,15 @@ docs/DEVELOPMENT.md            构建/安装/检查流程
 
 | 退出标准 | 状态 | 说明 |
 | --- | --- | --- |
-| 最小 PLG 在测试机安装/卸载干净 | ⏳ 待真机 | PLG 已生成且 XML 合法；安装行为需在 Unraid 上验证 |
-| 插件页加载且未修改核心文件 | ⏳ 待真机 | 页面只写 `/usr/local/emhttp/plugins/template-studio/`，不触碰核心 |
-| 模板目录识别 + 权限测试 | ⏳ 待真机 | 诊断页已内置 exists/readable/writable 三项检测 |
+| 最小 PLG 在测试机安装/卸载干净 | ✅ 2026-12-05 完成 | 见 `docs/DEVICE_TEST_7.4.1.md`（111 断言） |
+| 插件页加载且未修改核心文件 | ✅ 2026-12-05 完成 | 页面只写 `/usr/local/emhttp/plugins/template-studio/`，不触碰核心 |
+| 模板目录识别 + 权限测试 | ✅ 2026-12-05 完成 | 诊断页 exists/readable/writable 三项在真机返回正常 |
 | 版本 / 集成 API / PHP 能力确认 | ✅ 完成 | 见 §3、§4 |
 | XML fixture 语料库 | ✅ 完成 | 16 份（13 合成 + 3 真实） |
 
-> 依 `AGENTS.md` Completion reporting：以上"待真机"项**不声明**为已通过；仅自动化检查通过。
+> 上表已于 2026-12-06 更新：此前三项标为"⏳ 待真机"，与
+> `docs/DEVICE_TEST_7.4.1.md` 记录的 2026-12-05 真机结果矛盾，按真机记录改为已完成。
+> 仍未验证的项见该文档 §3（浏览器人工点击、CSP、Add Container 选择器、多网络 A4）。
 
 ---
 

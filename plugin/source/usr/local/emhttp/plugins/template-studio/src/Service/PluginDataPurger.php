@@ -195,7 +195,9 @@ final class PluginDataPurger
         $targets = [
             ['path' => $this->backup->root() . DIRECTORY_SEPARATOR . self::RETENTION_FILE, 'root' => $this->backup->root()],
         ];
-        foreach (ValidationSettingsStore::FILES as $name) {
+        // Config::SETTING_FILES is the single list FilesystemAdapter also
+        // checks, so a settings file can never exist that this purge misses.
+        foreach (Config::SETTING_FILES as $name) {
             $targets[] = ['path' => $this->pluginDir . DIRECTORY_SEPARATOR . $name, 'root' => $this->pluginDir];
         }
         return $targets;

@@ -303,7 +303,8 @@ TsTest::ok('the accent button reuses the native button theme variables',
     && str_contains($css, 'var(--button-background-size)'));
 TsTest::ok('the accent button applies the native uppercase treatment', str_contains($css, '.ts-btn-new') && str_contains($css, 'text-transform: uppercase'));
 TsTest::ok('the accent button does not hard-code a brand colour', !str_contains($css, 'var(--brand-red') && !str_contains($css, 'var(--brand-orange'));
-TsTest::ok('the repository cell is centred', str_contains($ui, 'ts-center') && str_contains($css, '.ts-center { text-align: center'));
+TsTest::ok('the repository cell clips instead of centring',
+    str_contains($ui, 'class="ts-mono"><div class="ts-ellipsis"') && str_contains($css, '.ts-center { text-align: center'));
 // Activity and recovery panels use a smaller page size than the main list.
 TsTest::ok('a distinct panel page size exists', str_contains($config, 'PANEL_PAGE_SIZE'));
 TsTest::ok('the activity panel uses the panel page size', str_contains($ui, "Config::PANEL_PAGE_SIZE, 'activity'"));

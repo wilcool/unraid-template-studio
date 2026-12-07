@@ -28,11 +28,11 @@ selector, multi-network templates (A4). See `docs/DEVICE_TEST_7.4.1.md`.
 | Automatic/manual backup, retention, restore, restore-after-delete | done (service + UI) |
 | Create / edit / duplicate / delete with revision checks | done (service + UI) |
 | Operation log with secret redaction | done (service + recent-activity panel) |
-| Dashboard counts, list UI, search | done (basic) |
-| Source-mode editor with validate/save, malformed-file recovery | done |
+| Dashboard counts, list UI, search, status/origin filters | done |
+| Source-mode editor with line numbers, highlighting, validate/save, malformed-file recovery | done |
 | JSON API (list/get/export/validate/backups/activity/recoverable/create/save/duplicate/delete/restore) | done |
 | XML import (file picker → create) and single-file export | done |
-| Visual builder, ZIP export, diff, batch ops | not built |
+| Visual builder, diff, batch ops | done in Phase 2/3 (see below) |
 
 Features: - Dashboard (counts, recent changes, quick actions) - List and
 search templates - Read-only listing of system templates with origin
@@ -58,8 +58,8 @@ checks. Verified on Unraid 7.4.1 (`tests/dev-harness/ts-phase2.php`).
 | Feature | Status |
 | --- | --- |
 | Basic metadata form (Name, Repository, Network, Icon, WebUI, Description) | done |
-| Path, Port, Variable and Device entries: add (queued, repeatable), remove, edit | done |
-| Field ordering (up/down, order persisted) | done |
+| Path, Port, Variable and Device entries: add (queued, repeatable), **copy**, remove, edit | done |
+| Field ordering (up/down buttons **and** drag, order persisted) | done |
 | Display, Required, Mask, Mode, Type properties | done |
 | Preview (dry run of the change set, with validation) | done (file preview, not the Unraid form) |
 | Source editor alongside the form, sharing one document | done |
@@ -87,10 +87,11 @@ Acceptance status (2026-12-05):
 
 ## Phase 3 --- Advanced workflows
 
-Status (2026-12-05): Compose import, backup comparison, batch Category/delete
+Status (2026-12-06): Compose import, backup comparison, batch Category/delete
 operations, backup retention, template-to-template comparison and configurable
 Advanced Validation are implemented. JSON template import/export is cancelled
-so Unraid XML remains the sole template format.
+so Unraid XML remains the sole template format, and archive (ZIP) import/export
+is withdrawn for the same reason — one template is one `.xml` file.
 
 | Feature | Status |
 | --- | --- |
@@ -99,17 +100,23 @@ so Unraid XML remains the sole template format.
 | JSON template import/export | cancelled (XML remains the sole template format) |
 | Template-to-template diff | done (bounded, masked values redacted) |
 | Batch delete and Category label add/replace | done (per-file outcomes, revision checks and backups) |
-| Advanced validation settings | done (four layers; Best Practices advisory or blocking) |
+| Validation settings | done (one group: strictness profile, four additional layers, Best practices advisory or blocking; layers add to the profile instead of restating it) |
 | Backup retention settings | done (count/age/mixed/forever, manual snapshots, lock and integrity checks) |
+| FR-002 status/origin filtering | done (list cards are filter links, toolbar selects, filters survive paging) |
+| FR-007 copying a Config entry | done (clone in the browser, written through the same `add` path; `new:<n>` order tokens place the copy below its source) |
+| FR-009 line numbers and highlighting | done (gutter + painted layer behind the textarea; findings link to their line) |
+| FR-017 local settings | done (appdata prefix, enumerated backup location with a verified move, validation strictness) |
+| UX §8 save state | done (clean/dirty/saving/saved/failed/conflict; conflict kept distinct) |
+| Archive (ZIP) import/export | withdrawn from scope (XML is the only format; see PRD FR-013) |
 
 Features: - Compose import - XML diff - Batch
 operations - Advanced validation profiles - Backup retention settings
 
 Acceptance: - Unsupported Compose constructs are reported, not silently
-dropped. - ZIP import rejects traversal attempts. - Batch operations
+dropped. - Batch operations
 provide per-file outcomes. - Diff identifies meaningful changes while
 redacting masked values. JSON remains out of scope; XML is the sole template
-format.
+format, exported one file at a time (no archive packaging).
 
 Compose import emits a separate XML template for each service. It does not
 model service dependencies or shared networks. The currently supported YAML
@@ -192,8 +199,9 @@ user action.
 - Unsupported Compose constructs are reported, not silently dropped.
 - Batch results identify changed, failed and skipped templates with a reason;
   stale revisions leave that template untouched.
-- Validation displays the four layers separately and distinguishes blocking
-  errors from advisory warnings.
+- Validation separates the profile's findings from the additional layers, so
+  one problem is reported once, and distinguishes blocking errors from
+  advisory warnings.
 
 ## Phase 4 --- Ecosystem
 
@@ -229,4 +237,4 @@ Path-only template - Port-only template - Variable-only template -
 Device mapping - Multiple Config entries - Unknown elements and
 attributes - Comments and namespaces - Malformed XML - Large XML -
 Duplicate filename - Concurrent modification - Disk full / permission
-denied - Backup restore - Malicious XML and ZIP fixtures
+denied - Backup restore - Malicious XML fixtures

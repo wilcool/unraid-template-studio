@@ -14,6 +14,27 @@ use TemplateStudio\Config;
 
 final class AuditLog
 {
+    /**
+     * The only context keys that may ever reach the log.
+     *
+     * One list, used by the writer (to drop anything else) and by
+     * `Router::activity()` (to re-whitelist on read). They drifted apart once:
+     * `settings-save` started logging `appdata`, the writer allowed it, and the
+     * reader's separate array rejected it — so the on-device harness failed on
+     * a key the plugin itself had written. A single constant cannot drift.
+     *
+     * Adding a key here is a deliberate act: it is a promise that the value is
+     * non-secret and bounded (see SECURITY.md §7 and AGENTS rule 12).
+     */
+    public const CONTEXT_KEYS = [
+        'origin', 'filename', 'from_filename', 'profile', 'backup', 'snapshot',
+        'revision', 'recovered', 'versions', 'mode', 'count', 'days', 'pruned',
+        'appdata', 'from', 'to', 'files', 'scope',
+    ];
+
+    /** Severity words that would read as a leak if a key were added blindly. */
+    private const FORBIDDEN_KEY = '/(^|_)(value|values|default|defaults|secret|password|passwd|token|credential|authorization|cookie|apikey|api_key)$/';
+
     public function __construct(
         private readonly string $path = Config::PLUGIN_DIR . '/logs/operations.jsonl',
         private readonly int $maxBytes = Config::MAX_LOG_BYTES,
@@ -101,8 +122,13 @@ final class AuditLog
     {
         $safe = [];
         foreach ($context as $key => $value) {
-            $name = strtolower((string)$key);
-            if (preg_match('/(^|_)(value|values|default|defaults|secret|password|passwd|token|credential|authorization|cookie|apikey|api_key)$/', $name) === 1) {
+            // Two gates, both must pass: the key has to be on the known list
+            // (so an accidental new key cannot leak a value) and must not look
+            // like a secret even if it somehow got on the list.
+            if (!in_array((string)$key, self::CONTEXT_KEYS, true)) {
+                continue;
+            }
+            if (preg_match(self::FORBIDDEN_KEY, strtolower((string)$key)) === 1) {
                 continue;
             }
             if (is_string($value)) {

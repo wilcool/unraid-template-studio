@@ -19,12 +19,13 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   a server-side re-check of the form field always failed over real HTTP (401 on
   every mutation) while CLI harnesses passed. `Csrf::provided()` reads the
   plugin's own header first, then the field (for direct/CLI calls).
-- Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`
-  and `backup-settings` (`GET` or `POST`).
+- Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`,
+  `settings`, `backup-location` and `backup-settings` (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
   `deletebackup`, `purgedeleted`, `purge-plugin-data`, `batch-delete`,
   `batch-category`, `compose-preview`, `compose-import`, `backup-create`,
-  `backup-lock`, and `backup-settings-save` (`POST` only).
+  `backup-lock`, `settings-save`, `backup-location-move`,
+  and `backup-settings-save` (`POST` only).
 - `batch-delete` and `batch-category` take an `items` JSON list of catalog
   IDs and expected revisions (maximum 50). Delete also requires
   `confirmed:"1"`; each file is backed up before deletion. Category edits take
@@ -139,23 +140,43 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   stay in step. When `name` is omitted, the copy keeps a `-copy` filename and
   re-derives its `<Name>` from that filename.
 
-Implemented: every endpoint above except ZIP export and the
-template-to-template diff variant. Advanced Validation settings remain
-planned.
+Implemented: every endpoint above. Template-to-template diff is available as
+the `template-diff` action; advanced validation settings are implemented as
+`validation-settings` / `validation-settings-save`.
 XML import is a UI flow (file picker reads locally, then `create` validates
 and writes); no separate upload endpoint exists, so no file ever lands in a
 temporary server directory.
-Not implemented: `POST /export/zip` and template-to-template diff. JSON
-template import/export is intentionally out of scope; Unraid XML remains the
-only template format.
+JSON template import/export and archive (ZIP) packaging are intentionally out
+of scope; Unraid XML remains the only template format and it moves one file at
+a time.
 
 ### Phase 3 API actions
 
 - `backup-settings` and `backup-settings-save`: local backup retention policy.
 - `backup-create` and `backup-lock`: manual snapshot and version protection.
 - `template-diff`: compare a template ID with a second safe `.xml` filename; masked Config values are redacted.
-- `advanced-validation`: return XML Syntax, Schema, Unraid Compatibility and Best Practices findings for a template ID.
-- `validation-settings` and `validation-settings-save`: get/save the four layer toggles and Best Practices `advisory` or `block` policy. Writes require CSRF; settings use a fixed local plugin config file.
+- `advanced-validation`: return XML Syntax, Schema, Unraid Compatibility and Best Practices findings for a template ID. The compatibility layer adds checks the profile does not make; it does not re-run the profile, so a finding is reported once.
+- `validation-settings` and `validation-settings-save`: get/save the four layer toggles, the Best Practices `advisory` or `block` policy **and** the strictness profile (`validationProfile`). The page presents these as one group, so one request carries all of it; `validation-settings` still reads layers and policy only, which is all that file holds. Writes require CSRF; settings use a fixed local plugin config file. The profile lives in `settings.json` and is written by the same action.
+- `settings-save`: the New-template defaults group. It writes `defaultAppdataPath` and keeps the stored profile; the profile is edited in the validation group instead of appearing in two places.
+
+### Phase 4 API actions
+
+- `list` also accepts `status` (an enum from `TemplateCatalog::FILTER_STATUSES`)
+  and `origin` (`user`/`system`). An unknown value is ignored rather than
+  passed through, and the response echoes the filters it actually applied.
+- `settings`: the local settings plus the enumerated backup locations (with
+  their real paths and whether each is writable) and the allowed profiles.
+- `settings-save`: `defaultAppdataPath` and `validationProfile`. The appdata
+  path is validated as `/mnt/...` and then only ever written as text.
+- `backup-location`: dry run (`location`) — file count, bytes, whether the
+  destination exists and is writable.
+- `backup-location-move`: `location` + `confirmed=1`. Copies and verifies every
+  backup, persists the setting, then removes the old tree. Returns
+  `{from,to,files,bytes,removed}`; a failure before the setting is persisted
+  leaves the previous location intact.
+
+Validation findings now carry `line` (an integer, or `null` when the finding
+cannot be placed), including inside each advanced-validation layer.
 
 ## 1. General
 
@@ -260,12 +281,8 @@ before the user confirms selected services.
 
 ### GET /templates/{id}/export
 
-Download a single XML file.
-
-### POST /export/zip
-
-Create a ZIP containing selected templates. Avoid including plugin
-secrets or operational logs.
+Download a single XML file. This is the only export shape: there is no
+archive or multi-template bundle endpoint.
 
 ### GET /templates/{id}/backups
 
@@ -304,7 +321,6 @@ Update validated settings.
 -   Template IDs resolve through server-side catalog entries.
 -   No endpoint accepts an unrestricted destination path.
 -   Uploads are size-limited and content-validated.
--   ZIP extraction must defend against path traversal.
 -   Responses must not expose secret values unnecessarily.
 -   Audit logs must redact sensitive values.
 
