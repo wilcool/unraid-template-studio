@@ -5,6 +5,16 @@ All notable changes are documented here. Versions are the build time in
 
 ## [Unreleased]
 
+## [2026.12.07.084757]
+### Added
+- **settings:** let the user clear the flash state uninstall keeps
+
+### Fixed
+- **ca:** keep test fixtures out of the submission scan
+
+### Documentation
+- **readme:** drop compatibility, testing, docs index and layout sections
+
 ## [2026.12.06.193854]
 ### Added — explicit purge of the state uninstall keeps
 - **Settings → Plugin data** clears what the uninstall deliberately leaves on

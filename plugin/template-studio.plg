@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.06.193854">
+<!ENTITY version    "2026.12.07.084757">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,58 +15,15 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.06.193854
-Added — explicit purge of the state uninstall keeps
-- Settings → Plugin data clears what the uninstall deliberately leaves on
-  flash. Because `Method="remove"` only removes code (rule 8: a deleted
-  template is restorable only through its backup), a reinstall brought back a
-  populated "Deleted templates" panel and "Recent activity" log with no way to
-  drop them from the UI — they looked like leftovers of a plugin the user had
-  already removed.
-- Two scopes, because they cost the user different things. `orphans` (the
-  first button) removes the backups of templates that no longer exist plus the
-  operation log and local settings; templates still in the folder keep every
-  version. `all` additionally removes the versions of existing templates,
-  which drops every restore point, so it has its own button and confirmation.
-  Neither ever touches a template file.
-- `PluginDataPurger` owns the removal: fixed target names only, symlinked
-  or out-of-root files refused, empty directories dropped with `rmdir` so a
-  reinstall starts genuinely empty. The log is deleted and not rewritten.
-  The first version kept one `purge-plugin-data` audit line so the action would
-  not erase its own trail; on hardware that single line was enough for
-  `AuditLog::tail()` to return a row, so "Recent activity" still reappeared
-  after a reinstall. A purge that leaves a trace of itself is not a purge.
-- `purge-plugin-data` API action (`POST`, `confirmed=1`, `scope`) returns
-  the removed counts plus a fresh `summary` and the remaining recovery rows.
-- `ValidationSettingsStore::FILES` exposes the fixed settings file name so
-  the purger and the store cannot drift apart.
-
-Fixed — Community Applications scan findings
-- Test fixtures no longer register as Docker apps. CA scans the repository
-  recursively and treats every `*.xml` as a submittable app, so the 16-file
-  corpus in `tests/fixtures/xml/` was reported as 10 unpullable `example/…`
-  images, 3 `template_parse_failed` (the deliberately broken `malformed`/`xxe`
-  inputs), 2 duplicate Docker apps (`airtrail-db` on `postgres:16-alpine`,
-  `plex` on `ghcr.io/binhex/arch-plex`) and 1 `not_unraid_application`
-  (`empty-template`, whose empty `Name`/`Repository` is the point of the test).
-  All fixtures are now stored as `*.xml.fixture`: byte-identical, invisible to
-  the scan, still addressed by logical name through `TsTest::fixture()` and
-  `TsTest::corpus()`. Expected scan result is now 1 plugin, 0 Docker apps.
-- Repository icon follows the CA starter layout. `ca_profile.xml` pointed
-  `&lt;Icon&gt;` at the plugin's installed PNG, which the scan flags as not matching
-  the starter layout. Added `icon.svg` at the repository root — a vector redraw
-  of the same mark, geometry measured from the shipped PNG — and pointed the
-  profile at it. `plugins/template-studio.xml` keeps the PNG, because that is
-  the image Unraid renders in the Plugins row, so both surfaces still agree.
-
+### 2026.12.07.084757
 Added
-- `community_apps` guard against stray XML. The suite now fails if any
-  `*.xml` exists outside `ca_profile.xml` and `plugins/*.xml`, and asserts the
-  fixture corpus is still present under its `.xml.fixture` names — the failure
-  mode above cannot silently return.
-- `docs/COMMUNITY_APPS.md` §1a maps each of the 14 findings to its cause and
-  records the rule (CA has no include-list) so the next XML file is added
-  deliberately.
+- settings: let the user clear the flash state uninstall keeps
+
+Fixed
+- ca: keep test fixtures out of the submission scan
+
+Documentation
+- readme: drop compatibility, testing, docs index and layout sections
 </CHANGES>
 
 <!--
