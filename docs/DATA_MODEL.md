@@ -110,3 +110,53 @@ without explicit mapping rules.
     validation profile.
 -   A model generated from XML must retain source hash and preservation
     status.
+
+## 9. Phase 4 plugin data files
+
+Phase 4 adds **no new plugin data file**. A Git import keeps nothing: the clone
+is a temporary workspace outside the plugin directory and is deleted at the end
+of the import. There is no repository configuration, no token on flash, no tree
+cache and no import-tracking record, because none of them would serve anything
+the product does.
+
+Two settings files existed before Phase 4 and still do:
+
+| File | Written by | Purpose |
+| --- | --- | --- |
+| `settings.json` | `SettingsStore` | validation profile, appdata prefix, backup location |
+| `validation-settings.json` | `ValidationSettingsStore` | the additional validation layers and the best-practice severity |
+
+Both are written atomically through the same path a template write uses, and
+both degrade to defaults with a warning when unreadable — they never cause a
+template file to be deleted or rewritten.
+
+### 9.1 A temporary workspace, which is not plugin data
+
+A Git import creates `<system temp>/template-studio-import/ts-import-<16 hex>/`
+for the length of one import:
+
+```
+ts-import-1a2b3c4d5e6f7a8b/
+    .ts-workspace      creation time; its mtime is what the sweep reads
+    .no-hooks/         empty; core.hooksPath points here
+    repo/              the shallow clone
+```
+
+It is not under `/boot`, it is not written atomically (there is nothing to
+protect), and it is not a cache: a second import clones again. Its only
+contract is that it does not outlive the import — removed by `git-import` and
+`git-discard` in a `finally`, and swept on page load once its marker is older
+than two hours.
+
+### 9.2 What is deliberately absent
+
+- No template content in any settings file. The XML file is the state.
+- No Docker or container identifiers.
+- No history of imports — the operations log already records the action without
+  values, and a second log would eventually disagree with it.
+- No manifest inside an archive. The archive is a set of `.xml` files and
+  nothing else, which is what lets the import side treat every entry as either a
+  template or a refusal.
+- No legacy repository record. A server upgraded from the withdrawn build may
+  still have `repository.json`; the plugin does not read it and "Clear plugin
+  data" deletes it.

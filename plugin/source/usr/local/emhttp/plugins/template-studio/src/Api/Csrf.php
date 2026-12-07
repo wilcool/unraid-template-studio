@@ -27,6 +27,21 @@ final class Csrf
      */
     public const HEADER = 'X-TS-CSRF';
 
+    /**
+     * Second copy of the token, as a form *field* this time.
+     *
+     * Needed by the one caller that cannot set a header: a native `<form>`
+     * submit (used for the ZIP download so the browser handles filename,
+     * progress and large bodies). The prepend compares `csrf_token` and then
+     * unsets it, so nothing is left for this class to read — and a form cannot
+     * send `X-TS-CSRF`. Sending the same token under a name the prepend does
+     * not know leaves exactly one copy behind, for our own comparison.
+     *
+     * Deliberately not named `csrf_token` in any variant the prepend matches:
+     * it checks `$_POST['csrf_token']` and `HTTP_X_CSRF_TOKEN` only.
+     */
+    public const FIELD_ALT = 'ts_csrf_token';
+
     private const VAR_INI = '/var/local/emhttp/var.ini';
 
     /** @param array<string,mixed> $post */
@@ -36,8 +51,13 @@ final class Csrf
         if (is_string($header) && $header !== '') {
             return $header;
         }
-        $token = $post[self::FIELD] ?? null;
-        return is_string($token) && $token !== '' ? $token : null;
+        foreach ([self::FIELD, self::FIELD_ALT] as $name) {
+            $token = $post[$name] ?? null;
+            if (is_string($token) && $token !== '') {
+                return $token;
+            }
+        }
+        return null;
     }
 
     /**

@@ -1,15 +1,16 @@
 # UI and Interaction Specification
 
-## 0. Implementation status (2026-12-05)
+## 0. Implementation status (2026-12-07)
 
-Single menu entry, three server-rendered views:
+Single menu entry, five server-rendered views:
 
 | View | URL | Contents |
 | --- | --- | --- |
 | Templates (dashboard + list) | `?view=list` | counts (each card also links to the filter it counts), search, content-sized status and origin filters, origin/status badges, Category column, per-row Edit/Duplicate/Download/Delete (one style, wrapping two per row inside a column sized so the panel never overflows), recent activity; the list and activity panel are paged at 20 rows with Previous/Next, and the active filters survive paging |
 | Editor (source mode) | `?view=edit&id=…` | read-only summary, save-state badge, XML editor with a line-number gutter and highlighting, Save/Format XML/Preview source XML/Advanced validation/Compare, backup list with Compare/Restore/Delete-one-version; malformed files open as raw source for repair |
 | Editor (fields mode) | same page | container fields, one collapsible card per Config entry (Type/Target/Mode/Default/Description/Display/Required/Mask), drag or move up/down, copy (placed below its source), remove, Add an entry, Preview, Apply fields |
-| New template | `?view=new` | optional `.xml` import picker (read locally, then Create), filename + starter XML whose Appdata default follows the configured prefix |
+| Add Template (chooser) | `?view=new` | five cards: Compose, `.xml`, ZIP, Git, manual. Each links to its own mode page and nothing else is rendered |
+| Add Template (mode) | `?view=new&mode=compose\|xml\|zip\|git\|manual` | one panel per mode: Compose preview, single-file editor, ZIP analyse/import, Git clone/import, or the edit page's field editor on a blank template |
 | Settings | `?view=settings` | four titled groups: Validation (strictness + additional layers + Best practices severity, one save), Templates (appdata prefix), Backups (retention policy, location and history move), Plugin data (clear with stated consequences) |
 | Diagnostics | `?view=diagnostics` | Phase 0 environment/parse diagnostics |
 
@@ -66,10 +67,8 @@ a masked Config entry.
 Not built: the read-only form approximation in §7 and CodeMirror-class
 source editing (the shipped editor has line numbers, XML highlighting and
 line-targeted findings, but no code folding, bracket matching or multi-cursor).
-Archive (ZIP) import and export are out of scope by design — XML is the only
-template format and it moves one file at a time. Sections 4+ describe the
-target design; where the implementation is narrower it is noted at the
-section.
+Sections 4+ describe the target design; where the implementation is narrower it
+is noted at the section.
 
 Two implementation notes that are easy to undo by accident:
 
@@ -101,13 +100,20 @@ extra passes run on top of it.
 
 ## 2. Navigation
 
-1.  Dashboard
-2.  Templates
-3.  Builder
-4.  Backups
-5.  Settings
+As implemented (the header renders these in this order):
 
-Builder and XML Editor should be two modes of one workspace.
+1.  Templates — list, editor, Add Template
+2.  Diagnostics — the Phase 0 environment report, kept as a link, not a workflow
+3.  Settings — validation, template defaults, backups, plugin data
+
+Export and import live where the work is, not in their own nav entry: bulk
+export is a button in the template list's batch toolbar, and every import is a
+mode of Add Template. An earlier build had a Share page and a Repository page;
+both were withdrawn because they turned two importers into two destinations a
+user had to learn.
+
+Builder and XML Editor are two modes of one workspace, reached from a template
+row rather than from the nav.
 
 ## 3. Dashboard
 
@@ -118,9 +124,9 @@ Import XML, Validate All, Backup All
 Do not show misleading health metrics; only report facts derived from
 local files.
 
-### New template: Compose import
+### Add Template: Compose import
 
-The new-template page accepts a local `.yml` or `.yaml` file and an optional
+The Compose mode accepts a local `.yml` or `.yaml` file and an optional
 filename prefix. Preview lists one generated XML template per service, with
 warnings/errors, proposed filename and XML. Users select which convertible
 services to create and confirm once. The UI never uploads a filesystem path;
@@ -305,3 +311,92 @@ Mask does not imply encryption.
 Prioritize desktop layouts used by Unraid administrators. On narrower
 viewports, stack the builder and properties panel. Do not make
 drag-and-drop the only way to reorder fields.
+
+## 11. Add Template (Phase 4)
+
+One entry point for every way a template can be created. The page is a
+**chooser** first: five cards, each an icon, a title, one sentence, and a link.
+Nothing else is on it.
+
+| Card | Mode | What it does |
+| --- | --- | --- |
+| Import Docker Compose | `?view=new&mode=compose` | One or more services from a Compose file. Unchanged from Phase 3. |
+| Import an existing template (.xml) | `?view=new&mode=xml` | A single `.xml` file, read in the browser into the editor. |
+| Import from ZIP | `?view=new&mode=zip` | Analysing an archive, then importing the chosen entries. |
+| Import from Git Repository | `?view=new&mode=git` | Clone, scan, choose, import, forget. |
+| Create Manually | `?view=new&mode=manual` | The edit page's editor, opened on a blank template. |
+
+A card is a link, not a script target, so the page navigates and degrades
+without JavaScript. Every mode page starts with a breadcrumb back to the
+chooser. A mode page shows exactly one bordered panel — a collapsible
+`<details>` there would offer to hide the only content on the page.
+
+### 11.1 Import from ZIP
+
+Choose a file, **Analyse**, then review. Analyse writes nothing: it parses and
+validates every XML entry and checks each name against the local folder.
+
+| Column | Content |
+| --- | --- |
+| (checkbox) | Pre-ticked for a new file; disabled for anything unimportable |
+| Template | `<Name>` from the template, file size beneath |
+| File | the entry's filename |
+| Status | `New` / `Already identical` / `Differs from local` / `Invalid XML` / `Duplicate name` / `Refused` / `Too large` / `Unreadable` |
+| Local | `absent`, `exists (size)`, `same content`, or `—` |
+| Decision | `Import`/`Skip` for a new file, `Skip`/`Replace` plus **Compare** for a conflict |
+
+A rejected entry keeps its reason in the Decision cell rather than vanishing: a
+file the user packed must be accounted for. **Compare** opens the same diff
+dialog the backup comparison uses, with the local file on one side and the
+incoming entry on the other.
+
+### 11.2 Import from Git Repository
+
+Four fields: Repository URL, Branch, Folder, Access token. Every field carries
+its own help line, because each one has a rule a user cannot guess — https
+only, empty means the default branch, empty means the repository root, and the
+token is used once and never stored.
+
+The token input is `type="password"`, `autocomplete="off"`, and empty on every
+render. There is no "stored token" state to display because nothing is stored:
+the value exists for the duration of one clone. It is cleared from the field
+once the clone succeeds.
+
+**Clone and scan** becomes **Discard clone** once a workspace exists, and
+**Import selected** appears only when at least one row is ticked. The list is
+the ZIP list, with `Path` in place of `Local` when the clone has no local
+counterpart — the same component, because the decision a user makes is the same.
+
+### 11.3 Create Manually
+
+The Edit page's editor, opened on a blank template. That is not a resemblance:
+it is `PageView::fieldEditor()` with `mode => 'create'`, so the fields, the
+Config cards, the add-entry skeleton and the change-set payload are the same
+code. The differences are all about identity:
+
+| | Edit | Create |
+| --- | --- | --- |
+| Filename | a heading | an input |
+| Revision | hidden field, checked on save | absent — nothing to protect |
+| Primary button | **Apply fields** / **Save** | **Create** |
+| Rest of the page | backups, compare, advanced validation | none |
+
+The field panel's own Preview/Apply row is hidden on this page by CSS
+(`#ts-new [data-mode="create"] …`), so there is one way to save rather than two
+that mean the same thing. **Preview XML** shows exactly what Create would write.
+
+## 12. Bulk export from the template list
+
+Export is a button in the existing batch toolbar, next to Add labels, Replace
+labels and Delete selected. It acts on the same selection those do, so there is
+no second selection mechanism to explain.
+
+The archive holds the selected `.xml` files and nothing else: no manifest, no
+README, no images, no JSON. That is a product decision — the archive is a
+transport for templates, not a package format — and it is what lets the import
+side treat every entry as either a template or a refusal.
+
+The download is a native `<form>` POST, not `fetch`: the browser handles the
+filename, the progress and a large body, and the archive never has to survive a
+JSON envelope. The CSRF token is sent under both field names for the reason
+described in `API_SPEC.md` §2.

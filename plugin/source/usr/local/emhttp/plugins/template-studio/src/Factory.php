@@ -79,4 +79,29 @@ final class Factory
             self::log()
         );
     }
+
+    /**
+     * The Git import service, wired to the real collaborators.
+     *
+     * Not used by `router()`: the router builds it on first use so an ordinary
+     * page view never creates a workspace or looks for the git binary. Exposed
+     * here for the diagnostics page and for callers that need to sweep expired
+     * workspaces.
+     */
+    public static function gitImport(): \TemplateStudio\Import\GitImportService
+    {
+        return new \TemplateStudio\Import\GitImportService(
+            new \TemplateStudio\Import\ImportWorkspace(\TemplateStudio\Import\ImportWorkspace::defaultRoot()),
+            new \TemplateStudio\Import\GitCli(),
+            new \TemplateStudio\Import\PathScanner(),
+            new \TemplateStudio\Import\TemplateImportPipeline(
+                self::filesystem(),
+                self::catalog(),
+                self::parser(),
+                self::validator(),
+                self::backup(),
+                self::log()
+            )
+        );
+    }
 }

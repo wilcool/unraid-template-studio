@@ -198,6 +198,13 @@
 
 .ts-search { flex: 1 1 260px; max-width: 420px; min-width: 180px; }
 
+/* The import plan's filter box is wrapped in a span so it can sit in the batch
+   toolbar. Without this the wrapper keeps its content width and the input —
+   whose own `flex: 1 1 260px` only applies to the wrapper's children — collapses
+   to the width of its text, which is nothing when it is empty. Measured: the
+   field rendered as an 84px stub beside "Select all importable". */
+.ts-import-search { flex: 1 1 260px; min-width: 180px; max-width: 420px; }
+
 .ts-input:focus,
 .ts-textarea:focus,
 .ts-input:focus-visible {
@@ -301,6 +308,11 @@
 }
 
 .ts .ts-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* The `hidden` attribute is a UA rule, and every explicit `display` on a button
+   beats it. Import buttons are hidden until a plan exists, so without this they
+   showed up as live controls that did nothing when clicked. */
+.ts .ts-btn[hidden] { display: none; }
 
 .ts .ts-btn-primary {
   border-color: #2f7fd1;
@@ -692,6 +704,100 @@
   border-bottom: 1px solid rgba(128, 128, 128, .18);
 }
 .ts-label { display: block; font-weight: 600; margin: 14px 0 3px; font-size: 13px; }
+
+/* ---------- Add Template: way-in chooser ---------- */
+
+/* Five cards, one per way a template can enter the folder.
+   auto-fit with a 240px minimum gave four in a row and orphaned the fifth on a
+   1180px panel — the page that is literally "choose one of five" rendered as
+   4 + 1. A fixed five-column track is the honest layout; below 1020px it drops
+   to three, below 720px to one, rather than squeezing a card to unreadable. */
+.ts-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 18px;
+}
+
+@media (max-width: 1020px) {
+  .ts-mode-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .ts-mode-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.ts-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .03);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color .12s ease, background .12s ease, transform .12s ease;
+}
+
+.ts-mode-card:hover,
+.ts-mode-card:focus-visible {
+  border-color: #2f7fd1;
+  background: rgba(47, 127, 209, .07);
+  text-decoration: none;
+  color: inherit;
+  outline: none;
+}
+
+.ts-mode-card:focus-visible { box-shadow: 0 0 0 2px rgba(47, 127, 209, .35); }
+
+.ts-mode-icon {
+  font-size: 22px;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.ts-mode-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.ts-mode-text {
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: .7;
+}
+
+/* Body of one mode panel. A mode page shows exactly one of these, so it is a
+   plain bordered block rather than a collapsible <details>: there is nothing to
+   collapse when the user has already chosen. */
+.ts-panel-body {
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 8px;
+  padding: 4px 16px 16px;
+  margin: 12px 0;
+  background: rgba(128, 128, 128, .025);
+}
+
+/* An input and the button that acts on it, kept on one line while there is
+   room and wrapped cleanly when there is not. */
+.ts-inline-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ts-filename { max-width: 320px; }
+
+/* On the Create page the shared field panel is one part of a larger form, so
+   its own Preview/Apply row would offer two ways to save the same thing. The
+   panel keeps every field and Config card; only that row is hidden.
+   Scoped by id because the panel is a <div> there, not a <form>: a structural
+   `> .ts-actions:last-of-type` also matched the add-entry row once the wrapper
+   changed, and hiding the wrong row is worse than hiding none. */
+#ts-fields-new .ts-history-actions { display: none; }
+#ts-fields-new [data-field-panel-actions] { display: none; }
 
 .ts-breadcrumb { margin: 0 0 8px; font-size: 12px; }
 .ts-breadcrumb .ts-link { opacity: .75; }
@@ -1374,3 +1480,137 @@
   cursor: not-allowed;
   pointer-events: none;
 }
+
+/* ---------- Share bundles (Phase 4.1) ---------- */
+
+.ts-h2 {
+  font-size: 17px;
+  margin: 0 0 6px;
+  letter-spacing: -.01em;
+}
+
+/* The export table reuses .ts-table so it inherits the border-box contract
+   (see the table-layout note above); only its column budget is its own. */
+.ts-table-bundle { min-width: 720px; table-layout: fixed; }
+.ts-col-bundle-size { width: 92px; }
+.ts-col-bundle-modified { width: 132px; }
+
+.ts-bundle-import {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.ts-bundle-import .ts-label { margin: 0; }
+
+/* Class badges. Color alone is not enough — each badge also says its class in
+   words, so a colour-blind reader and a monochrome screenshot both work. */
+.ts-bundle-class { text-transform: none; }
+
+.ts-bundle-new { border-color: rgba(47, 158, 91, .8); }
+.ts-bundle-identical { border-color: rgba(128, 128, 128, .45); opacity: .7; }
+.ts-bundle-conflict { border-color: rgba(208, 139, 31, .9); }
+.ts-bundle-invalid,
+.ts-bundle-unsafe { border-color: rgba(217, 83, 79, .9); }
+.ts-bundle-duplicate,
+.ts-bundle-oversized,
+.ts-bundle-unreadable { border-color: rgba(208, 139, 31, .9); }
+.ts-bundle-ignored { opacity: .6; }
+
+.ts-bundle-reason {
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 3px;
+  word-break: break-word;
+}
+
+/* The action selector sits in a table cell; without an explicit width the
+   native arrow overlaps the value (same problem the config-entry selects had). */
+.ts-table-bundle .ts-bundle-action {
+  width: 100%;
+  min-width: 0;
+  max-width: 130px;
+  flex: initial;
+  padding-right: 2px;
+}
+
+.ts-table-bundle td { vertical-align: top; }
+
+/* ---------- Primary repository (Phase 4.2) ---------- */
+
+/*
+ * The status line answers "what state is this link in" before the form is
+ * read: configured, permission, token, cache age. It is one row so the page
+ * does not grow a dashboard for four words.
+ *
+ * No background colour, and no fixed text colour: the plugin's first rule is
+ * that it inherits the WebGUI theme (`color: inherit`, translucent greys). A
+ * fixed `#fafbfc` here rendered light grey text (#f2f2f2 from Theme--black) on
+ * a near-white strip — measured in a browser, contrast ratio ≈ 1.1:1, i.e.
+ * invisible. The state is carried by the left border and the badge only.
+ */
+.ts-repo-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  /* Inherited translucent border, like every other panel in this stylesheet:
+     a fixed #d5d9de is nearly invisible on the black theme and glaring on the
+     white one. */
+  border: 1px solid rgba(128, 128, 128, .26);
+  border-left-width: 4px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+}
+
+.ts-repo-status-ok   { border-left-color: rgba(47, 158, 91, .9); }
+.ts-repo-status-warn { border-left-color: rgba(208, 139, 31, .95); }
+.ts-repo-status-bad  { border-left-color: rgba(217, 83, 79, .95); }
+
+.ts-repo-badge {
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgba(127, 127, 127, .14);
+}
+
+.ts-repo-identity {
+  font-family: var(--ts-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: .92em;
+  word-break: break-all;
+}
+
+/*
+ * Fixed layout with an explicit width budget, for the same reason the template
+ * list needed one: under auto layout the widest cell decides the column, and a
+ * single long repository path or overview line pushed this table 248 px past
+ * its 1180 px panel on the device.
+ *
+ * Budget (panel 1180, table padding 20×2 per cell already inside border-box):
+ *   Template 460 + Path 380 + Size 92 + State 116 = 1048, plus cell padding
+ *   → fits with room to spare, and the two long columns truncate instead of
+ *   pushing the table sideways.
+ */
+.ts-table-repo { min-width: 640px; table-layout: fixed; }
+.ts-table-repo th, .ts-table-repo td { vertical-align: top; }
+.ts-col-repo-name { width: 460px; }
+.ts-col-repo-path { width: 380px; }
+.ts-col-repo-size { width: 92px; }
+.ts-col-repo-state { width: 116px; }
+.ts-table-repo td { overflow: hidden; }
+.ts-repo-overview { font-size: .88em; }
+
+.ts-repo-state {
+  font-size: .85em;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+.ts-repo-state-ok        { color: #2e9e5b; }
+.ts-repo-state-bad       { color: #d08b1f; }
+.ts-repo-state-unchecked { color: inherit; opacity: .55; }
+
+.ts-repo-row-rejected .ts-name { opacity: .75; }

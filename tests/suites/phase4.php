@@ -293,6 +293,29 @@ TsTest::eq('the old copies are removed after the switch', 2, $purged['files']);
 TsTest::ok('the old tree is gone', !is_file($roots['flash'] . '/u-abc/one.xml'));
 TsTest::ok('the new tree survived', is_file($roots['appdata'] . '/u-abc/one.xml'));
 
+/*
+ * The default root must come from the setting, never from a constant.
+ *
+ * This is the defect the on-device harness hit: it cleaned
+ * Config::PLUGIN_DIR/backups while BackupManager was writing to appdata, so
+ * every run left four more versions in the user's real store and two
+ * assertions (=== 1, === 2) could never hold. Anything that deletes backups
+ * has to ask where they actually are.
+ *
+ * The setting above was just switched to appdata, so the resolved root must
+ * have followed it. The assertion names the enum's constant rather than a
+ * literal so it stays true if the path ever moves.
+ */
+TsTest::eq(
+    'the default backup root follows the saved location',
+    SettingsStore::LOCATIONS['appdata'],
+    BackupManager::configuredRoot($fs)
+);
+TsTest::ok(
+    'and it is not still the flash default',
+    BackupManager::configuredRoot($fs) !== \TemplateStudio\Config::PLUGIN_DIR . '/backups'
+);
+
 TsTest::section('phase4: settings files are purgeable');
 
 /*

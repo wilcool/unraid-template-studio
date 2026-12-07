@@ -173,14 +173,18 @@ $noConfirm = tries(fn() => $router->handle('POST', 'deletebackup', ['id' => $id,
 ok('deleting a backup needs confirmation', ($noConfirm['code'] ?? '') === 'INVALID_REQUEST', (string)($noConfirm['code'] ?? 'none'));
 $dropped = tries(fn() => $router->handle('POST', 'deletebackup', ['id' => $id, 'backup' => $victim, 'confirmed' => '1']));
 ok('a backup can be deleted on device', $dropped['ok'] === true, (string)($dropped['code'] ?? ''));
-ok('the backup file is gone', !is_file(Config::PLUGIN_DIR . '/backups/' . $id . '/' . $victim));
+ok('the backup file is gone', !is_file(\TemplateStudio\Fs\BackupManager::configuredRoot() . '/' . $id . '/' . $victim));
 ok('the template file survived the backup deletion', is_file($path));
 
 /* cleanup: delete through the API, then drop the backup directory */
 $rev = (string)$router->handle('GET', 'get', ['id' => $id])['template']['revision'];
 $router->handle('POST', 'delete', ['id' => $id, 'revision' => $rev, 'confirmed' => '1']);
 ok('the test template was deleted', !is_file($path));
-$bkDir = Config::PLUGIN_DIR . '/backups/' . $id;
+// The root comes from the saved backupLocation setting, not from a constant.
+// Cleaning the flash path while BackupManager writes to appdata left test
+// versions in the user's real store on every run (measured, same defect the
+// devtest harness had).
+$bkDir = \TemplateStudio\Fs\BackupManager::configuredRoot() . '/' . $id;
 foreach (glob($bkDir . '/*') ?: [] as $f) { @unlink($f); }
 @rmdir($bkDir);
 

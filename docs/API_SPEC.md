@@ -14,18 +14,23 @@ Unraid plugin pages do not guarantee a REST router, and CSRF must arrive as a
   7.4.1: `GET /Tools/TemplateStudio?format=json&action=list` answers
   `200 text/html`, 213 KB). Requests are form-encoded.
 - CSRF: the token must be sent twice — as the `csrf_token` form field Unraid's
-  `local_prepend.php` requires, and as the `X-TS-CSRF` header. The prepend
-  validates the field and then **unsets it**, together with `X-CSRF-Token`, so
-  a server-side re-check of the form field always failed over real HTTP (401 on
-  every mutation) while CLI harnesses passed. `Csrf::provided()` reads the
-  plugin's own header first, then the field (for direct/CLI calls).
+  `local_prepend.php` requires, and as a second copy the plugin can still read.
+  The prepend validates the field and then **unsets it**, together with
+  `X-CSRF-Token`, so a server-side re-check of the form field always failed over
+  real HTTP (401 on every mutation) while CLI harnesses passed. The second copy
+  is `X-TS-CSRF` for `fetch()` callers, which can set headers, and
+  `ts_csrf_token` for the archive export, which is a native `<form>` submit and
+  therefore cannot. `Csrf::provided()` reads the header first, then either
+  field (for direct/CLI calls).
 - Reads: `list`, `get`, `export`, `backups`, `activity`, `recoverable`,
   `settings`, `backup-location` and `backup-settings` (`GET` or `POST`).
 - Mutations: `create`, `save`, `duplicate`, `delete`, `restore`, `apply`,
   `deletebackup`, `purgedeleted`, `purge-plugin-data`, `batch-delete`,
   `batch-category`, `compose-preview`, `compose-import`, `backup-create`,
-  `backup-lock`, `settings-save`, `backup-location-move`,
-  and `backup-settings-save` (`POST` only).
+  `backup-lock`, `settings-save`, `backup-location-move`, `create-preview`,
+  `zip-export`, `zip-export-preview`, `zip-preview`, `zip-import`,
+  `git-clone`, `git-import`, `git-discard`, `import-compare` and
+  `backup-settings-save` (`POST` only).
 - `batch-delete` and `batch-category` take an `items` JSON list of catalog
   IDs and expected revisions (maximum 50). Delete also requires
   `confirmed:"1"`; each file is backed up before deletion. Category edits take
@@ -263,10 +268,11 @@ Validate an XML document or internal model without saving.
 Dry run of `apply`: takes `id` and `fields`, returns the XML that would be
 written plus its validation. Nothing is written and no backup is created.
 
-### POST /import/xml
+### POST /create-preview
 
-Validate uploaded/pasted XML and return a preview. A separate
-confirmation step performs the import.
+The XML that `create` would write, plus its validation. Takes `xml` and an
+optional `fields` change set, so the Create page's field panel and its source
+area describe the same document. Nothing is written.
 
 ### Compose actions
 
@@ -281,8 +287,9 @@ before the user confirms selected services.
 
 ### GET /templates/{id}/export
 
-Download a single XML file. This is the only export shape: there is no
-archive or multi-template bundle endpoint.
+Download a single XML file, byte-exact — the file on flash, never a
+reserialised model. A multi-template archive has its own `zip-export` action
+(§3), which is POST because it takes a selection with revisions.
 
 ### GET /templates/{id}/backups
 
@@ -314,6 +321,104 @@ Return non-secret plugin settings.
 
 Update validated settings.
 
+### Phase 4 actions
+
+Full requirements: `docs/PHASE4_REQUIREMENTS.md` §13. They follow the existing
+router shape: reads are `GET`, mutations are `POST` with CSRF, batches return
+per-item results, and **no action accepts a filesystem path** — a remote path
+is a value the scanner produced, and a local target is always resolved through
+the catalog.
+
+| Action | Method | Notes |
+| --- | --- | --- |
+| `zip-export` | POST | Build the archive and return it through the binary transport. |
+| `zip-export-preview` | POST | Count and size of what a selection would pack. Writes nothing. |
+| `zip-preview` | POST | Analyse a posted archive. Writes nothing. |
+| `zip-import` | POST | Import the chosen entries. |
+| `git-clone` | POST | Clone a repository into a temporary workspace and classify it. |
+| `git-import` | POST | Import the chosen entries, then delete the workspace. |
+| `git-discard` | POST | Delete a workspace without importing. |
+| `import-compare` | POST | Diff an incoming template against the local file of the same name. |
+| `create-preview` | POST | The XML `create` would write, for the Create page. Writes nothing. |
+
+The `repo-*` actions and `share-*` actions of earlier Phase 4 builds no longer
+exist. A Git repository is a way to obtain XML files once, not a configured
+resource, so there is no `repository.json`, no token on flash, no cache and no
+`repo-*` endpoint at all.
+
+### Archive transport
+
+`zip-export` returns `application/zip` with `Content-Disposition: attachment`,
+not a JSON envelope. `Endpoint` recognises it by a `zipPath` key, streams the
+file and deletes it in a `finally`, so a failed download cannot leave an archive
+on the flash drive.
+
+`zip-preview` and `zip-import` take the archive as a **base64 form field**, not
+a file upload. This is forced by measurement, not preference: the device's
+`upload_max_filesize` is 2 MiB, while `post_max_size` is 8 MiB, so a 4 MiB
+archive (≈5.7 MiB base64) fits in a field but not in an upload. The decoded size
+is checked against `ZipCodec::MAX_ARCHIVE_BYTES` before libzip sees it.
+
+```jsonc
+// zip-export (POST)  items = JSON [{id, revision}]
+//   returns the archive itself, not JSON
+
+// zip-export-preview (POST)  items = JSON [{id, revision}]
+{ "count": 3, "bytes": 5512 }
+
+// zip-preview (POST)  archive = base64
+{ "entries": [
+    { "name": "a.xml", "origin": "zip", "size": 1843,
+      "class": "new|identical|conflict|invalid|duplicate|unsafe|oversized|unreadable",
+      "reason": "", "templateName": "Alpha", "localName": "", "localSize": 0,
+      "localModified": 0, "action": "import|skip" }
+  ],
+  "summary": { "new": 1, "conflict": 1, "identical": 0, "invalid": 0, "…": 0 },
+  "rejected": [ { "name": "x.txt", "path": "docs/x.txt", "size": 120, "reason": "Not an XML file." } ],
+  "limits": { "entries": 200, "archiveBytes": 4194304, "entryBytes": 2097152, "totalBytes": 8388608 } }
+
+// zip-import (POST)  archive = base64, decisions = JSON [{name, action}]
+{ "results": [ { "name": "a.xml", "ok": true, "action": "import",
+                 "filename": "a.xml", "revision": "…", "backup": null } ],
+  "summary": { "imported": 1, "replaced": 0, "skipped": 1 } }
+```
+
+`action` is `import` (New only), `replace` (Conflict only) or `skip`. A decision
+naming an entry that is not in the re-read archive is `INVALID_REQUEST`; an
+action the entry's class does not permit is refused per item with
+`IMPORT_ACTION_NOT_ALLOWED`, never downgraded. Entry bytes are never echoed back
+in any response.
+
+### Git transport
+
+```jsonc
+// git-clone (POST)  url, branch?, path?, token?
+{ "workspace": "ts-import-1a2b3c4d5e6f7a8b",
+  "repository": { "url": "https://gitea.example.org/team/templates.git", "branch": "" },
+  "entries": [ … same shape as zip-preview entries, origin "git" … ],
+  "summary": { "new": 4, "conflict": 1, "…": 0 },
+  "skipped": "2 not .xml, 1 too deep",
+  "counts": { "scanned": 11, "candidates": 5, "maxDepth": 3 } }
+
+// git-import (POST)  workspace, path?, decisions = JSON [{name, action}]
+//   same response shape as zip-import; the workspace is deleted in a finally
+
+// git-discard (POST)  workspace
+{ "removed": true }
+
+// import-compare (POST)  name, and either archive=<base64> or workspace=…
+{ "filename": "a.xml", "lines": [ { "type": "added|removed|same", "text": "…" } ],
+  "added": 2, "removed": 1, "truncated": false, "redacted": false }
+```
+
+`workspace` is an opaque id validated against the exact shape
+`ts-import-<16 hex>` and resolved under one fixed root, so a request cannot name
+a directory of its choosing. The clone is kept between `git-clone` and
+`git-import` because the user has not chosen anything yet — and deleted by both
+`git-import` and `git-discard`, plus a sweep that removes workspaces whose
+marker is older than the TTL. `GitUrlPolicy` accepts `https` only and refuses
+userinfo, a query string, a non-443 port and any `ext::` transport.
+
 ## 4. Security requirements
 
 -   Every state-changing request requires CSRF validation.
@@ -338,6 +443,45 @@ Update validated settings.
 -   `RESTORE_FAILED`
 -   `IMPORT_UNSUPPORTED`
 -   `INTERNAL_ERROR`
+
+Phase 4 adds:
+
+-   `AUTH_FAILED` — the token was rejected. Configuration is kept; writes are
+    disabled.
+-   `AUTH_REQUIRED` — the repository needs a credential that is not configured.
+-   `REPOSITORY_UNAVAILABLE` — 404 on the repository: deleted, private, or
+    invisible to this token. The message names all three possibilities.
+-   `BRANCH_NOT_FOUND` — the tree endpoint answered 404, so the branch or tag
+    does not exist. Deliberately distinct from `REPOSITORY_UNAVAILABLE`: the
+    repository answered fine one call earlier, and conflating them sends the user
+    looking for a permission problem they do not have. Measured on 7.4.1, where a
+    `master` repository scanned at `main` reported "may be private".
+-   `RATE_LIMITED` — quota exhausted. `details.reset` is the epoch second the
+    limit lifts; where a stale snapshot exists the scan succeeds anyway and
+    reports `source: "stale"` instead of an error.
+-   `RESPONSE_TOO_LARGE` — an upstream body exceeded the 2 MiB cap mid-stream.
+-   `NETWORK_UNAVAILABLE` — the host could not be reached, or answered 5xx.
+    Mapped to HTTP 502: the plugin worked, the upstream did not.
+-   `CONFLICT` — the remote moved under a write (Phase 4.4).
+-   `REMOTE_CHANGED` — the remote file moved between the diff and the write.
+-   `REMOTE_WRITE_FORBIDDEN` — write permission was not verified.
+-   `ARCHIVE_TOO_LARGE`, `ARCHIVE_TOO_MANY_ENTRIES`, `ARCHIVE_ENTRY_UNSAFE`,
+    `ARCHIVE_DUPLICATE_NAME`
+-   `IMPORT_ACTION_NOT_ALLOWED` — the requested action does not match the
+    entry's class (e.g. `import` on a conflict). Reported per item; the other
+    entries in the same batch still proceed.
+
+Implemented so far: `ARCHIVE_TOO_LARGE`, `ARCHIVE_TOO_MANY_ENTRIES`,
+`ARCHIVE_DUPLICATE_NAME`, `IMPORT_ACTION_NOT_ALLOWED` (Phase 4.1) and
+`AUTH_FAILED`, `BRANCH_NOT_FOUND`, `REPOSITORY_UNAVAILABLE`, `RATE_LIMITED`,
+`RESPONSE_TOO_LARGE`, `NETWORK_UNAVAILABLE` (Phase 4.2). `URL_NOT_ALLOWED` is
+not emitted: a refused URL is `INVALID_REQUEST` with a `details.reason` of
+`url-scheme`, `url-userinfo`, `url-private`, `url-resolve`, `url-port`,
+`url-query`, `url-length` or `url-host`, which is more specific than one code
+and needs no second mapping table in the UI.
+
+The rest belong to the write path and the update checker and are not emitted
+yet.
 
 ## 6. Concurrency
 

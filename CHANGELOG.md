@@ -4,6 +4,303 @@ All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
 ## [Unreleased]
+### Fixed — four defects found on a 7.4.1 device, after the structural tests passed
+- **The Add Template chooser was 4+1, not 5.** The grid used `auto-fit`; at the
+  panel's 1180 px the fifth card wrapped onto a second row. Five explicit
+  columns now, with breakpoints at 1020 px (three across) and 720 px (one).
+- **A button marked `hidden` was still visible.** `.ts .ts-btn{display:inline-flex}`
+  out-specified the `[hidden]` UA rule, so "Import selected" and "Discard clone"
+  showed before there was anything to import.
+- **The import plan's filter box was unusable.** It rendered as an 84 px stub
+  beside "Select all importable", because the input's `flex: 1 1 260px` applied
+  to an unsized wrapper rather than to the input; it carried no visible hint,
+  and its `aria-label` was assigned twice so the shorter text silently won. The
+  wrapper is now sized, the field has a placeholder, the label is assigned once,
+  and the filter matches the filename explicitly instead of re-reading the row
+  identity.
+- **`zip-export-preview` left a ZIP behind on every call.** It built a complete
+  archive to report its size and discarded the path, so the temp directory grew
+  by one archive per preview — measured, three 2204-byte files from one
+  acceptance run. The archive is now deleted in a `finally`.
+
+Each one is pinned by an assertion: the first two in the browser probes and in
+`tests/suites/phase4ui.php`, the third in the live browser run and in
+`phase4ui`, the fourth in `phase4import` and in `ts-import-http.sh` — with the
+streamed export and the dry run asserted in **separate** windows, because one
+window is what hid the cause.
+
+### Fixed — the offline suite failed about one run in eight
+
+Not a product defect, and not in the plugin: `TsTest::tempDir()` named its
+directories `<pid>-<counter>`, PIDs are reused, and a run could therefore inherit
+the files of an earlier run that had crashed before cleanup. On Windows it
+surfaced as `create my-alpha.xml` failing with "already exists" in a suite that
+had just created an empty directory. 385 such directories had accumulated.
+
+Directories now carry a random suffix and are cleared if they exist; cleanup
+retries after `chmod` because git writes loose objects read-only and `unlink()`
+refuses them on Windows (the `phase4git` directory survived every run because of
+this); and a sweep removes directories whose pid is no longer alive. Measured
+after the fix: 12 consecutive full runs, 0 failures, 0 leftover directories.
+
+
+## [2026.12.07.171658]
+### Changed — Phase 4 rebuilt as template import and export
+- **The Share page and the Repository page are gone.** Both were destinations a
+  user had to learn for what are really two importers. Bulk export is now a
+  button in the template list's batch toolbar, next to Delete selected; every
+  import is a mode of Add Template. The nav is Templates / Diagnostics /
+  Settings again.
+- **Add Template asks how first.** `?view=new` is a chooser of five cards —
+  Docker Compose, an existing `.xml`, a ZIP archive, a Git repository, or manual
+  creation — and each one links to a page showing only that. Previously one page
+  stacked a Compose picker, an `.xml` picker, a filename box and a raw XML
+  textarea, so the actual choice was invisible.
+- **One import pipeline for ZIP and Git.** Validation, duplicate-name detection,
+  conflict classification and the atomic write are one implementation
+  (`Import/TemplateImportPipeline`), so "a name that exists is never overwritten
+  silently" and "a replace keeps a backup" cannot drift between sources. Compose
+  keeps its own fan-out: it generates templates rather than carrying files.
+- **Create Manually is the editor's own form.** The same field panel, Config
+  cards and source area as the Edit page, from the same builder and the same
+  change-set payload. Only the identity differs: a filename input instead of a
+  heading, no revision, and Create instead of Apply fields.
+
+### Added — ZIP
+- **Import from ZIP** in Add Template: choose, analyse, review, import. Every
+  XML entry is validated and compared with the local folder before anything is
+  written; non-XML entries and unsafe names are reported rather than dropped.
+- **Bulk export** from the template list: select, Export ZIP, one archive of the
+  selected `.xml` files. No manifest, no README, no images, no JSON — the
+  archive is a transport for templates, not a package format.
+- Archive safety unchanged from the previous bundle codec and now exercised by
+  the import suite: basename reduction (Zip Slip is impossible by construction),
+  absolute/backslash/`..` refusal, symlink detection, 200 entries, 2 MiB per
+  entry, 8 MiB unpacked, 4 MiB archive, 200:1 bomb ratio, declared sizes
+  verified against bytes actually read.
+
+### Added — Git
+- **Import from Git Repository**: an https clone URL, an optional branch, an
+  optional folder and an optional read-only token. Clone, scan up to three
+  folder levels, choose, import, forget.
+- **`git` is invoked as a subprocess with an argv array** — no shell. Only
+  https reaches it; userinfo, a query string, a non-443 port, `ext::` and a
+  leading dash are refused before argv. The environment is allowlisted rather
+  than inherited, `core.hooksPath` points at an empty directory, submodules are
+  not recursed, and `protocol.allow=never` refuses an `insteadOf` rewrite into
+  `ext::sh`.
+- **The token is never stored.** It rides in the child's environment through a
+  one-shot `credential.helper`: not in the URL, not in argv, not in
+  `.git/config`, not in a log line, and scrubbed from git's stderr.
+- **The clone is temporary and cannot outlive its import.** One `0700`
+  workspace under the system temp dir, an opaque validated id, removal in a
+  `finally` by both import and discard, and a two-hour TTL sweep on page load
+  for a process that died before either.
+
+### Removed
+- The `Share` page, the `Repository` page and their nav entries.
+- `repo-get`, `repo-save`, `repo-test`, `repo-scan`, `repo-file`,
+  `share-export`, `share-import-preview` and `share-import`.
+- The GitHub REST client, the tree cache, the 10-minute refresh window, the
+  quota arithmetic and `repository.json` — there is no stored credential left to
+  protect. A server upgraded from the previous build keeps that file until
+  "Clear plugin data" removes it.
+- Primary-repository management, update checks, upload, sync and any remote
+  write.
+
+### Tests
+- New suite `tests/suites/phase4import.php` (206 assertions): hostile archives
+  built byte by byte, path scanning depth 0–3, URL policy, workspace traversal
+  and TTL sweep, every import class, byte-exact round trip, replace-with-backup,
+  and a real local `git clone` proving shallow depth, no hook execution and no
+  credential in `.git/config`.
+- The withdrawn `phase4share` and `phase4repo` suites and their six device
+  harnesses are removed; the archive and import assertions they carried now live
+  in `phase4import`.
+
+
+## [2026.12.07.183000]
+### Added — Phase 4.2 repository foundation (M1)
+- **A primary GitHub repository can be configured, probed and listed.** One
+  repository, one branch, an optional template folder. The configuration lives
+  in `repository.json`; with no such file the plugin makes no outbound request
+  at all, which is the rule the phase is built around rather than a switch.
+- **One tree request lists the whole repository.** `GET /git/trees/{branch}?recursive=1`
+  accepts a branch name directly, so a scan is one request instead of the
+  resolve-branch → resolve-commit → fetch-tree chain. Files are filtered by
+  depth (0–3), extension, entry type and size; every rejection is reported with
+  its reason instead of being silently dropped.
+- **Recognition is two-stage.** A candidate costs nothing to list; confirming a
+  file is a template costs one blob request. The page spends at most
+  `VERIFY_BUDGET` (8) of those per visit, so a 500-file repository degrades
+  instead of exhausting the quota in one page view. Verdicts are cached by blob
+  sha, so an unchanged file is never re-read.
+- **A 10-minute cache with an ETag.** A cache hit costs zero requests; an
+  expired one costs one conditional request and a `304` costs no quota. There
+  is no background refresh and no timer anywhere.
+- **Rate limiting keeps the list.** A `403` with `X-RateLimit-Remaining: 0`
+  serves the stale snapshot with GitHub's reset time instead of an error, and
+  blob shas stay usable for the download step.
+- **Permission is probed, never inferred.** Only `permissions.push === true`
+  reports `write`; anonymous access is `read` and can never be `write`; a
+  rejected token keeps the configuration, disables writing and says so.
+- **Outbound requests go through one policy.** `https` only, no userinfo, no
+  query string on a user-typed address, ≤ 2048 characters, every resolved
+  address checked against an explicit private-range list, and up to three
+  redirects re-validated on every hop. The address is pinned with
+  `CURLOPT_RESOLVE` so the check and the connection cannot disagree.
+- **The token is never rendered, logged or echoed.** The page shows `hasToken`
+  and the last four characters; `repository.json` joins
+  `Config::SETTING_FILES`, so clearing plugin data also clears the credential.
+- Measured on 7.4.1 while building this: api.github.com answers `403 Request
+  forbidden by administrative rules` without a `User-Agent`, TLS verification
+  works with the shipped CA bundle, a `304` needs no token refresh, and
+  `FILTER_FLAG_NO_PRIV_RANGE` allows `100.64.0.0/10` and multicast — which is
+  why the refused ranges are listed explicitly.
+- **The repository status strip was invisible on the dark theme.** It set
+  `background: #fafbfc` while inheriting the theme's `#f2f2f2` text: contrast
+  ratio ≈ 1.1:1, so the line rendered as pale grey on near-white. Measured with
+  `getComputedStyle` in a browser, and visible only in a screenshot — every
+  server-side assertion passed. The strip now uses the same translucent grey as
+  the rest of the stylesheet, and the state colours reuse its palette
+  (`#2e9e5b` / `#d08b1f`) instead of a second set. This is the file's own first
+  rule ("colours are neutral and use currentColor / translucent greys"), which
+  the new block had broken.
+- **BBCode in a template's `<Overview>` showed as literal brackets.** Community
+  Applications descriptions use it and the native UIs render it, so
+  `[b]Agent-Zero[/b]` appeared beside the name and read as a fault in this
+  plugin. Markup is now stripped to plain text through an allowlist of known
+  tags — a generic pattern also ate ordinary bracketed words
+  (`[brackets]` lost its brackets) — and stripped *before* clipping, so a
+  truncated summary is not cut inside a tag.
+- **The verify budget was a fixed 8, so 132 candidates took 17 visits.** The
+  budget now follows the quota the scan reported: everything the hour can hold,
+  minus a 5-request reserve (verification must never consume the one request
+  needed to notice the repository changed; 20 was a third of the anonymous
+  budget and left seven affordable reads unused), capped at 60 so one page does not become a
+  sixty-request operation. There is a floor the formula cannot hide — anonymous
+  access is 60 requests an hour against 132 candidates — so the page now states
+  how many files are unchecked, what one costs and what would raise the limit.
+  An unexplained count of "not checked" rows reads as a bug; with the reason it
+  reads as the quota it is.
+- **"Clear plugin data" now clears the repository cache.** The snapshot is
+  disposable by design, but a button that says "everything this plugin keeps"
+  should not leave a copy of someone else's repository listing behind — and its
+  file names are key hashes a purger cannot recompute, so the directory is
+  walked with every entry still going through the same containment check as any
+  other target. `repository.json` was already on `Config::SETTING_FILES`, so the
+  credential went with it.
+- **The repository table was 248 px wider than its panel.** Measured in a
+  browser on the device: with auto layout the widest cell decided the Template
+  column, one long `<Overview>` line made it 913 px, and the table ran 248 px
+  past the 1180 px panel. Same defect and same fix as the template list in the
+  previous phase — fixed layout, an explicit width for all four columns
+  (460/380/92/116), and the column class on both the head and the body so the
+  declared widths actually bind.
+- **An omitted branch means the repository's default, not `main`.** Measured
+  on 7.4.1: the linked repository's default branch is `master`, the store
+  defaulted the branch to `main`, and every scan answered `404` — reported as
+  "the repository may not exist, may be private, or the token may not have
+  access", none of which was true. Three changes, each with a test: the branch
+  field is stored empty rather than guessed, the first scan asks the API for the
+  default and saves the answer so later scans cost one request, and a tree `404`
+  now reports `BRANCH_NOT_FOUND` naming the branch while a repository `404`
+  keeps its own meaning.
+- **A LAN address is refused when it is saved, not when it is first used.**
+  Measured on 7.4.1: `https://192.168.2.1/tpl` passed the save path (its syntax
+  is valid), the page said "Saved", and the first scan then refused it. The rule
+  is "internal addresses are refused with no override", and refusing later reads
+  as an override to whoever just saved it. The save path now rejects a private
+  IP literal without resolving anything, so a save still works with the network
+  down; hostnames are resolved immediately before each request, where the check
+  can actually prevent a connection.
+- 231 new offline assertions (`tests/suites/phase4repo.php`), run against a
+  scripted transport so "zero requests" is an assertion rather than a claim.
+
+## [2026.12.07.115146]
+### Fixed — the export form could not authenticate (second attempt, correct)
+- **The first attempt was wrong and is reverted.** It made the guard accept
+  "the prepend must already have verified this", detected with
+  `function_exists('csrf_terminate')`. That proves the prepend was *loaded*,
+  not that it *ran*: the CLI harness loads it and never checks, so a token-less
+  POST was waved through — 7 on-device assertions that had passed went red.
+  A guard must never be satisfied by an inference about another component.
+- **The fix now hands our own comparison a token it can actually read.**
+  The export form sends the token twice: `csrf_token` for the prepend, which
+  consumes it, and `ts_csrf_token` for us, which the prepend does not know.
+  Verification stays strict and local; nothing is inferred.
+- Export delivery is unchanged (native form, so the browser owns filename,
+  progress and large bodies). The `fetch()` path still uses `X-TS-CSRF`.
+
+## [2026.12.07.114500]
+### Fixed — ZIP export failed with 401 UNAUTHORIZED
+- **Exporting a bundle always answered `401 Invalid or missing CSRF token`,
+  while every other button worked.** Unraid's `local_prepend.php` compares
+  `csrf_token` on every POST and then `unset()`s it, so the plugin's own second
+  comparison had nothing left to read. Every `fetch()` call sends the token a
+  second time in `X-TS-CSRF`, but export is a native `<form>` submit — a form
+  cannot set a request header, so the header was absent and the check failed
+  by construction. Measured on a 7.4.1 device: field only → 401, field plus
+  header → passes and returns the archive.
+- The second comparison now also accepts the prepend's verdict. That verdict
+  is not an assumption: the prepend terminates the request with 403 for any
+  POST whose token is missing or wrong, so a request that reaches the plugin
+  has already been compared. Detection uses `function_exists('csrf_terminate')`
+  (the prepend's own function) so it fails closed if Unraid ever renames it.
+  Header-bearing requests still go through the plugin's own comparison, which
+  keeps CLI and header-less JSON callers honest.
+- No change to how export is delivered: still a native form so the browser
+  handles filename, progress and large archives itself.
+
+## [2026.12.07.113259]
+### Added — Phase 4.1: share bundles (ZIP export and import)
+- **A bundle is a plain ZIP of XML files.** No manifest, no README, no images,
+  no checksum file, no directory nesting. Everything a manifest would say is
+  already in the XML (`<Name>`, and the validator's verdict), so a sidecar
+  would be a second source of truth. A fourth nav item, **Share**, exports a
+  selection and imports an archive.
+- **Import is a two-step plan, not a blind extract.** Analyse classifies each
+  entry as New / Identical / Conflict / Invalid / Duplicate name / not XML, and
+  shows the local file it would collide with. Then Import applies per-entry
+  decisions. Only New defaults to importing; an overwrite is never a default.
+- **Zip Slip is removed by construction, not filtered.** An entry's destination
+  is its **basename**; the directories inside the archive are never
+  concatenated into a path, so no encoding of `..` or absolute path can produce
+  a write outside the template root. A basename collision across directories is
+  an error for both entries, not a silent winner.
+- **Every limit is enforced against real bytes, never the directory's claim.**
+  4 MiB archive, 200 entries, 2 MiB per entry, 8 MiB unpacked, 200:1
+  compression ratio. The read loop counts what it actually gets and aborts, so
+  a lying central directory cannot stream an unbounded amount into memory.
+  The 4 MiB figure comes from the device's `upload_max_filesize` of 2 MiB: the
+  archive travels base64-encoded in a form field (~5.7 MiB on the wire), which
+  fits inside `post_max_size` (8 MiB) where a file upload would not.
+- **Imports are byte-exact.** No reserialisation: export then import yields an
+  identical file, and the write's verify callback compares SHA-256 rather than
+  re-parsing, because parsing would not prove the bytes matched.
+- **Replace backs up first**, using the same `BackupManager` path deletion and
+  save use, so the replaced version stays restorable from the existing Backups
+  UI. `import` on a conflict and `replace` on a new entry are both refused
+  rather than downgraded to the nearest legal action.
+
+Two bugs found by the suite during implementation, both fixed:
+
+- A Conflict entry carried no bytes: they were attached only in the New branch,
+  so `replace` failed at write time with "the entry could not be read". A
+  conflict is importable as Replace, so it needs the incoming bytes too.
+- Classification used the class field as its own failure signal, but
+  `recognise()` only *demotes* to Invalid and leaves the class alone on success
+  — every valid template was rejected while still holding the initial Invalid
+  value. The reason string is the signal.
+
+Also: symlink detection now reads the Unix mode through
+`getExternalAttributesIndex()`. `statIndex()` does not expose `external_attr` on
+this libzip build, and a check that silently reads nothing is worse than none.
+The test constructs such an archive byte by byte, because PHP's `ZipArchive`
+cannot produce one (`setExternalAttributesIndex()` is accepted but does not
+survive `close()` here — measured).
+
+Tests: 975 assertions (125 new). Verified on a 7.4.1 device below.
 
 ## [2026.12.07.091721]
 ### Fixed — the Actions column was clipped on the template list

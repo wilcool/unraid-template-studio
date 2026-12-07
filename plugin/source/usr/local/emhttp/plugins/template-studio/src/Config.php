@@ -84,11 +84,37 @@ final class Config
      * by PluginDataPurger when clearing them, so a new settings file cannot be
      * added in one place and forgotten in the other. Never derived from a
      * browser value: these are literals matched by exact string.
+     *
+     * There is no repository configuration file any more: a Git import clones
+     * into a temporary workspace and keeps no state, so there is no credential
+     * on flash to protect or to purge.
      */
     public const SETTING_FILES = [
         'validation-settings.json',
         'settings.json',
     ];
+
+    /**
+     * Legacy name kept so a stored `repository.json` from an earlier build is
+     * still removable by the purge path.
+     *
+     * Phase 4 originally persisted a GitHub token here. That feature was
+     * withdrawn, and a file the plugin no longer reads must not be left behind
+     * holding a credential the user cannot see or delete from the UI.
+     */
+    public const LEGACY_SETTING_FILES = [
+        'repository.json',
+    ];
+
+    /**
+     * Legacy plugin-data subdirectory that held disposable repository snapshots.
+     *
+     * Nothing writes here any more — a Git import clones into a system temp
+     * workspace and keeps no snapshot — but a server that ran an earlier build
+     * still has the directory, and "clear plugin data" must remove it or it
+     * lingers with a listing of someone's repository inside.
+     */
+    public const CACHE_DIR = 'cache';
 }
 
 /*

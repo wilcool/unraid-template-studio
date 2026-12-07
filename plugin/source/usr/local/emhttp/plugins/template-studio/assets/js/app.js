@@ -402,7 +402,16 @@
     window.location.reload();
   });
 
-  function request(action, params, onSuccess) {
+  /**
+   * @param {string}   action
+   * @param {object}   params
+   * @param {function} onSuccess  Called with the response's `data` object.
+   * @param {function} [onError]  Optional. Called after the failure has been
+   *   reported, for callers that must undo a local state change (re-enabling a
+   *   button, clearing a spinner). Every existing caller passes two arguments,
+   *   so this stays backward compatible.
+   */
+  function request(action, params, onSuccess, onError) {
     var body = new URLSearchParams();    body.set('action', action);
     if (csrf) {
       body.set('csrf_token', csrf);
@@ -447,6 +456,7 @@
         var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
+        if (onError) { onError(error); }
         // A conflict is not a generic failure: the file changed under this
         // editor, so the draft must not be retried blindly. Enter the conflict
         // state (which keeps beforeunload armed) and offer a reload.
@@ -857,6 +867,124 @@
       dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
     });
+  }
+
+  /**
+   * The change set for the Create page's field panel.
+   *
+   * The panel is the Edit page's editor, so it is described by the same
+   * payload shape: only fields the user actually changed are sent, and a new
+   * Config card is addressed by position within `add`. Reusing `fieldsPayload`
+   * would not work here because it reads `#ts-fields` and the create panel has
+   * its own id — the logic is shared, the element is not.
+   */
+  function createFieldsPayload(form) {
+    var panel = form.querySelector('[data-mode="create"]');
+    if (!panel) {
+      return null;
+    }
+    var payload = { container: {}, attributes: [], order: [], remove: [], add: [] };
+    var byConfig = {};
+
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-container]'), function (input) {
+      var original = input.getAttribute('data-original');
+      if (original === null || input.value !== original) {
+        payload.container[input.getAttribute('data-container')] = input.value;
+      }
+    });
+
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-config]'), function (input) {
+      var original = input.getAttribute('data-original');
+      if (original !== null && input.value === original) {
+        return;
+      }
+      var id = input.getAttribute('data-config');
+      if (!byConfig[id]) {
+        byConfig[id] = { id: id, attributes: {} };
+        payload.attributes.push(byConfig[id]);
+      }
+      byConfig[id].attributes[input.getAttribute('data-attribute')] = input.value;
+    });
+
+    var addIndex = 0;
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-config-entry], [data-new-entry]'), function (card) {
+      if (card.hasAttribute('data-removed-entry')) {
+        return;
+      }
+      if (card.hasAttribute('data-new-entry')) {
+        payload.order.push('new:' + addIndex);
+        addIndex++;
+        return;
+      }
+      payload.order.push(card.getAttribute('data-config-entry'));
+    });
+
+    Array.prototype.forEach.call(panel.querySelectorAll('[data-removed-entry]'), function (entry) {
+      payload.remove.push(entry.getAttribute('data-config-entry'));
+    });
+
+    payload.add = newEntries(panel);
+    var changed = payload.order.length > 0
+      || Object.keys(payload.container).length > 0
+      || payload.attributes.length > 0
+      || payload.remove.length > 0
+      || payload.add.length > 0;
+    return changed ? payload : null;
+  }
+
+  /** Preview the XML Create would write. Nothing is written. */
+  function previewCreate(button) {
+    var form = document.getElementById('ts-new');
+    var dlg = document.getElementById('ts-preview-dialog');
+    if (!form) {
+      return;
+    }
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the preview dialog.', 'error');
+      return;
+    }
+    var panel = form.querySelector('[data-mode="create"]');
+    if (panel && !newEntriesValid(panel)) {
+      return;
+    }
+
+    var params = { xml: form.elements.xml.value };
+    var changes = createFieldsPayload(form);
+    if (changes) {
+      params.fields = JSON.stringify(changes);
+    }
+
+    button.disabled = true;
+    setFlash('Building a preview…');
+    request('create-preview', params, function (data) {
+      var status = dlg.querySelector('[data-preview-status]');
+      status.className = 'ts-dialog-body ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
+      status.textContent = data.valid
+        ? 'Valid — Create would write this.'
+        : 'Not valid — Create would be refused.';
+
+      var issues = dlg.querySelector('[data-preview-issues]');
+      issues.textContent = '';
+      var list = (data.errors || []).concat(data.warnings || []);
+      list.forEach(function (issue) {
+        var item = document.createElement('li');
+        item.textContent = (issue.code || 'issue') + ': ' + (issue.message || '');
+        issues.appendChild(item);
+      });
+      issues.hidden = list.length === 0;
+
+      paintNumberedLines(
+        dlg.querySelector('[data-preview-xml]'),
+        dlg.querySelector('[data-preview-gutter]'),
+        data.xml || ''
+      );
+      // There is nothing to "apply" — the document does not exist yet — so the
+      // apply button is not offered at all on this path.
+      dlg.querySelector('[data-preview-apply]').disabled = true;
+      dlg.showModal();
+      setFlash('Preview ready. Nothing was written.', 'ok');
+      button.disabled = false;
+    }, function () { button.disabled = false; });
   }
 
   function showBackupDiff(button) {
@@ -1926,12 +2054,25 @@
       if (typeof form.reportValidity === 'function' && !form.reportValidity()) {
         return;
       }
-      request('create', {
+      var fieldPanel = form.querySelector('[data-mode="create"]');
+      if (fieldPanel && !newEntriesValid(fieldPanel)) {
+        return;
+      }
+      var params = {
         filename: form.elements.filename.value,
         xml: form.elements.xml.value
-      }, function (data) {
+      };
+      var changes = createFieldsPayload(form);
+      if (changes) {
+        params.fields = JSON.stringify(changes);
+      }
+      request('create', params, function (data) {
         go('?view=edit&id=' + encodeURIComponent(data.id));
       });
+      return;
+    }
+    if (action === 'create-preview') {
+      previewCreate(button);
       return;
     }
     if (action === 'duplicate') {
@@ -2084,5 +2225,592 @@
         });
       });
     }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * Template import and export (Phase 4)
+   *
+   * Four flows share this section because they share one model:
+   *
+   *   batch-export  — POST the list selection, receive a ZIP stream
+   *   zip-analyse   — read the chosen ZIP, POST it base64, render an import plan
+   *   zip-import    — POST the same archive plus per-entry decisions
+   *   git-clone     — POST url/branch/token, receive the same plan shape
+   *   git-import    — POST the workspace id plus decisions; the server deletes
+   *                   the clone in a finally
+   *   git-cancel    — POST the workspace id and delete the clone
+   *
+   * The archive is re-sent on import rather than staged on the server. A staged
+   * copy would need a TTL, a sweeper and a cleanup path for abandoned uploads,
+   * all to save one transfer on a LAN. A clone cannot work that way — it is
+   * already on disk — which is why the two flows differ in where the bytes come
+   * from and agree on everything after that.
+   * ------------------------------------------------------------------ */
+
+  var importPlan = null;  // last analyse/clone result
+  var importKind = '';    // 'zip' | 'git'
+  var importB64 = '';     // the archive the zip decisions refer to
+  var importWorkspace = ''; // the clone the git decisions refer to
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined) { node.textContent = text; }
+    return node;
+  }
+
+  /** Attribute-selector escaping, so a filename with quotes cannot break a lookup. */
+  function cssEscape(value) {
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  function formatBytes(bytes) {
+    var size = Number(bytes) || 0;
+    if (size >= 1048576) { return (size / 1048576).toFixed(1).replace(/\.0$/, '') + ' MiB'; }
+    if (size >= 1024) { return Math.round(size / 1024) + ' KiB'; }
+    return size + ' B';
+  }
+
+  /* ---------- batch export from the template list ---------- */
+
+  function exportSelection(button) {
+    var items = selectedBatchItems();
+    if (items.length === 0) {
+      setFlash('Select at least one template to export.', 'error');
+      return;
+    }
+    var payload = items.map(function (item) {
+      return { id: item.id, revision: item.revision };
+    });
+
+    setFlash('Building the archive…', 'ok');
+    button.disabled = true;
+
+    // A native form submit, not fetch: the browser handles the download, the
+    // filename and a large body, and the ZIP never has to survive a JSON
+    // envelope. The token goes in the alternative field name because Unraid's
+    // prepend consumes csrf_token and unsets it before the plugin runs.
+    var form = document.createElement('form');
+    form.method = 'POST';
+    form.action = api + '?action=zip-export';
+    form.style.display = 'none';
+    [
+      ['items', JSON.stringify(payload)],
+      ['csrf_token', csrf],
+      ['ts_csrf_token', csrf]
+    ].forEach(function (pair) {
+      var field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = pair[0];
+      field.value = pair[1];
+      form.appendChild(field);
+    });
+    document.body.appendChild(form);
+    form.submit();
+    window.setTimeout(function () {
+      form.remove();
+      button.disabled = false;
+      setFlash('Archive sent to your browser.', 'ok');
+    }, 1500);
+  }
+
+  /* ---------- import plan rendering (shared by ZIP and Git) ---------- */
+
+  var CLASS_LABEL = {
+    new: 'New',
+    identical: 'Already identical',
+    conflict: 'Differs from local',
+    invalid: 'Invalid XML',
+    duplicate: 'Duplicate name',
+    unsafe: 'Refused',
+    oversized: 'Too large',
+    unreadable: 'Unreadable'
+  };
+
+  /** Entries that can be written at all. */
+  function importable(entry) {
+    return entry.class === 'new' || entry.class === 'conflict';
+  }
+
+  function planHost() {
+    return root.querySelector('[data-import-plan="' + importKind + '"]');
+  }
+
+  function renderImportPlan(plan) {
+    var host = planHost();
+    if (!host) { return; }
+    host.replaceChildren();
+
+    var entries = (plan && plan.entries) || [];
+    var summary = (plan && plan.summary) || {};
+    var counts = [];
+    ['new', 'conflict', 'identical', 'invalid', 'duplicate', 'unsafe', 'oversized', 'unreadable'].forEach(function (key) {
+      if (summary[key]) { counts.push(summary[key] + ' ' + CLASS_LABEL[key].toLowerCase()); }
+    });
+
+    var headline = el('p', 'ts-note',
+      entries.length + ' template(s) found' + (counts.length ? ' — ' + counts.join(', ') : '') + '.');
+    host.appendChild(headline);
+
+    if (plan && plan.skipped) {
+      host.appendChild(el('p', 'ts-muted', 'Ignored in the repository: ' + plan.skipped + '.'));
+    }
+    if (plan && plan.rejected && plan.rejected.length) {
+      var rejected = el('div', 'ts-note ts-note-warn');
+      rejected.appendChild(el('div', '', plan.rejected.length + ' file(s) in the archive were not templates:'));
+      plan.rejected.forEach(function (item) {
+        rejected.appendChild(el('div', 'ts-muted', (item.path || item.name) + ' — ' + item.reason));
+      });
+      host.appendChild(rejected);
+    }
+
+    if (entries.length === 0) {
+      host.appendChild(el('p', 'ts-empty', 'Nothing in this source could be imported.'));
+      refreshImportButtons();
+      return;
+    }
+
+    var toolbar = el('div', 'ts-batch-toolbar');
+    var selectAll = el('label', 'ts-batch-select-all');
+    var selectAllBox = document.createElement('input');
+    selectAllBox.type = 'checkbox';
+    selectAllBox.setAttribute('data-import-select-all', '');
+    selectAll.appendChild(selectAllBox);
+    selectAll.appendChild(document.createTextNode(' Select all importable'));
+    toolbar.appendChild(selectAll);
+
+    var searchWrap = el('span', 'ts-inline-row ts-import-search');
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'ts-input ts-search';
+    search.setAttribute('data-import-search', '');
+    // One label, not two. The previous version set aria-label twice and the
+    // second write silently replaced the first, so the description a screen
+    // reader read was the shorter one for no stated reason. A placeholder is
+    // set as well because this box has no visible <label>: without it the field
+    // renders as an empty rectangle next to the checkboxes and a sighted user
+    // has to guess what it filters.
+    search.setAttribute('aria-label', 'Filter templates by name or file');
+    search.setAttribute('placeholder', 'Filter by name or file');
+    searchWrap.appendChild(search);
+    toolbar.appendChild(searchWrap);
+    host.appendChild(toolbar);
+
+    var scroll = el('div', 'ts-table-scroll');
+    var table = el('table', 'ts-table ts-import-table');
+    var thead = document.createElement('thead');
+    var headRow = document.createElement('tr');
+    ['', 'Template', 'File', 'Status', 'Local', 'Decision'].forEach(function (label) {
+      var th = document.createElement('th');
+      th.textContent = label;
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    host.appendChild(scroll);
+
+    entries.forEach(function (entry) {
+      var tr = el('tr', 'ts-import-row');
+      tr.setAttribute('data-import-row', entry.name);
+      tr.setAttribute('data-import-name', (entry.templateName || entry.name || '').toLowerCase());
+      // The filename is its own attribute. It used to be reused as the row's
+      // identity in `data-import-row`, which meant the filter searched the
+      // template <Name> and the raw filename only if the row identity happened
+      // to be a string — so an entry whose templateName was empty could not be
+      // found by the file the user actually picked.
+      tr.setAttribute('data-import-file', (entry.name || '').toLowerCase());
+
+      var selectCell = el('td', 'ts-select-col');
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.setAttribute('data-import-item', entry.name);
+      box.setAttribute('aria-label', 'Import ' + (entry.templateName || entry.name));
+      if (importable(entry)) {
+        box.checked = entry.class === 'new';
+      } else {
+        box.disabled = true;
+      }
+      selectCell.appendChild(box);
+      tr.appendChild(selectCell);
+
+      var nameCell = el('td');
+      var nameNode = el('div', 'ts-name ts-ellipsis', entry.templateName || entry.name);
+      nameNode.title = entry.templateName || entry.name;
+      nameCell.appendChild(nameNode);
+      if (entry.origin) {
+        nameCell.appendChild(el('div', 'ts-muted', entry.size ? formatBytes(entry.size) : ''));
+      }
+      tr.appendChild(nameCell);
+
+      tr.appendChild(el('td', 'ts-mono', entry.name));
+
+      var statusCell = el('td');
+      statusCell.appendChild(el('span', 'ts-badge ts-import-class ts-import-' + entry.class, CLASS_LABEL[entry.class] || entry.class));
+      tr.appendChild(statusCell);
+
+      var localCell = el('td', 'ts-muted');
+      if (entry.class === 'conflict') {
+        localCell.textContent = 'exists' + (entry.localSize ? ' (' + formatBytes(entry.localSize) + ')' : '');
+        if (entry.localName && entry.localName !== entry.templateName) {
+          localCell.title = 'Local template is named "' + entry.localName + '"';
+        }
+      } else if (entry.class === 'identical') {
+        localCell.textContent = 'same content';
+      } else if (entry.class === 'new') {
+        localCell.textContent = 'absent';
+      } else {
+        localCell.textContent = '—';
+      }
+      tr.appendChild(localCell);
+
+      var decisionCell = el('td');
+      if (importable(entry)) {
+        var select = document.createElement('select');
+        select.className = 'ts-input ts-import-decision';
+        select.setAttribute('data-import-decision', entry.name);
+        var options = entry.class === 'conflict'
+          ? [['skip', 'Skip'], ['replace', 'Replace']]
+          : [['import', 'Import'], ['skip', 'Skip']];
+        options.forEach(function (option) {
+          var node = document.createElement('option');
+          node.value = option[0];
+          node.textContent = option[1];
+          if (option[0] === entry.action) { node.selected = true; }
+          select.appendChild(node);
+        });
+        decisionCell.appendChild(select);
+
+        // Compare is the answer to "which one differs?", and it is the reason
+        // the archive is kept in the browser: the local file is fetched from
+        // the same export endpoint the Download button uses.
+        if (entry.class === 'conflict') {
+          var compare = el('button', 'ts-btn ts-btn-icon', 'Compare');
+          compare.type = 'button';
+          compare.setAttribute('data-import-compare', entry.name);
+          decisionCell.appendChild(compare);
+        }
+      } else {
+        decisionCell.appendChild(el('span', 'ts-muted', entry.reason || ''));
+      }
+      tr.appendChild(decisionCell);
+
+      if (entry.class === 'conflict' || entry.class === 'invalid') {
+        tr.title = entry.reason || '';
+      }
+      tbody.appendChild(tr);
+    });
+
+    host.appendChild(el('div', 'ts-batch-results', ''));
+    host.lastChild.setAttribute('data-import-results', '');
+    refreshImportButtons();
+  }
+
+  /** Show or hide the Import button, and keep Select-all honest. */
+  function refreshImportButtons() {
+    var button = root.querySelector('[data-action="' + importKind + '-import"]');
+    var boxes = Array.prototype.slice.call(root.querySelectorAll('[data-import-item]'));
+    var selected = boxes.filter(function (box) { return box.checked && !box.disabled; });
+    if (button) {
+      button.hidden = selected.length === 0;
+      button.textContent = selected.length === 0
+        ? 'Import selected'
+        : 'Import ' + selected.length + ' selected';
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('[data-import-select-all]'), function (all) {
+      var enabled = boxes.filter(function (box) { return !box.disabled; });
+      all.checked = enabled.length > 0 && selected.length === enabled.length;
+      all.indeterminate = selected.length > 0 && selected.length < enabled.length;
+    });
+  }
+
+  /**
+   * Decisions for every importable row.
+   *
+   * A row the user did not tick becomes "skip" rather than being omitted: the
+   * server refuses an import whose decisions do not cover the entry, which is
+   * what keeps "nothing happens to a file I did not choose" true even if the
+   * checkbox state and the select disagree.
+   */
+  function importDecisions() {
+    var out = [];
+    Array.prototype.forEach.call(root.querySelectorAll('[data-import-row]'), function (row) {
+      var box = row.querySelector('[data-import-item]');
+      var select = row.querySelector('[data-import-decision]');
+      if (!box || box.disabled) { return; }
+      out.push({
+        name: row.getAttribute('data-import-row'),
+        action: box.checked ? (select ? select.value : 'import') : 'skip'
+      });
+    });
+    return out;
+  }
+
+  function renderImportResults(data) {
+    var host = root.querySelector('[data-import-results]');
+    if (!host) { return; }
+    host.replaceChildren();
+    var summary = (data && data.summary) || {};
+    host.appendChild(el('p', 'ts-note ts-note-ok',
+      'Imported ' + (summary.imported || 0) +
+      ', replaced ' + (summary.replaced || 0) +
+      ', skipped ' + (summary.skipped || 0) + '.'));
+
+    (data.results || []).forEach(function (result) {
+      var row = root.querySelector('[data-import-row="' + cssEscape(result.name) + '"]');
+      if (row) {
+        var cell = row.querySelector('td:last-child');
+        if (cell) {
+          cell.replaceChildren(el('span', result.ok ? 'ts-batch-result-ok' : 'ts-batch-result-error',
+            result.ok ? (result.action + 'ed') : (result.message || result.code || 'failed')));
+        }
+      }
+    });
+  }
+
+  function readImportFile(inputId) {
+    var input = document.getElementById(inputId);
+    var file = input && input.files && input.files[0];
+    return file || null;
+  }
+
+  function fileToBase64(file, onDone, onError) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var result = String(reader.result || '');
+      var comma = result.indexOf(',');
+      onDone(comma >= 0 ? result.slice(comma + 1) : '');
+    };
+    reader.onerror = function () { onError(); };
+    reader.readAsDataURL(file);
+  }
+
+  /* ---------- ZIP import ---------- */
+
+  function analyseZip(button) {
+    importKind = 'zip';
+    var file = readImportFile('ts-zip-file');
+    if (!file) {
+      setFlash('Choose a ZIP archive first.', 'error');
+      return;
+    }
+    button.disabled = true;
+    setFlash('Reading the archive…', 'ok');
+    fileToBase64(file, function (b64) {
+      importB64 = b64;
+      request('zip-preview', { archive: b64 }, function (data) {
+        importPlan = data;
+        renderImportPlan(data);
+        setFlash('Archive analysed. Review the entries below.', 'ok');
+        button.disabled = false;
+      }, function () { button.disabled = false; });
+    }, function () {
+      button.disabled = false;
+      setFlash('Could not read the selected file.', 'error');
+    });
+  }
+
+  function importZip(button) {
+    if (!importPlan || !importB64) {
+      setFlash('Analyse an archive first.', 'error');
+      return;
+    }
+    var decisions = importDecisions();
+    var chosen = decisions.filter(function (d) { return d.action !== 'skip'; });
+    if (chosen.length === 0) {
+      setFlash('Select at least one template to import.', 'error');
+      return;
+    }
+    button.disabled = true;
+    setFlash('Importing ' + chosen.length + ' template(s)…', 'ok');
+    request('zip-import', { archive: importB64, decisions: JSON.stringify(decisions) }, function (data) {
+      renderImportResults(data);
+      setFlash('Import finished.', 'ok');
+      button.disabled = false;
+      refreshImportButtons();
+    }, function () { button.disabled = false; });
+  }
+
+  /* ---------- Git import ---------- */
+
+  function gitParams() {
+    var url = document.getElementById('ts-git-url');
+    var branch = document.getElementById('ts-git-branch');
+    var path = document.getElementById('ts-git-path');
+    var token = document.getElementById('ts-git-token');
+    return {
+      url: url ? url.value.trim() : '',
+      branch: branch ? branch.value.trim() : '',
+      path: path ? path.value.trim() : '',
+      token: token ? token.value : ''
+    };
+  }
+
+  function cloneRepository(button) {
+    importKind = 'git';
+    var params = gitParams();
+    if (!params.url) {
+      setFlash('Enter the repository URL first.', 'error');
+      return;
+    }
+    button.disabled = true;
+    setFlash('Cloning the repository… this can take a moment.', 'ok');
+    request('git-clone', params, function (data) {
+      importPlan = data;
+      importWorkspace = data.workspace || '';
+      renderImportPlan(data);
+      var cancel = root.querySelector('[data-action="git-cancel"]');
+      if (cancel) { cancel.hidden = false; }
+      // The token is not needed once the clone exists, and leaving it in the
+      // DOM keeps a credential in the page for no reason.
+      var tokenField = document.getElementById('ts-git-token');
+      if (tokenField) { tokenField.value = ''; }
+      setFlash('Clone finished. Review the templates below.', 'ok');
+      button.disabled = false;
+    }, function () { button.disabled = false; });
+  }
+
+  function importGit(button) {
+    if (!importWorkspace) {
+      setFlash('Clone a repository first.', 'error');
+      return;
+    }
+    var decisions = importDecisions();
+    var chosen = decisions.filter(function (d) { return d.action !== 'skip'; });
+    if (chosen.length === 0) {
+      setFlash('Select at least one template to import.', 'error');
+      return;
+    }
+    var params = gitParams();
+    button.disabled = true;
+    setFlash('Importing ' + chosen.length + ' template(s)…', 'ok');
+    request('git-import', {
+      workspace: importWorkspace,
+      path: params.path,
+      decisions: JSON.stringify(decisions)
+    }, function (data) {
+      renderImportResults(data);
+      importWorkspace = '';
+      var cancel = root.querySelector('[data-action="git-cancel"]');
+      if (cancel) { cancel.hidden = true; }
+      setFlash('Import finished. The cloned repository has been removed.', 'ok');
+      button.disabled = false;
+      refreshImportButtons();
+    }, function () { button.disabled = false; });
+  }
+
+  function cancelClone(button) {
+    if (!importWorkspace) {
+      return;
+    }
+    button.disabled = true;
+    request('git-discard', { workspace: importWorkspace }, function () {
+      importWorkspace = '';
+      importPlan = null;
+      var host = planHost();
+      if (host) { host.replaceChildren(); }
+      button.hidden = true;
+      button.disabled = false;
+      var importButton = root.querySelector('[data-action="git-import"]');
+      if (importButton) { importButton.hidden = true; }
+      setFlash('The cloned repository was removed.', 'ok');
+    }, function () { button.disabled = false; });
+  }
+
+  /* ---------- conflict compare ---------- */
+
+  /**
+   * Compare an incoming template with the local file of the same name.
+   *
+   * The diff is computed on the server, by the same TemplateDiff the backup
+   * comparison uses. Doing it here would mean shipping both documents into the
+   * browser and writing a second line-diff — a second implementation whose
+   * output would not match the one the editor shows.
+   */
+  function compareImport(button) {
+    var name = button.getAttribute('data-import-compare') || '';
+    var dlg = document.getElementById('ts-diff-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the comparison dialog.', 'error');
+      return;
+    }
+
+    var params = { name: name };
+    if (importKind === 'zip') {
+      params.archive = importB64;
+    } else {
+      params.workspace = importWorkspace;
+      var pathField = document.getElementById('ts-git-path');
+      params.path = pathField ? pathField.value.trim() : '';
+    }
+
+    setFlash('Comparing with the local file…', 'ok');
+    request('import-compare', params, function (data) {
+      var title = dlg.querySelector('[data-diff-title]');
+      if (title) { title.textContent = 'Compare: ' + (data.filename || name); }
+      renderDiff(dlg, data);
+      dlg.showModal();
+      setFlash('Comparison ready. Choose Replace or Skip in the list.', 'ok');
+    });
+  }
+
+  /* ---------- wiring ---------- */
+
+  root.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-action]');
+    if (!button) { return; }
+    var action = button.getAttribute('data-action');
+
+    if (action === 'batch-export') { exportSelection(button); return; }
+    if (action === 'zip-analyse') { analyseZip(button); return; }
+    if (action === 'zip-import') { importZip(button); return; }
+    if (action === 'git-clone') { cloneRepository(button); return; }
+    if (action === 'git-import') { importGit(button); return; }
+    if (action === 'git-cancel') { cancelClone(button); return; }
+
+    var compare = event.target.closest('[data-import-compare]');
+    if (compare) {
+      compareImport(compare);
+      return;
+    }
+  });
+
+  root.addEventListener('change', function (event) {
+    var target = event.target;
+    if (target.hasAttribute && target.hasAttribute('data-import-select-all')) {
+      var checked = target.checked;
+      Array.prototype.forEach.call(root.querySelectorAll('[data-import-item]'), function (box) {
+        if (!box.disabled) { box.checked = checked; }
+      });
+      refreshImportButtons();
+      return;
+    }
+    if (target.hasAttribute && target.hasAttribute('data-import-item')) {
+      refreshImportButtons();
+      return;
+    }
+    if (target.hasAttribute && target.hasAttribute('data-import-decision')) {
+      refreshImportButtons();
+    }
+  });
+
+  // Filtering hides rows rather than rebuilding the plan: the decisions live in
+  // the DOM, and a rebuild would lose them.
+  root.addEventListener('input', function (event) {
+    var target = event.target;
+    if (!target.hasAttribute || !target.hasAttribute('data-import-search')) {
+      return;
+    }
+    var needle = target.value.trim().toLowerCase();
+    Array.prototype.forEach.call(root.querySelectorAll('[data-import-row]'), function (row) {
+      // Search the template name and the filename, not one or the other: a user
+      // filtering an archive types whichever of the two they remember.
+      var haystack = (row.getAttribute('data-import-name') || '') + ' '
+        + (row.getAttribute('data-import-file') || '') + ' '
+        + (row.getAttribute('data-import-row') || '').toLowerCase();
+      row.hidden = needle !== '' && haystack.indexOf(needle) === -1;
+    });
   });
 })();

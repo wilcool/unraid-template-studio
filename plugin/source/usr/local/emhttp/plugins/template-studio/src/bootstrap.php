@@ -28,6 +28,16 @@ require_once __DIR__ . '/Service/ValidationSettingsStore.php';
 require_once __DIR__ . '/Service/PluginDataPurger.php';
 require_once __DIR__ . '/Service/TemplateWriter.php';
 require_once __DIR__ . '/Service/ComposeImporter.php';
+// Import layer (Phase 4): one pipeline every source feeds into. Order matters —
+// the codec and the workspace have no dependencies, the pipeline depends on both
+// plus the domain classes above, and the Git service depends on the pipeline.
+require_once __DIR__ . '/Import/ZipCodec.php';
+require_once __DIR__ . '/Import/PathScanner.php';
+require_once __DIR__ . '/Import/ImportWorkspace.php';
+require_once __DIR__ . '/Import/GitUrlPolicy.php';
+require_once __DIR__ . '/Import/GitCli.php';
+require_once __DIR__ . '/Import/TemplateImportPipeline.php';
+require_once __DIR__ . '/Import/GitImportService.php';
 require_once __DIR__ . '/Api/Csrf.php';
 require_once __DIR__ . '/Api/JsonResponse.php';
 require_once __DIR__ . '/Api/Router.php';

@@ -71,10 +71,20 @@ ok('user dir is writable', is_writable(Config::USER_DIR));
 echo "\n=== 1. baseline of existing user templates ===\n";
 
 // Repeatable: remove anything a previous run of this harness left behind.
+//
+// The backup root is NOT Config::PLUGIN_DIR/backups: BackupManager resolves it
+// from the saved backupLocation setting, and this device has it set to
+// "appdata". Cleaning only the default path meant every run of this harness
+// wrote four more versions into the user's real backup store and never removed
+// them — measured: the counts grew 17 -> 21 per run while the default directory
+// stayed empty, and two assertions (=== 1, === 2) could never hold.
+// Resolving the configured root is what makes the harness idempotent.
+$backupRoot = \TemplateStudio\Fs\BackupManager::configuredRoot();
+echo 'backup root: ' . $backupRoot . "\n";
 foreach (glob(Config::USER_DIR . '/ts-selftest-*.xml') ?: [] as $f) {
     @unlink($f);
 }
-foreach (glob(Config::PLUGIN_DIR . '/backups/*', GLOB_ONLYDIR) ?: [] as $dir) {
+foreach (glob($backupRoot . '/*', GLOB_ONLYDIR) ?: [] as $dir) {
     $left = glob($dir . '/*') ?: [];
     $ours = false;
     foreach ($left as $f) {
@@ -293,7 +303,7 @@ ok('no leftover ts-selftest template', array_filter($after, fn($f) => str_starts
 
 /* ---------------------------------------------------------------- cleanup */
 echo "\n=== 14. cleanup ===\n";
-$bkDir = Config::PLUGIN_DIR . '/backups/' . $id;
+$bkDir = $backupRoot . '/' . $id;
 if (is_dir($bkDir)) {
     foreach (glob($bkDir . '/*') ?: [] as $f) { @unlink($f); }
     @rmdir($bkDir);

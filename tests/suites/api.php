@@ -32,6 +32,49 @@ TsTest::eq('token read from form field', 'tok', Csrf::provided(['csrf_token' => 
 TsTest::eq('header-style token is not accepted', null, Csrf::provided(['X-Csrf-Token' => 'tok']));
 TsTest::eq('token read from $var', 'fromvar', Csrf::expected(['csrf_token' => 'fromvar']));
 
+// The export regression, and the wrong fix that looked right.
+//
+// A native <form> submit cannot send X-TS-CSRF, and the prepend unsets
+// `csrf_token`, so export was 401 by construction. The first attempt made the
+// check accept "the prepend must have verified this", detected via
+// function_exists('csrf_terminate'). That is only proof the prepend was
+// *loaded*: under CLI it is loaded and never runs, so a token-less POST was
+// waved through (measured: the on-device harness went from 7 passes to 7
+// failures). The fix must give our own comparison something to read.
+TsTest::eq(
+    'the form can send a token the prepend does not consume',
+    'tok-alt',
+    Csrf::provided(['ts_csrf_token' => 'tok-alt'])
+);
+TsTest::ok('the names differ, or the prepend would eat this one', Csrf::FIELD !== Csrf::FIELD_ALT);
+TsTest::ok(
+    'a bare field still wins when both are present',
+    Csrf::provided(['csrf_token' => 'first', 'ts_csrf_token' => 'second']) === 'first'
+);
+
+$endpointSource = (string)file_get_contents(
+    'plugin/source/usr/local/emhttp/plugins/template-studio/src/Api/Endpoint.php'
+);
+TsTest::ok(
+    'guardMutation verifies a token this class could actually read',
+    str_contains($endpointSource, 'Csrf::verify(Csrf::provided($_POST), Csrf::expected('),
+    'the guard must not infer that someone else already checked'
+);
+TsTest::ok(
+    'the guard does not trust "the prepend ran" as a reason to skip',
+    !str_contains($endpointSource, 'prependEnforced'),
+    'loaded is not the same as executed; CLI loads it and never checks'
+);
+
+$appJs = (string)file_get_contents(
+    'plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js'
+);
+TsTest::ok(
+    'the export form sends the token twice, under both names',
+    str_contains($appJs, "['csrf_token', csrf]")
+    && str_contains($appJs, "['ts_csrf_token', csrf]")
+);
+
 TsTest::section('api: envelope and status');
 
 $okEnvelope = JsonResponse::ok(['a' => 1], 'req1');
@@ -387,10 +430,19 @@ TsTest::ok('missing CSRF token is explained', str_contains($noCsrf, 'No CSRF tok
 $diagnostics = PageView::render(['view' => 'diagnostics'], 'csrf-test', $catalog, $backup);
 TsTest::ok('diagnostics view still renders', str_contains($diagnostics, 'Phase 0 Status'));
 
-$newPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup);
-TsTest::ok('new view has a filename field', str_contains($newPage, 'name="filename"'));
-TsTest::ok('new view ships a valid starter XML', str_contains($newPage, 'my-container.xml') && str_contains($newPage, 'data-action="create"'));
-TsTest::ok('new view offers an .xml import picker', str_contains($newPage, 'id="ts-import"') && str_contains($newPage, 'type="file"'));
+// `view=new` is now a chooser; the filename field, the starter XML and the
+// .xml picker live in the modes it links to. Both halves are asserted, so the
+// page cannot silently lose a way in.
+$chooserPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup);
+TsTest::ok('the Add Template page is a chooser', str_contains($chooserPage, 'ts-mode-grid'));
+TsTest::ok('the chooser offers every way in', substr_count($chooserPage, 'class="ts-mode-card"') === 5);
+
+$newPage = PageView::render(['view' => 'new', 'mode' => 'manual'], 'csrf-test', $catalog, $backup);
+TsTest::ok('manual creation has a filename field', str_contains($newPage, 'name="filename"'));
+TsTest::ok('manual creation ships a valid starter XML', str_contains($newPage, 'my-container.xml') && str_contains($newPage, 'data-action="create"'));
+
+$xmlPage = PageView::render(['view' => 'new', 'mode' => 'xml'], 'csrf-test', $catalog, $backup);
+TsTest::ok('the xml import offers a picker', str_contains($xmlPage, 'id="ts-import"') && str_contains($xmlPage, 'type="file"'));
 
 $createdFromStarter = $router->handle('POST', 'create', ['filename' => 'starter.xml', 'xml' => PageView::STARTER_XML]);
 TsTest::eq('starter XML passes the compatibility profile', 'my-container', $router->handle('GET', 'get', ['id' => $createdFromStarter['id']])['model']['container']['name']);
@@ -827,9 +879,9 @@ TsTest::ok('an unknown notice renders nothing', !str_contains($unknownNotice, '<
 // Every link must be absolute, or Unraid's link guard opens a new window.
 TsTest::ok('the edit page emits only absolute internal links', !preg_match('/href="\?/', $editFieldsPage));
 TsTest::ok('internal links carry the page path', str_contains($editFieldsPage, 'href="/Tools/TemplateStudio?view=list"'));
-$newPage = PageView::render(['view' => 'new'], 'csrf-test', $catalog, $backup, $log);
-TsTest::ok('new template page offers Compose preview and selected creation', str_contains($newPage, 'id="ts-compose-file"')
-    && str_contains($newPage, 'data-action="compose-preview"') && str_contains($newPage, 'data-compose-results'));
+$composePage = PageView::render(['view' => 'new', 'mode' => 'compose'], 'csrf-test', $catalog, $backup, $log);
+TsTest::ok('the compose panel offers preview and selected creation', str_contains($composePage, 'id="ts-compose-file"')
+    && str_contains($composePage, 'data-action="compose-preview"') && str_contains($composePage, 'data-compose-results'));
 $composeScript = (string)file_get_contents(__DIR__ . '/../../plugin/source/usr/local/emhttp/plugins/template-studio/assets/js/app.js');
 TsTest::ok('Compose preview renders service data as text', str_contains($composeScript, 'previewComposeImport')
     && str_contains($composeScript, 'summary.appendChild(document.createTextNode')

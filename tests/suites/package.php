@@ -278,8 +278,11 @@ TsTest::ok('the New button uses a native-styled class', str_contains($ui, 'ts-bt
 // separately in the dev harness ts-phase2.php, which renders the editor.)
 TsTest::ok('the editor offers a Format XML action', str_contains($ui, 'data-action="format-xml"'));
 TsTest::ok('Compare is a native select, not a datalist', str_contains($ui, '<select class="ts-input ts-compare-select"') && !str_contains($ui, '<datalist id='));
-// The new page nests Import Compose / Import .xml / Source XML in collapsible panels.
-TsTest::ok('the new page groups imports and Source XML into panels', str_contains($ui, 'class="ts-panel"') && str_contains($css, '.ts-panel'));
+// The Add Template page is a chooser of five cards; each mode then renders one
+// bordered panel. A mode page shows exactly one thing, so a collapsible
+// <details> there would offer to hide the only content on the page.
+TsTest::ok('the Add Template page is a card chooser', str_contains($ui, 'class="ts-mode-grid"') && str_contains($css, '.ts-mode-grid'));
+TsTest::ok('a mode page renders one panel', str_contains($ui, 'class="ts-panel-body"') && str_contains($css, '.ts-panel-body'));
 // Recovery (deleted templates) is paginated like the list and activity.
 TsTest::ok('the recovery panel paginates', str_contains($ui, "'recovery'"));
 // Batch delete confirmation lists names instead of joining them into one string.
