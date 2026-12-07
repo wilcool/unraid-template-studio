@@ -16,6 +16,27 @@
 
 <CHANGES>
 ### 2026.12.07.203000
+Changed — the release notes are generated, not curated
+`CHANGELOG.md` no longer carries a `## [Unreleased]` staging section. A release
+is now one automated commit on `develop` that stamps `plugin/VERSION` with the
+Shanghai build time and prepends a `## [YYYY.MM.DD.HHMMSS]` section built
+from the pending Conventional Commits, then rebuilds the `.plg`. The PR into
+`main` stays a full merge of `develop`, so both branches carry the same version
+immediately and nothing has to be back-synced.
+
+The staging section was a second source of truth: it had to be written by hand,
+merged with the parsed commits, deduplicated against them, and emptied again
+after every release. Its absence is what made the previous run fail —
+`CHANGELOG.md must contain a '## [Unreleased]' heading` — on a changelog that was
+otherwise correct. Hand-written prose is still welcome: it belongs in the
+section for the version it ships with, which is exactly where the `.plg`
+`&lt;CHANGES&gt;` reads it from.
+
+`make-plg.sh` lost its `[Unreleased]` fallback for local `VERSION=...` builds for
+the same reason: an override with no section now fails loudly instead of shipping
+another version's notes. `date_release.py verify` no longer special-cases the
+word "Unreleased", because nothing can leak from a section that does not exist.
+
 Fixed — found on the device, in the ZIP panel
 Ticking a row whose Decision was `Skip` left the decision at `Skip`, so
 "tick the row, press Import" wrote nothing. A conflicting row defaults to `Skip`

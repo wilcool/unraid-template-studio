@@ -17,8 +17,8 @@
 #
 # The <CHANGES> block is no longer written by hand: it is the CHANGELOG.md
 # section for the current version, so the update dialog Unraid shows can never
-# drift from the release notes. Only that one section is read - [Unreleased]
-# and history stay out of the .plg.
+# drift from the release notes. Only that one section is read - no staging
+# section exists in CHANGELOG.md, and history stays out of the .plg.
 #
 # Usage: plugin/make-plg.sh
 #        VERSION=2026.12.08.031500 plugin/make-plg.sh   # one-off override
@@ -146,13 +146,6 @@ else
 fi
 VERSION="${VERSION:-$DEFAULT_VERSION}"
 
-# A version that differs from plugin/VERSION is a one-off local build: it may
-# borrow [Unreleased] for its <CHANGES> instead of demanding its own section.
-VERSION_IS_OVERRIDE=0
-if [ "$VERSION" != "$DEFAULT_VERSION" ]; then
-  VERSION_IS_OVERRIDE=1
-fi
-
 # Minimum Unraid version. Declared in the .plg min attribute and mirrored by
 # <MinVer> in plugins/template-studio.xml. Bump it only together with a device
 # test record for the older release.
@@ -174,25 +167,18 @@ if [ ! -f "$CHANGELOG" ]; then
   exit 1
 fi
 
-# <CHANGES> is the CHANGELOG section of exactly this version. A release build
-# (VERSION untouched) must find it: date_release.py writes it before calling
-# this script, and a missing one means the release notes were never archived.
-# A one-off local build may instead borrow [Unreleased], which is what makes
-# `VERSION=$(date +%Y.%m.%d.%H%M%S) plugin/make-plg.sh` usable without writing
-# a changelog entry for a throwaway build. Publishing is protected separately:
-# `date_release.py verify` rejects a .plg whose section is not exact.
+# <CHANGES> is the CHANGELOG section of exactly this version. date_release.py
+# writes it before calling this script on a release build, and a missing one
+# means the release notes were never created. There is no staging section to
+# fall back to: a local build without a section is an error, not a silently
+# shipped empty <CHANGES>.
 CHANGES_VERSION="$VERSION"
 
 if ! section_exists "$CHANGES_VERSION"; then
-  if [ "$VERSION_IS_OVERRIDE" = "1" ] && section_exists "Unreleased"; then
-    CHANGES_VERSION="Unreleased"
-    echo "note: local build $VERSION has no CHANGELOG section; using [Unreleased]" >&2
-  else
-    echo "ERROR: CHANGELOG.md has no '## [$VERSION]' section" >&2
-    echo "       Available sections: $(listed_versions)" >&2
-    echo "       Add the section, or build with VERSION=<a version that has one>." >&2
-    exit 1
-  fi
+  echo "ERROR: CHANGELOG.md has no '## [$VERSION]' section" >&2
+  echo "       Available sections: $(listed_versions)" >&2
+  echo "       Add the section, or build with VERSION=<a version that has one>." >&2
+  exit 1
 fi
 
 CHANGES_BODY="$(render_changes "$CHANGES_VERSION")"

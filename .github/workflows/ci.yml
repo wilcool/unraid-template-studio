@@ -116,7 +116,7 @@ jobs:
         run: python3 tests/release/test_release_automation.py
 
       # The .plg that ships must be built from the CHANGELOG section of the
-      # version in plugin/VERSION - never empty, never carrying [Unreleased].
+      # version in plugin/VERSION - never empty, never a mix of sections.
       - name: Committed PLG matches CHANGELOG and VERSION
         run: |
           set -euo pipefail
