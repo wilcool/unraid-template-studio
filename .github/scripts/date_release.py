@@ -15,11 +15,16 @@ a build-time version satisfies by construction and which keeps working when
 several releases ship in one day.
 
 develop owns the version, and main receives it by a full merge. A release is
-one commit on top of develop that stamps plugin/VERSION, archives [Unreleased]
-and rebuilds the .plg; the pull request into main is then a plain merge of that
-branch - no file is excluded, skipped or resolved by side. Because develop's
-VERSION advances with every release, develop never drifts behind main and no
+one commit on top of develop that stamps plugin/VERSION, prepends a new
+CHANGELOG section built from the pending Conventional Commits, and rebuilds
+the .plg; the pull request into main is then a plain merge of that branch -
+no file is excluded, skipped or resolved by side. Because develop's VERSION
+advances with every release, develop never drifts behind main and no
 main -> develop back-sync is needed.
+
+There is no `## [Unreleased]` staging section in CHANGELOG.md: the release
+notes are generated from the pending commits on develop itself, so a release
+is only a new `## [YYYY.MM.DD.HHMMSS]` block at the top of the version list.
 
 Conventional Commits:
   feat, fix, perf, refactor, revert      -> release
@@ -30,10 +35,10 @@ Commands:
   prepare --base origin/main --head origin/develop [--dry-run]
       Decide whether today's state of develop is a release, a plain sync, or
       nothing to do. On a release it branches from develop, writes
-      plugin/VERSION, archives the [Unreleased] CHANGELOG section under the new
-      version, regenerates the .plg and commits all three as one release commit
-      on an automation/release branch. Everything is reported through
-      GITHUB_OUTPUT; the workflow owns pushing.
+      plugin/VERSION, prepends a new `## [version]` CHANGELOG section built
+      from the pending commits, regenerates the .plg and commits all three as
+      one release commit on an automation/release branch. Everything is
+      reported through GITHUB_OUTPUT; the workflow owns pushing.
 
   notes --version YYYY.MM.DD.HHMMSS --output FILE
       Extract that version's CHANGELOG section as GitHub Release notes.
@@ -444,46 +449,35 @@ def generate_changelog(commits):
 
 
 def split_changelog(content):
-    """Return (header, unreleased_body, older_sections).
+    """Return (header, older_sections).
 
-    ``older_sections`` keeps every historical section byte for byte so a
-    release can never rewrite or drop the past.
+    No `## [Unreleased]` marker is required or preserved: the release notes
+    are generated from the pending commits, not from a hand-maintained
+    staging section. ``older_sections`` keeps every historical section byte
+    for byte so a release can never rewrite or drop the past.
     """
-    marker = "## [Unreleased]"
-
     if not content.lstrip().startswith("# Changelog"):
         raise RuntimeError("CHANGELOG.md must start with a '# Changelog' heading")
 
-    if marker not in content:
-        raise RuntimeError(
-            "CHANGELOG.md must contain a '## [Unreleased]' heading"
-        )
+    first_section = re.search(r"(?m)^## \[", content)
 
-    header, remaining = content.split(marker, 1)
-
-    next_section = re.search(r"(?m)^## \[", remaining)
-
-    if next_section:
-        unreleased = remaining[:next_section.start()].strip()
-        older = remaining[next_section.start():].rstrip()
+    if first_section:
+        header = content[: first_section.start()].rstrip()
+        older = content[first_section.start():].rstrip()
     else:
-        unreleased = remaining.strip()
+        header = content.rstrip()
         older = ""
 
-    return header.rstrip(), unreleased, older
+    return header, older
 
 
 def update_changelog(version, generated):
-    """Archive [Unreleased] under ``version`` and leave a clean [Unreleased].
+    """Insert a new `## [version]` section at the top of the version list.
 
-    develop is the version authority, so this always runs against develop's own
-    copy of the file: the ``[Unreleased]`` body on disk is exactly the prose
-    this release has to ship.
-
-    ``generated`` (built from the commit subjects) overlaps with that body by
-    design - both describe the same commits - so the two are merged and
-    deduplicated rather than concatenated. Emitting both would list every
-    change twice in one release section.
+    The release body is whatever the pending commits produced
+    (`generated`); there is no staging section to merge. The header is the
+    block from `# Changelog` down to the first `## [...]` heading, and the
+    new section is inserted between them.
     """
     if not CHANGELOG_FILE.is_file():
         raise RuntimeError(f"Missing CHANGELOG file: {CHANGELOG_FILE}")
@@ -496,19 +490,19 @@ def update_changelog(version, generated):
             "refusing to publish the same version twice"
         )
 
-    header, unreleased, older = split_changelog(content)
+    header, older = split_changelog(content)
 
-    release_content = merge_blocks(unreleased, generated)
+    release_content = generated
 
     if not release_content:
         raise RuntimeError(
             f"Refusing to write an empty CHANGELOG section for {version}: "
-            "neither [Unreleased] nor the parsed commits produced any entry"
+            "the pending commits did not produce any entry"
         )
 
     result = (
         header
-        + "\n\n## [Unreleased]\n\n"
+        + "\n\n"
         + f"## [{version}]\n"
         + release_content
         + "\n"
@@ -520,46 +514,6 @@ def update_changelog(version, generated):
     CHANGELOG_FILE.write_text(result, encoding="utf-8")
 
     return release_content
-
-
-def merge_blocks(*sources):
-    """Join ``###``-grouped prose, merging same-heading blocks and deduping.
-
-    Order matters: hand-written notes first, then whatever the commits add that
-    the notes did not already cover. Two ``### Added`` blocks become one, with
-    duplicate bullets collapsed, so a release section never shows the same
-    heading twice.
-    """
-    order = []
-    groups = {}
-
-    for source in sources:
-        for block in split_blocks(source or ""):
-            lines = [line for line in block.splitlines() if line.strip()]
-
-            if not lines:
-                continue
-
-            heading = lines[0].strip()
-            body = lines[1:]
-
-            if heading not in groups:
-                order.append(heading)
-                groups[heading] = []
-
-            for line in body:
-                key = normalise_text(line)
-
-                if key and key not in {normalise_text(x) for x in groups[heading]}:
-                    groups[heading].append(line.rstrip())
-
-    parts = []
-
-    for heading in order:
-        body = groups[heading]
-        parts.append(heading if not body else heading + "\n" + "\n".join(body))
-
-    return "\n\n".join(parts).strip()
 
 
 def tags_matching(pattern):
@@ -713,28 +667,6 @@ def plan_markdown(today, version, current_version, publishable, parsed, unparsed
     return "\n".join(lines)
 
 
-def normalise_text(text):
-    return "\n".join(line.rstrip() for line in text.splitlines()).strip()
-
-
-def split_blocks(body):
-    """Split an [Unreleased] body into ``###``-headed blocks, order kept."""
-    blocks = []
-    current = []
-
-    for line in body.splitlines():
-        if line.startswith("### ") and current:
-            blocks.append("\n".join(current))
-            current = [line]
-        else:
-            current.append(line)
-
-    if current:
-        blocks.append("\n".join(current))
-
-    return [block for block in blocks if block.strip()]
-
-
 def prepare(args):
     commits = get_commits(args.base, args.head)
 
@@ -863,9 +795,9 @@ def prepare(args):
         # The release commit lands on develop itself, not on a side branch.
         # That is what keeps develop and main in step: the PR into main is a
         # plain full merge of develop, so after it lands both branches carry the
-        # same VERSION, the same archived CHANGELOG section and the same .plg.
+        # same VERSION, the same new CHANGELOG section and the same .plg.
         # A side branch would leave develop permanently one release behind, and
-        # its [Unreleased] would keep re-shipping notes that already went out.
+        # its notes would keep re-shipping prose that already went out.
         git("checkout", "-B", branch, args.head)
         git("reset", "--hard", "HEAD")
 
@@ -904,8 +836,9 @@ def prepare(args):
                 f"- Committed on `develop`: `plugin/VERSION` "
                 f"`{current_version}` -> `{version}` (newest tag "
                 f"`{latest_tag or 'none'}`).\n"
-                "- Archives the `[Unreleased]` CHANGELOG section under the new "
-                "version and leaves a fresh empty `[Unreleased]`.\n"
+                "- Prepend a `## [version]` CHANGELOG section built from the "
+                "pending commits, so no hand-maintained staging section is "
+                "required.\n"
                 "- Regenerates `plugin/template-studio.plg`, whose `<CHANGES>` "
                 "block is read from that CHANGELOG section.\n"
                 "- This PR is a **full merge of `develop`**: every file comes "
@@ -958,10 +891,12 @@ def prepare(args):
         plan=plan,
         body=(
             f"Daily synchronisation of non-release changes ({today}).\n\n"
-            "No release-producing Conventional Commit was found, so nothing is "
-            "published: no tag, no GitHub Release.\n\n"
-            f"`plugin/VERSION` stays `{current_version}`; `CHANGELOG.md` and "
-            "`plugin/template-studio.plg` are unchanged.\n\n"
+            "No release-producing Conventional Commit was found, so this run "
+            "publishes nothing by itself: no version bump, no tag, no GitHub "
+            "Release.\n\n"
+            f"`plugin/VERSION` stays `{current_version}`. `main` publishes only "
+            "if that value moved forward in this merge - which can happen when "
+            "develop already carried a hand-stamped version.\n\n"
             "This PR merges `develop` into `main` as it stands.\n\n"
             "Required CI checks must pass before the merge."
         ),
@@ -1111,15 +1046,6 @@ def verify(args):
         raise RuntimeError(
             "<CHANGES> contains a CHANGELOG section heading; the extraction "
             "grabbed more than the released section"
-        )
-
-    if "Unreleased" in text:
-        # A section heading cannot reach here (the extraction stops at the next
-        # one), so this is prose that happens to mention the word. Reported,
-        # not failed - refusing it would ban a legitimate sentence.
-        warn(
-            "<CHANGES> mentions the unreleased section; confirm that is prose "
-            "and not leaked content"
         )
 
     log(f"verified: .plg {version}, <CHANGES> carries {len(text)} chars")

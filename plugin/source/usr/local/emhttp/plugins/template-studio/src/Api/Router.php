@@ -31,17 +31,23 @@ use TemplateStudio\Service\TemplateEditor;
 use TemplateStudio\Service\TemplateDiff;
 use TemplateStudio\Service\TemplateWriter;
 use TemplateStudio\Service\ComposeImporter;
+use TemplateStudio\Import\GitCli;
+use TemplateStudio\Import\GitImportService;
+use TemplateStudio\Import\ImportWorkspace;
+use TemplateStudio\Import\PathScanner;
+use TemplateStudio\Import\TemplateImportPipeline;
+use TemplateStudio\Import\ZipCodec;
 
 final class Router
 {
-    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save', 'settings-save', 'backup-location-move'];
+    public const MUTATIONS = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'validation-settings-save', 'settings-save', 'backup-location-move', 'zip-export', 'zip-import', 'git-clone', 'git-import', 'git-discard'];
 
     /**
      * Actions that must arrive as POST. `preview` writes nothing but still
      * carries a field payload, so it is POST-only as well; the HTTP shell
      * requires a CSRF token on every POST, which is what we want here too.
      */
-    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save', 'settings-save', 'backup-location-move'];
+    public const POST_ONLY = ['create', 'save', 'duplicate', 'delete', 'restore', 'apply', 'preview', 'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import', 'backup-create', 'backup-lock', 'backup-settings-save', 'template-diff', 'advanced-validation', 'validation-settings-save', 'settings-save', 'backup-location-move', 'zip-export', 'zip-export-preview', 'zip-preview', 'zip-import', 'git-clone', 'git-import', 'git-discard', 'import-compare', 'create-preview', 'fields-sync'];
 
     public const ACTIONS = [
         'list', 'get', 'export', 'validate', 'backups', 'diff', 'activity', 'recoverable',
@@ -49,6 +55,8 @@ final class Router
         'deletebackup', 'purgedeleted', 'purge-plugin-data', 'batch-delete', 'batch-category', 'compose-preview', 'compose-import',
         'backup-settings', 'backup-settings-save', 'backup-create', 'backup-lock', 'template-diff', 'advanced-validation', 'validation-settings', 'validation-settings-save',
         'settings', 'settings-save', 'backup-location', 'backup-location-move',
+        'zip-export', 'zip-export-preview', 'zip-preview', 'zip-import', 'git-clone', 'git-import', 'git-discard', 'import-compare', 'create-preview',
+        'fields-sync',
     ];
 
     /** Bound on echoed text so a hostile search string cannot bloat a response. */
@@ -62,7 +70,17 @@ final class Router
         private readonly TemplateValidator $validator,
         private readonly BackupManager $backup,
         private readonly AuditLog $log,
-    ) {}
+        ?GitImportService $gitImport = null,
+    ) {
+        $this->gitImport = $gitImport;
+    }
+
+    /**
+     * Mutable on purpose: the service is built on first use, so a request that
+     * never imports from Git never creates a workspace, never checks for the
+     * git binary and never runs a subprocess. Tests inject their own.
+     */
+    private ?GitImportService $gitImport;
 
     public function handle(string $method, string $action, array $input): array
     {
@@ -109,6 +127,16 @@ final class Router
             'settings-save' => $this->saveSettings($input),
             'backup-location' => $this->backupLocation($input),
             'backup-location-move' => $this->moveBackupLocation($input),
+            'zip-export' => $this->zipExport($input),
+            'zip-export-preview' => $this->zipExportPreview($input),
+            'zip-preview' => $this->zipPreview($input),
+            'zip-import' => $this->zipImport($input),
+            'git-clone' => $this->gitClone($input),
+            'git-import' => $this->gitImport($input),
+            'git-discard' => $this->gitDiscard($input),
+            'import-compare' => $this->importCompare($input),
+            'create-preview' => $this->createPreview($input),
+            'fields-sync' => $this->fieldsSync($input),
         };
     }
 
@@ -418,10 +446,148 @@ final class Router
         ];
     }
 
+    /**
+     * Create a template from a source document plus an optional change set.
+     *
+     * The Create page shows the same field panel the Edit page does, so the two
+     * must accept the same payload: a base XML document and a change set that
+     * `TemplateEditor` applies to it. Without the change set a user would have
+     * to retype a field edit into the source by hand, which is exactly the
+     * duplication this page was rebuilt to remove.
+     *
+     * Applying the change set here rather than in the browser keeps one
+     * implementation of "which fields may be written" (TemplateEditor) for both
+     * pages, and means the browser never has to know how to serialise a
+     * template.
+     */
     private function create(array $input): array
     {
         $filename = $this->requireString($input, 'filename', 72);
-        return $this->writer->create($filename, $this->requireXml($input), $this->profile($input));
+        return $this->writer->create($filename, $this->composedXml($input), $this->profile($input));
+    }
+
+    /**
+     * Dry run of `create`: the XML that would be written, and whether it passes.
+     *
+     * Nothing is written and no filename is required, so the button works while
+     * the user is still deciding what to call the template.
+     */
+    private function createPreview(array $input): array
+    {
+        $xml = $this->composedXml($input);
+        try {
+            $doc = $this->parser->parseString($xml, '');
+        } catch (TemplateStudioException $e) {
+            return [
+                'xml'      => $xml,
+                'valid'    => false,
+                'changed'  => true,
+                'errors'   => [[
+                    'code'    => 'malformed-xml',
+                    'message' => $e->getMessage(),
+                    'field'   => 'xml',
+                ]],
+                'warnings' => [],
+            ];
+        }
+
+        $result = $this->writer->validationResult($doc, $this->profile($input));
+        return [
+            'xml'      => TemplateSerializer::toXmlFormatted($doc),
+            'valid'    => (bool)$result['valid'],
+            'changed'  => true,
+            'errors'   => $result['errors'],
+            'warnings' => $result['warnings'],
+        ];
+    }
+
+    /**
+     * Apply a field change set to a *draft* and return both the XML and the
+     * re-rendered panel. Writes nothing.
+     *
+     * This is what keeps the panel and the source one document. The browser
+     * sends the XML currently in the editor plus the change the user just made;
+     * the answer is the XML that change produces and the panel rendered from
+     * it. The panel is therefore always a view of the textarea's contents —
+     * a name typed in the summary appears in `<Name>` and vice versa, without
+     * two code paths that could disagree.
+     *
+     * It deliberately shares `TemplateEditor` with `apply`, so a change the
+     * panel accepts is exactly a change a save would accept: a field the editor
+     * refuses (an unknown attribute, an empty Target) is refused here, in the
+     * request that produced it, instead of at Save time.
+     *
+     * No `id` and no revision: the draft may not correspond to a file at all
+     * (the Create page), and nothing is read from or written to flash.
+     */
+    private function fieldsSync(array $input): array
+    {
+        $xml = $this->requireXml($input);
+        $writable = true;
+        $id = $this->optionalString($input, 'id') ?? '';
+        if ($id !== '' && !PathPolicy::isSafeId($id)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Invalid template ID.', ['reason' => 'id']);
+        }
+        if ($id !== '') {
+            // A system template is read-only: the panel there renders disabled
+            // controls and must not become a way to edit one.
+            try {
+                $writable = $this->fs->isWritableOrigin($this->catalog->get($id)['origin']);
+            } catch (TemplateStudioException) {
+                $writable = false;
+            }
+        }
+
+        $doc = $this->parser->parseString($xml, '');
+        $raw = $this->optionalString($input, 'fields');
+        if ($raw !== null) {
+            $payload = json_decode($raw, true);
+            if (!is_array($payload)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'fields must be a JSON object.', ['reason' => 'fields']);
+            }
+            (new TemplateEditor())->applyDocument($doc, $payload);
+        }
+
+        $next = TemplateSerializer::toXmlFormatted($doc);
+        // Re-parse the bytes the editor will hold, not the DOM that produced
+        // them: the panel must describe what is in the textarea, and the
+        // serialiser is what decides that. If the result does not parse, the
+        // change was rejected before it could reach the editor.
+        $parsed = $this->parser->parseString($next, '');
+
+        return [
+            'xml'    => $next,
+            'panel'  => \TemplateStudio\Ui\PageView::fieldPanel(
+                $parsed,
+                $id,
+                $writable,
+                \TemplateStudio\Api\Csrf::expected($GLOBALS['var'] ?? null),
+                $this->optionalString($input, 'mode') === 'create' ? 'create' : 'edit'
+            ),
+            'valid'  => true,
+        ];
+    }
+
+    /**
+     * The source document with the submitted change set applied.
+     *
+     * `fields` is optional: the XML-only path (a file picker, or a user editing
+     * the source directly) posts nothing and the source is used verbatim.
+     */
+    private function composedXml(array $input): string
+    {
+        $xml = $this->requireXml($input);
+        $raw = $this->optionalString($input, 'fields');
+        if ($raw === null) {
+            return $xml;
+        }
+        $payload = json_decode($raw, true);
+        if (!is_array($payload)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'fields must be a JSON object.', ['reason' => 'fields']);
+        }
+        $doc = $this->parser->parseString($xml, '');
+        (new TemplateEditor())->applyDocument($doc, $payload);
+        return TemplateSerializer::toXmlFormatted($doc);
     }
 
     private function composePreview(array $input): array
@@ -1045,6 +1211,379 @@ final class Router
             'bytes'   => $moved['bytes'],
             'removed' => $removed,
         ];
+    }
+
+    /* ---------- template import and export (Phase 4) ---------- */
+
+    /**
+     * Pack the selection into a ZIP and hand the path to the transport.
+     *
+     * Returning a path rather than bytes is what keeps a large archive out of
+     * the JSON envelope: Endpoint streams the file and deletes it in a
+     * `finally`, so a failed download cannot leave a zip behind on flash.
+     *
+     * The archive holds the selected `.xml` files and nothing else — no
+     * manifest, no README, no images. A recipient only has to unzip it into
+     * templates-user.
+     */
+    private function zipExport(array $input): array
+    {
+        $built = $this->zipPlan($input)['built'];
+        // Named `zipPath` for the transport, which streams this exact file and
+        // deletes it afterwards. Keeping the name here rather than in Endpoint
+        // means one spelling for "the file to stream".
+        return [
+            'zipPath'  => $built['path'],
+            'filename' => $built['filename'],
+            'count'    => $built['count'],
+            'bytes'    => $built['bytes'],
+        ];
+    }
+
+    /**
+     * Dry run of an export: what would be packed, without creating anything.
+     *
+     * The list page does not need this, but the dialog that confirms a large
+     * selection benefits from knowing the entry count and total size before
+     * the download starts.
+     */
+    /**
+     * Dry run of an export: what would be packed, without leaving anything.
+     *
+     * The size is the size of the archive that would be produced, so it has to
+     * be produced to be measured — there is no honest way to predict a ZIP's
+     * bytes from its contents. What must not happen is the archive surviving
+     * the measurement.
+     *
+     * It did survive: this method used to call zipPlan() and drop the built
+     * path on the floor, so every preview left a complete ZIP in the temp
+     * directory that nothing ever removed. Measured on the device: three
+     * 2204-byte archives survived one acceptance run, one per preview call.
+     * The delete is in a `finally` because a throw between build and return
+     * would otherwise leak the same way.
+     */
+    private function zipExportPreview(array $input): array
+    {
+        $plan = $this->zipPlan($input);
+        $path = (string)($plan['built']['path'] ?? '');
+        try {
+            return ['count' => $plan['count'], 'bytes' => $plan['bytes']];
+        } finally {
+            if ($path !== '') {
+                @unlink($path);
+            }
+        }
+    }
+
+    /**
+     * Read a base64 ZIP, classify its XML entries and return the import plan.
+     *
+     * The archive arrives base64-encoded rather than as a file upload because
+     * the device's `upload_max_filesize` is 2 MiB — measured, not assumed — and
+     * an archive worth sharing is larger than that allows. base64 costs 33 % but
+     * fits inside `post_max_size` (8 MiB), and the decoded size is checked
+     * against the cap before libzip sees it.
+     */
+    private function zipPreview(array $input): array
+    {
+        $read = (new ZipCodec())->read($this->requireArchive($input));
+
+        // Only entries the codec already judged structurally sound carry bytes;
+        // an "unsafe" or "oversized" entry is reported, never parsed.
+        $candidates = [];
+        foreach ($read['entries'] as $entry) {
+            if ($entry['status'] !== 'ok' || !is_string($entry['bytes'])) {
+                continue;
+            }
+            $candidates[] = ['name' => (string)$entry['name'], 'bytes' => (string)$entry['bytes'], 'origin' => 'zip'];
+        }
+
+        $plan = $this->pipeline()->analyse($candidates);
+        $entries = TemplateImportPipeline::publicEntries($plan['entries']);
+
+        // Entries the codec refused (non-XML, unsafe, oversized, unreadable) are
+        // listed too. Dropping them would leave the user wondering where a file
+        // they packed went.
+        $rejected = [];
+        foreach ($read['entries'] as $entry) {
+            if ($entry['status'] === 'ok') {
+                continue;
+            }
+            $rejected[] = [
+                'name'   => (string)$entry['name'],
+                'path'   => (string)$entry['archivePath'],
+                'size'   => (int)$entry['size'],
+                'reason' => (string)$entry['reason'],
+            ];
+        }
+
+        return [
+            'entries' => $entries,
+            'summary' => $plan['summary'],
+            'rejected' => $rejected,
+            'limits' => [
+                'entries'      => ZipCodec::MAX_ENTRIES,
+                'archiveBytes' => ZipCodec::MAX_ARCHIVE_BYTES,
+                'entryBytes'   => ZipCodec::MAX_ENTRY_BYTES,
+                'totalBytes'   => ZipCodec::MAX_TOTAL_BYTES,
+            ],
+        ];
+    }
+
+    private function zipImport(array $input): array
+    {
+        $decisions = $this->requireDecisions($input);
+        $read = (new ZipCodec())->read($this->requireArchive($input));
+
+        $candidates = [];
+        foreach ($read['entries'] as $entry) {
+            if ($entry['status'] !== 'ok' || !is_string($entry['bytes'])) {
+                continue;
+            }
+            $candidates[] = ['name' => (string)$entry['name'], 'bytes' => (string)$entry['bytes'], 'origin' => 'zip'];
+        }
+
+        return $this->pipeline()->execute($candidates, $decisions);
+    }
+
+    /** Shared export preparation for the real action and its dry run. */
+    private function zipPlan(array $input): array
+    {
+        $raw = $this->requireString($input, 'items', 65536);
+        $items = json_decode($raw, true);
+        if (!is_array($items) || !array_is_list($items) || $items === [] || count($items) > ZipCodec::MAX_ENTRIES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Select between 1 and ' . ZipCodec::MAX_ENTRIES . ' templates.', ['reason' => 'items']);
+        }
+
+        $normalized = [];
+        $seen = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || array_diff(array_keys($item), ['id', 'revision']) !== []) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Each selected template needs an id and revision.', ['reason' => 'items']);
+            }
+            $id = $this->requireId($item);
+            if (isset($seen[$id])) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'A template may appear only once in an export.', ['reason' => 'duplicate-id']);
+            }
+            $seen[$id] = true;
+            $normalized[] = ['id' => $id, 'revision' => $this->requireRevision($item)];
+        }
+
+        $built = $this->pipeline()->export($normalized);
+        return [
+            'built'     => $built,
+            'count'     => $built['count'],
+            'bytes'     => $built['bytes'],
+            'filenames' => [],
+        ];
+    }
+
+    /**
+     * Clone a repository and classify what it contains.
+     *
+     * The clone is kept on disk until the user decides, because they have not
+     * chosen any template yet. `git-import` and `git-discard` both remove it,
+     * and the expiry sweep covers a client that does neither.
+     */
+    private function gitClone(array $input): array
+    {
+        $url    = $this->requireString($input, 'url', 2048);
+        $branch = $this->optionalString($input, 'branch') ?? '';
+        $subPath = $this->optionalString($input, 'path') ?? '';
+        // The token is optional and never echoed back. A blank field means
+        // anonymous access, not "reuse the last one": there is nothing stored.
+        $token = $this->optionalString($input, 'token');
+
+        $result = $this->git()->clone($url, $branch, $token, $subPath);
+        $this->log->record('git-clone', [
+            'to'   => (string)$result['repository']['url'],
+            'mode' => $token !== null ? 'token' : 'anonymous',
+            'count' => (int)$result['counts']['candidates'],
+        ]);
+        return $result;
+    }
+
+    /**
+     * Import the chosen templates, then delete the clone.
+     *
+     * The workspace is removed in a `finally`, so it is cleaned up whether the
+     * write succeeded, failed or was refused — and the selected XML has already
+     * been copied into the template folder before that happens.
+     */
+    private function gitImport(array $input): array
+    {
+        $workspace = $this->requireString($input, 'workspace', 64);
+        $subPath   = $this->optionalString($input, 'path') ?? '';
+        $decisions = $this->requireDecisions($input);
+
+        try {
+            $candidates = $this->git()->read($workspace, $subPath);
+            return $this->pipeline()->execute($candidates, $decisions);
+        } finally {
+            $this->git()->discard($workspace);
+        }
+    }
+
+    /** Give up on a clone without importing anything. */
+    private function gitDiscard(array $input): array
+    {
+        $workspace = $this->requireString($input, 'workspace', 64);
+        return ['removed' => $this->git()->discard($workspace)];
+    }
+
+    /**
+     * Compare an incoming template with the local file of the same name.
+     *
+     * The comparison runs on the server through TemplateDiff, the same code the
+     * backup comparison uses, so a conflict is described exactly the way a
+     * version difference is. Doing it in the browser would have meant shipping
+     * both documents there and writing a second diff.
+     *
+     * The incoming side is whatever the source holds: for a ZIP it is the entry
+     * in the posted archive, for a clone it is the file inside the workspace.
+     * Both are re-derived from the source rather than trusted from the client.
+     */
+    private function importCompare(array $input): array
+    {
+        $name = $this->requireString($input, 'name', 200);
+        if (!PathPolicy::isSafeFilename($name)) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'That filename cannot be a template.', ['reason' => 'name']);
+        }
+
+        $entry = $this->catalog->findByFilename($name);
+        if ($entry === null) {
+            throw TemplateStudioException::notFound('The local template');
+        }
+        $local = $this->catalog->open($entry['id']);
+        if ($local['document'] === null) {
+            throw new TemplateStudioException('VALIDATION_FAILED', 'The local file is not well-formed XML, so it cannot be compared.', ['reason' => 'malformed']);
+        }
+
+        $incomingBytes = null;
+        $workspace = $this->optionalString($input, 'workspace');
+        if ($workspace !== null) {
+            $path = $this->optionalString($input, 'path') ?? '';
+            foreach ($this->git()->read($workspace, $path) as $candidate) {
+                if (strcasecmp((string)$candidate['name'], $name) === 0) {
+                    $incomingBytes = (string)$candidate['bytes'];
+                    break;
+                }
+            }
+        } else {
+            $archive = $this->requireArchive($input);
+            foreach ((new ZipCodec())->read($archive)['entries'] as $candidate) {
+                if ($candidate['status'] === 'ok' && is_string($candidate['bytes'])
+                    && strcasecmp((string)$candidate['name'], $name) === 0) {
+                    $incomingBytes = (string)$candidate['bytes'];
+                    break;
+                }
+            }
+        }
+
+        if ($incomingBytes === null) {
+            throw TemplateStudioException::notFound('The incoming template');
+        }
+
+        $incoming = $this->parser->parseString($incomingBytes, $name);
+        $diff = (new TemplateDiff())->compare($local['document'], $incoming);
+
+        return [
+            'filename' => $name,
+            'lines'    => $diff['lines'],
+            'added'    => $diff['added'],
+            'removed'  => $diff['removed'],
+            'truncated'=> $diff['truncated'],
+            'redacted' => $diff['redacted'],
+        ];
+    }
+
+    /** Decode the base64 archive field.
+     *
+     * Bound before decoding so a hostile body cannot be inflated in memory, and
+     * bounded again after decoding because base64 of the wrong thing decodes to
+     * the wrong size.
+     */
+    private function requireArchive(array $input): string
+    {
+        $raw = $input['archive'] ?? null;
+        if (!is_string($raw) || $raw === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Choose a ZIP archive to import.', ['reason' => 'archive']);
+        }
+        // 4 MiB decoded is ~5.6 MiB encoded; the bound is generous by 15 % so a
+        // legitimate archive at the cap is not rejected on its way in.
+        if (strlen($raw) > (int)ceil(ZipCodec::MAX_ARCHIVE_BYTES * 4 / 3) + 65536) {
+            throw new TemplateStudioException(
+                'ARCHIVE_TOO_LARGE',
+                'The archive is larger than ' . ZipCodec::describe(ZipCodec::MAX_ARCHIVE_BYTES) . '.',
+                ['reason' => 'archive', 'limit' => ZipCodec::MAX_ARCHIVE_BYTES]
+            );
+        }
+        $bytes = base64_decode($raw, true);
+        if ($bytes === false || $bytes === '') {
+            throw new TemplateStudioException('INVALID_REQUEST', 'The archive could not be decoded.', ['reason' => 'archive']);
+        }
+        return $bytes;
+    }
+
+    /**
+     * Decode and validate the per-entry decisions shared by both import paths.
+     *
+     * @return list<array{name:string,action:string}>
+     */
+    private function requireDecisions(array $input): array
+    {
+        $raw = $this->requireString($input, 'decisions', 65536);
+        $decisions = json_decode($raw, true);
+        if (!is_array($decisions) || !array_is_list($decisions) || $decisions === [] || count($decisions) > ZipCodec::MAX_ENTRIES) {
+            throw new TemplateStudioException('INVALID_REQUEST', 'Choose between 1 and ' . ZipCodec::MAX_ENTRIES . ' templates to import.', ['reason' => 'decisions']);
+        }
+        $normalized = [];
+        foreach ($decisions as $decision) {
+            if (!is_array($decision) || array_diff(array_keys($decision), ['name', 'action']) !== []) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'Each decision needs a name and an action.', ['reason' => 'decisions']);
+            }
+            $name = $decision['name'] ?? null;
+            $action = $decision['action'] ?? null;
+            if (!is_string($name) || $name === '' || strlen($name) > 200) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'A decision names an invalid entry.', ['reason' => 'decisions']);
+            }
+            if (!in_array($action, [TemplateImportPipeline::ACTION_IMPORT, TemplateImportPipeline::ACTION_SKIP, TemplateImportPipeline::ACTION_REPLACE], true)) {
+                throw new TemplateStudioException('INVALID_REQUEST', 'A decision uses an unknown action.', ['reason' => 'decisions']);
+            }
+            $normalized[] = ['name' => $name, 'action' => (string)$action];
+        }
+        return $normalized;
+    }
+
+    /** The import pipeline, bound to this request's services. */
+    private function pipeline(): TemplateImportPipeline
+    {
+        return new TemplateImportPipeline(
+            $this->fs,
+            $this->catalog,
+            $this->parser,
+            $this->validator,
+            $this->backup,
+            $this->log
+        );
+    }
+
+    /**
+     * The Git import service, built on first use.
+     *
+     * Built lazily so a page that only edits a template never creates a
+     * workspace root or looks for the git binary. Separated from the
+     * constructor so tests can inject a service backed by a local repository
+     * and exercise the router without a network.
+     */
+    private function git(): GitImportService
+    {
+        return $this->gitImport ??= new GitImportService(
+            new ImportWorkspace(ImportWorkspace::defaultRoot()),
+            new GitCli(),
+            new PathScanner(),
+            $this->pipeline()
+        );
     }
 
     private function profile(array $input): string

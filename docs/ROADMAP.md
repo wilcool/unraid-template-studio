@@ -107,7 +107,7 @@ is withdrawn for the same reason — one template is one `.xml` file.
 | FR-009 line numbers and highlighting | done (gutter + painted layer behind the textarea; findings link to their line) |
 | FR-017 local settings | done (appdata prefix, enumerated backup location with a verified move, validation strictness) |
 | UX §8 save state | done (clean/dirty/saving/saved/failed/conflict; conflict kept distinct) |
-| Archive (ZIP) import/export | withdrawn from scope (XML is the only format; see PRD FR-013) |
+| Archive (ZIP) import/export | withdrawn from the MVP (XML is the only format; see PRD FR-013). **Reinstated in Phase 4** for sets of templates — see the Phase 4 section below. |
 
 Features: - Compose import - XML diff - Batch
 operations - Advanced validation profiles - Backup retention settings
@@ -115,8 +115,8 @@ operations - Advanced validation profiles - Backup retention settings
 Acceptance: - Unsupported Compose constructs are reported, not silently
 dropped. - Batch operations
 provide per-file outcomes. - Diff identifies meaningful changes while
-redacting masked values. JSON remains out of scope; XML is the sole template
-format, exported one file at a time (no archive packaging).
+redacting masked values. JSON remains out of scope; within the MVP, XML is the
+sole template format, exported one file at a time (no archive packaging).
 
 Compose import emits a separate XML template for each service. It does not
 model service dependencies or shared networks. The currently supported YAML
@@ -203,15 +203,56 @@ user action.
   one problem is reported once, and distinguishes blocking errors from
   advisory warnings.
 
-## Phase 4 --- Ecosystem
+## Phase 4 — Template import and export
 
-Features: - Git repository integration - Multiple template sources -
-Update checks - Share/export bundles - Community Apps publishing
-assistance
+Full requirements: `docs/PHASE4_REQUIREMENTS.md` (revision 3.0). That document
+is the baseline; this section records scope and the acceptance bar.
 
-Acceptance: - Remote repository content is staged and reviewed before
-local overwrite. - Credentials are not stored in plaintext. - Network
-operations are optional and disabled by default.
+Delivery status:
+
+| Step | Scope | State |
+| --- | --- | --- |
+| 4.1 | Add Template chooser; Compose and `.xml` modes rehomed | **done** |
+| 4.2 | ZIP import, ZIP bulk export | **done** |
+| 4.3 | Git import (clone, scan, decide, forget) | **done** (clone machinery verified against a local repository; a remote host on a device is still outstanding) |
+| 4.4 | Create Manually on the editor's own form | **done** |
+| — | Repository page, share page, update checks, upload/sync | **withdrawn**, see §0 of the requirements |
+
+Scope:
+
+- **One way in.** `?view=new` is a chooser: Compose, existing `.xml`, ZIP, Git,
+  manual. Each mode is one panel with a back link, not a section of a form.
+- **One pipeline.** ZIP and Git produce candidates; validation, duplicate
+  detection, conflict decisions and the atomic write are one implementation.
+- **Create and Edit share one form**, so a field that can be edited can also be
+  created.
+- **Bulk export** in the template list: a plain ZIP of `.xml` files, no
+  manifest.
+
+Also of note:
+
+- **The withdrawn revision 2.0 is not coming back.** It configured a primary
+  GitHub repository, cached its tree and stored a token on flash. A shallow
+  `git clone` has no hourly quota and works against GitLab, Gitea and Forgejo,
+  and none of it needs to persist between requests.
+- **Community Apps publishing assistance is not in scope.** CA metadata
+  validation is a repository-time check that `.github/workflows/ci.yml` already
+  runs; exposing it as a per-user button would let every user re-run a check
+  that cannot change anything.
+
+Acceptance: - Imported content is reviewed before a local overwrite; nothing
+is overwritten without a per-file decision, and a replace keeps a backup. -
+No credential is stored. A Git token is used for one clone and forgotten: not
+in the URL, not in argv, not in `.git/config`, not in a log line. - A cloned
+repository cannot run a script: hooks are disabled, submodules are not
+recursed, and only https is a permitted transport. - A temporary workspace
+never outlives its import, and a crash is covered by a TTL sweep. - No token in
+logs, in the page, or in API responses. - **No action, no network request.**
+Opening any page issues no outbound request; only the Clone button does, and
+there is no background polling and no timer anywhere. - Every clone URL is
+`https`-only and a value that could become an option or a shell argument is
+refused before it reaches argv. - Importing a template never touches a running
+container.
 
 ## MVP Definition of Done
 

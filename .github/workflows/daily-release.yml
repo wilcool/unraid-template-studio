@@ -4,11 +4,15 @@ name: Daily Develop Release PR
 # outcomes:
 #   - a release-producing Conventional Commit exists -> open (or refresh) a
 #     release PR into main that bumps plugin/VERSION to the Shanghai build
-#     time (YYYY.MM.DD.HHMMSS), archives the [Unreleased] CHANGELOG section and
-#     rebuilds the .plg;
+#     time (YYYY.MM.DD.HHMMSS), prepends a CHANGELOG section built from those
+#     commits and rebuilds the .plg;
 #   - only docs/test/build/ci/chore/style commits -> open a plain sync PR that
 #     changes no version, no CHANGELOG and no .plg;
 #   - nothing pending, or that same PR is already up to date -> do nothing.
+#
+# CHANGELOG.md has no `## [Unreleased]` staging section: the release body is
+# generated from the pending commits, so nothing has to be curated by hand and
+# nothing has to be emptied afterwards.
 #
 # There is no once-a-day cap: several releases may ship on one day, each with
 # its own build time. The automation branch has a fixed name, so a rerun

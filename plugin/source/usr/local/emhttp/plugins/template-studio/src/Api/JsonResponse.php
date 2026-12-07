@@ -39,13 +39,20 @@ final class JsonResponse
     {
         return match ($code) {
             'UNAUTHORIZED'      => 401,
+            'AUTH_FAILED'       => 401,
             'FORBIDDEN'         => 403,
             'NOT_FOUND'         => 404,
+            'REPOSITORY_UNAVAILABLE' => 404,
+            'CONFLICT',
             'REVISION_CONFLICT' => 409,
             'BACKUP_INTEGRITY_FAILED' => 409,
+            'RESPONSE_TOO_LARGE' => 413,
             'VALIDATION_FAILED' => 422,
+            'RATE_LIMITED'      => 429,
             'PATH_NOT_ALLOWED'  => 400,
             'INVALID_REQUEST'   => 400,
+            // Upstream failures are 502: the plugin worked, GitHub did not.
+            'NETWORK_UNAVAILABLE' => 502,
             default             => 500,
         };
     }
@@ -70,5 +77,47 @@ final class JsonResponse
         header('Cache-Control: no-store');
         header('X-Content-Type-Options: nosniff');
         echo $xml;
+    }
+
+    /**
+     * Stream a bundle archive.
+     *
+     * Read in chunks rather than `readfile`: a 4 MiB archive is small, but
+     * chunking means the response can start before the whole file is in memory
+     * and a read failure mid-stream is detectable instead of silent.
+     *
+     * The filename is sanitised the same way the XML download does it — the
+     * name is generated from a timestamp, but one sanitisation rule for both
+     * transports is cheaper to keep correct than two.
+     */
+    public static function sendZip(string $path, string $filename): void
+    {
+        $safe = preg_replace('/[^A-Za-z0-9._ -]/', '_', basename($filename)) ?: 'templates.zip';
+        if (!str_ends_with(strtolower($safe), '.zip')) {
+            $safe .= '.zip';
+        }
+        $size = @filesize($path);
+
+        http_response_code(200);
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="' . $safe . '"');
+        if ($size !== false) {
+            header('Content-Length: ' . $size);
+        }
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+
+        $handle = @fopen($path, 'rb');
+        if ($handle === false) {
+            return;
+        }
+        while (!feof($handle)) {
+            $chunk = fread($handle, 65536);
+            if ($chunk === false) {
+                break;
+            }
+            echo $chunk;
+        }
+        fclose($handle);
     }
 }

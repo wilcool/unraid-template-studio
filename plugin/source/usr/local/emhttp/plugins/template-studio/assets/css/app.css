@@ -198,6 +198,13 @@
 
 .ts-search { flex: 1 1 260px; max-width: 420px; min-width: 180px; }
 
+/* The import plan's filter box is wrapped in a span so it can sit in the batch
+   toolbar. Without this the wrapper keeps its content width and the input —
+   whose own `flex: 1 1 260px` only applies to the wrapper's children — collapses
+   to the width of its text, which is nothing when it is empty. Measured: the
+   field rendered as an 84px stub beside "Select all importable". */
+.ts-import-search { flex: 1 1 260px; min-width: 180px; max-width: 420px; }
+
 .ts-input:focus,
 .ts-textarea:focus,
 .ts-input:focus-visible {
@@ -301,6 +308,11 @@
 }
 
 .ts .ts-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* The `hidden` attribute is a UA rule, and every explicit `display` on a button
+   beats it. Import buttons are hidden until a plan exists, so without this they
+   showed up as live controls that did nothing when clicked. */
+.ts .ts-btn[hidden] { display: none; }
 
 .ts .ts-btn-primary {
   border-color: #2f7fd1;
@@ -473,12 +485,64 @@
      Status      82 + 20 — "OK" plus the "N warn" badge
      Modified   112 + 20 — "YYYY-MM-DD HH:MM" is 16 monospace characters
    Shrinking those below their content makes the cell wrap and blinds the row. */
-.ts-col-template { width: 180px; }
+/* The Template cell now carries a sort control, which is a link with 2 px of
+   extra width for the direction arrow; 180 px clipped "…template ↑". */
+.ts-col-template { width: 200px; }
 .ts-col-repository { width: 200px; }
 .ts-col-category { width: 180px; }
 .ts-col-origin { width: 72px; }
 .ts-col-status { width: 102px; }
-.ts-col-modified { width: 132px; }
+.ts-col-modified { width: 140px; }
+
+/*
+ * The import plan table.
+ *
+ * It has its own column budget for one measured reason: the decision cell is
+ * the last one, and it holds a <select> plus a Compare button. Under the
+ * default auto layout the widest cell wins and the table grew past its scroll
+ * box, so the Decision column — the only column with a control in it — was cut
+ * off at the right edge and the button below the table looked dead.
+ *
+ * With `table-layout: fixed` the widths below are binding and the decision cell
+ * is given room for both controls. `min-width` keeps the columns readable on a
+ * narrow panel; below that the whole table scrolls in its box, which is what
+ * `.ts-table-scroll` is for.
+ */
+.ts-import-table {
+  min-width: 860px;
+  table-layout: fixed;
+}
+
+.ts-import-table th,
+.ts-import-table td {
+  vertical-align: top;
+}
+
+.ts-import-table .ts-select-col { width: 40px; }
+.ts-import-table .ts-col-import-template { width: 200px; }
+.ts-import-table .ts-col-import-file { width: 190px; }
+.ts-import-table .ts-col-import-status { width: 130px; }
+.ts-import-table .ts-col-import-local { width: 130px; }
+/* Enough for a 108 px select plus the Compare button beside it. */
+.ts-import-table .ts-col-import-decision { width: 210px; }
+
+.ts-import-decision-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ts-import-table .ts-import-decision {
+  flex: 1 1 108px;
+  width: auto;
+  min-width: 96px;
+  max-width: 130px;
+}
+
+.ts-import-table .ts-import-decision-cell .ts-btn {
+  flex: 0 0 auto;
+}
 
 .ts-badge {
   display: inline-block;
@@ -693,6 +757,100 @@
 }
 .ts-label { display: block; font-weight: 600; margin: 14px 0 3px; font-size: 13px; }
 
+/* ---------- Add Template: way-in chooser ---------- */
+
+/* Five cards, one per way a template can enter the folder.
+   auto-fit with a 240px minimum gave four in a row and orphaned the fifth on a
+   1180px panel — the page that is literally "choose one of five" rendered as
+   4 + 1. A fixed five-column track is the honest layout; below 1020px it drops
+   to three, below 720px to one, rather than squeezing a card to unreadable. */
+.ts-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 16px 0 18px;
+}
+
+@media (max-width: 1020px) {
+  .ts-mode-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 720px) {
+  .ts-mode-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.ts-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  background: rgba(128, 128, 128, .03);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color .12s ease, background .12s ease, transform .12s ease;
+}
+
+.ts-mode-card:hover,
+.ts-mode-card:focus-visible {
+  border-color: #2f7fd1;
+  background: rgba(47, 127, 209, .07);
+  text-decoration: none;
+  color: inherit;
+  outline: none;
+}
+
+.ts-mode-card:focus-visible { box-shadow: 0 0 0 2px rgba(47, 127, 209, .35); }
+
+.ts-mode-icon {
+  font-size: 22px;
+  line-height: 1;
+  margin-bottom: 4px;
+}
+
+.ts-mode-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.ts-mode-text {
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: .7;
+}
+
+/* Body of one mode panel. A mode page shows exactly one of these, so it is a
+   plain bordered block rather than a collapsible <details>: there is nothing to
+   collapse when the user has already chosen. */
+.ts-panel-body {
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 8px;
+  padding: 4px 16px 16px;
+  margin: 12px 0;
+  background: rgba(128, 128, 128, .025);
+}
+
+/* An input and the button that acts on it, kept on one line while there is
+   room and wrapped cleanly when there is not. */
+.ts-inline-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ts-filename { max-width: 320px; }
+
+/* On the Create page the shared field panel is one part of a larger form, so
+   its own Preview/Apply row would offer two ways to save the same thing. The
+   panel keeps every field and Config card; only that row is hidden.
+   Scoped by id because the panel is a <div> there, not a <form>: a structural
+   `> .ts-actions:last-of-type` also matched the add-entry row once the wrapper
+   changed, and hiding the wrong row is worse than hiding none. */
+#ts-fields-new .ts-history-actions { display: none; }
+#ts-fields-new [data-field-panel-actions] { display: none; }
+
 .ts-breadcrumb { margin: 0 0 8px; font-size: 12px; }
 .ts-breadcrumb .ts-link { opacity: .75; }
 .ts-breadcrumb .ts-link:hover { opacity: 1; }
@@ -719,14 +877,107 @@
 
 .ts-textarea[readonly] { opacity: .8; }
 
-/* Source editor with line numbers and highlighting.
-   The <textarea> is the control; the gutter and the painted copy sit behind
-   it. Both use identical font metrics, padding and line-height, and the
-   textarea's own glyphs are transparent — only the caret is visible — so the
-   layer and the input cannot drift apart. */
-.ts-code {
+/*
+ * ---------- XML display: one structure, four callers ----------
+ *
+ * The source editor, both preview dialogs and the diff all render through
+ * .ts-xmlbox (see src/Ui/XmlView.php), so they scroll the same way, share one
+ * gutter width and one font. Three separate arrangements is what produced the
+ * original bug: the editor painted its copy inside a box that could not scroll
+ * horizontally, so a long line simply ran out from under the right edge.
+ *
+ * The rule that fixes it: exactly ONE element scrolls.
+ */
+
+.ts-xmlbox {
+  border: 1px solid rgba(128, 128, 128, .5);
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+  overflow: hidden;
+  min-height: 240px;
+  max-height: 60vh;
+}
+
+/* The scroll box. `overflow: auto` on both axes, and nothing inside it may set
+   its own overflow — a nested scroll container is what clipped the text. */
+.ts-xmlbox-scroll {
+  height: 100%;
+  max-height: 60vh;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.ts-xmlbox-rows {
   display: flex;
   align-items: stretch;
+  /* As wide as the longest line, so horizontal scrolling reaches its end
+     instead of the <pre> being squeezed to the frame's width. */
+  width: max-content;
+  min-width: 100%;
+}
+
+.ts-xmlbox-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  min-width: 46px;
+  padding: 10px 8px 10px 6px;
+  text-align: right;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  opacity: .45;
+  user-select: none;
+  border-right: 1px solid rgba(128, 128, 128, .25);
+  background: rgba(128, 128, 128, .06);
+}
+
+.ts-xmlbox-code {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 2;
+  color: inherit;
+}
+
+.ts-xmlbox-line {
+  display: block;
+  min-height: 1.5em;
+}
+
+.ts-xmlbox-line.is-target {
+  background: rgba(47, 127, 209, .18);
+  box-shadow: inset 2px 0 0 #2f7fd1;
+}
+
+/* Preview blocks fill the dialog and are the only thing that grows. */
+.ts-xmlbox-preview {
+  flex: 1 1 auto;
+  min-height: 140px;
+  max-height: none;
+}
+
+.ts-xmlbox-preview .ts-xmlbox-scroll {
+  max-height: min(52vh, 520px);
+}
+
+/*
+ * The editable source box.
+ *
+ * Same three boxes as a read-only block, with the <textarea> laid over the
+ * painted copy inside .ts-code-main. The textarea's glyphs are transparent and
+ * it no longer scrolls on its own: the outer box does, and the painted copy is
+ * translated by the textarea's scroll offset. Two scroll containers would show
+ * two scrollbars and let the copy slide away from the text it is painting.
+ */
+.ts-code {
+  display: block;
   border: 1px solid rgba(128, 128, 128, .5);
   border-radius: 4px;
   background: rgba(128, 128, 128, .06);
@@ -741,7 +992,19 @@
   box-shadow: 0 0 0 2px rgba(47, 127, 209, .25);
 }
 
+/* Its own scroll box: the frame itself must not scroll, or the gutter would
+  scroll away with the code. */
+.ts-code > .ts-xmlbox-scroll {
+  display: flex;
+  align-items: stretch;
+  max-height: 60vh;
+  overflow: auto;
+}
+
 .ts-code-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 2;
   flex: 0 0 auto;
   min-width: 46px;
   padding: 10px 8px 10px 6px;
@@ -754,37 +1017,58 @@
   white-space: pre;
   user-select: none;
   border-right: 1px solid rgba(128, 128, 128, .25);
-  background: rgba(128, 128, 128, .05);
-  will-change: transform;
+  background: rgba(128, 128, 128, .08);
 }
 
+/*
+ * The painted copy decides the size, and the textarea covers it.
+ *
+ * This is the fix for the clipped text. A textarea cannot size itself to its
+ * content, so `width: 100%` made it exactly as wide as the frame and the text
+ * simply ran past its right edge with nothing to scroll. Here the <pre> is in
+ * normal flow — `white-space: pre` gives it the longest line's width — and the
+ * textarea is an absolute overlay of that same box. The scroll box can then
+ * reach the end of the text, because its content really is that wide.
+ */
 .ts-code-main {
   position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
+  /* 0 0 auto: size from the painted content, never shrink to the frame. */
+  flex: 0 0 auto;
+  min-width: 100%;
+  min-height: 240px;
 }
 
+/* In normal flow on purpose: it is what gives .ts-code-main its width. */
 .ts-code-highlight {
-  position: absolute;
-  inset: 0;
+  position: relative;
   margin: 0;
   padding: 10px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.5;
   white-space: pre;
-  overflow: hidden;
+  overflow: visible;
   pointer-events: none;
   tab-size: 2;
   color: inherit;
-  will-change: transform;
 }
 
+/*
+ * The real control. `width`/`height` are driven from the painted layer by the
+ * script (see sizeToContent) so the textarea is exactly as large as the text:
+ * a textarea cannot size itself to its content, and a fixed size would either
+ * clip the document or add a second scrollbar.
+ */
 .ts-code-input {
-  position: relative;
+  /* An overlay of the painted box, not a sibling in the flow: it inherits the
+     exact size the <pre> computed, so the two can never disagree. */
+  position: absolute;
+  top: 0;
+  left: 0;
   z-index: 1;
   display: block;
   margin: 0;
+  padding: 10px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -801,11 +1085,13 @@
      highlight layer behind it. `currentColor` resolved to transparent here
      and made the caret invisible, which looked like the field was read-only. */
   caret-color: #2f7fd1;
-  min-height: 240px;
+  width: 100%;
   height: 100%;
-  overflow: auto;
+  overflow: hidden;
   white-space: pre;
   overflow-wrap: normal;
+  resize: none;
+  box-sizing: border-box;
 }
 
 /* No-JS / degraded fallback: when the highlight layer did not initialise
@@ -816,6 +1102,7 @@
 .ts-code-input.ts-code-input-degraded {
   color: CanvasText;
   caret-color: auto;
+  overflow: auto;
 }
 
 /* The focus ring belongs to the frame, not to the transparent textarea, or the
@@ -1190,85 +1477,12 @@
   display: none;
 }
 
-/* Numbered preview: the gutter and the XML share one scroll box, so the
-   numbers cannot drift out of step with the lines they label. */
-.ts-preview-code {
-  display: flex;
-  align-items: stretch;
-  flex: 1 1 auto;
-  min-height: 140px;
-  overflow: auto;
-  border: 1px solid rgba(128, 128, 128, .25);
-  border-radius: 5px;
-  background: rgba(128, 128, 128, .1);
-}
-
-.ts-preview-gutter {
-  flex: 0 0 auto;
-  min-width: 44px;
-  padding: 10px 8px 10px 6px;
-  text-align: right;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre;
-  opacity: .45;
-  user-select: none;
-  border-right: 1px solid rgba(128, 128, 128, .22);
-}
-
-.ts-preview-xml {
-  margin: 0;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: visible;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre;
-  tab-size: 2;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  padding: 10px;
-}
-
-.ts-preview-line {
-  display: block;
-  min-height: 1.5em;
-}
-
-.ts-preview-line.is-target {
-  background: rgba(47, 127, 209, .18);
-  box-shadow: inset 2px 0 0 #2f7fd1;
-}
-
-.ts-diff-body {
-  /* The diff rows paint their own background; reset the shared preview
-     padding so green/red fills run edge-to-edge and long lines scroll. */
-  padding: 4px 0;
-}
-
+/* Diff rows: same block, same gutter, different colour per row. The row keeps
+   the shared line box so a number beside it stays aligned. */
 .ts-diff-line {
-  display: block;
-  min-height: 1.5em;
-  padding: 0 10px;
+  padding: 0 0 0 6px;
   border-left: 3px solid transparent;
-}
-
-/* Diff gutter: one row per diff line, aligned to the same line-height as
-   .ts-diff-line so numbers and text never drift apart. The gutter itself is
-   inside the shared scroll container (.ts-preview-code), so it scrolls with
-   the body vertically but stays fixed horizontally via sticky positioning. */
-.ts-diff-gutter-row {
-  display: block;
-  min-height: 1.5em;
-  padding: 0 6px;
-  text-align: right;
-  font-size: 11px;
-  line-height: 1.5;
-  opacity: .55;
-  user-select: none;
+  margin-left: -3px;
 }
 
 .ts-diff-line-added {
@@ -1281,6 +1495,12 @@
   color: #991b1b;
   background: rgba(239, 68, 68, .15);
   border-left-color: #dc2626;
+}
+
+/* The diff paints its own row backgrounds, so the shared padding would leave
+   a strip of frame around them. */
+.ts-xmlbox-diff .ts-xmlbox-code {
+  padding: 4px 10px;
 }
 
 .ts-preview-form .ts-actions {
@@ -1374,3 +1594,169 @@
   cursor: not-allowed;
   pointer-events: none;
 }
+
+/* ---------- Share bundles (Phase 4.1) ---------- */
+
+.ts-h2 {
+  font-size: 17px;
+  margin: 0 0 6px;
+  letter-spacing: -.01em;
+}
+
+/* The export table reuses .ts-table so it inherits the border-box contract
+   (see the table-layout note above); only its column budget is its own. */
+.ts-table-bundle { min-width: 720px; table-layout: fixed; }
+.ts-col-bundle-size { width: 92px; }
+.ts-col-bundle-modified { width: 132px; }
+
+.ts-bundle-import {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.ts-bundle-import .ts-label { margin: 0; }
+
+/* Class badges. Color alone is not enough — each badge also says its class in
+   words, so a colour-blind reader and a monochrome screenshot both work. */
+.ts-bundle-class { text-transform: none; }
+
+.ts-bundle-new { border-color: rgba(47, 158, 91, .8); }
+.ts-bundle-identical { border-color: rgba(128, 128, 128, .45); opacity: .7; }
+.ts-bundle-conflict { border-color: rgba(208, 139, 31, .9); }
+.ts-bundle-invalid,
+.ts-bundle-unsafe { border-color: rgba(217, 83, 79, .9); }
+.ts-bundle-duplicate,
+.ts-bundle-oversized,
+.ts-bundle-unreadable { border-color: rgba(208, 139, 31, .9); }
+.ts-bundle-ignored { opacity: .6; }
+
+.ts-bundle-reason {
+  font-size: 11px;
+  line-height: 1.35;
+  margin-top: 3px;
+  word-break: break-word;
+}
+
+/* The action selector sits in a table cell; without an explicit width the
+   native arrow overlaps the value (same problem the config-entry selects had). */
+.ts-table-bundle .ts-bundle-action {
+  width: 100%;
+  min-width: 0;
+  max-width: 130px;
+  flex: initial;
+  padding-right: 2px;
+}
+
+.ts-table-bundle td { vertical-align: top; }
+
+/* ---------- Primary repository (Phase 4.2) ---------- */
+
+/*
+ * The status line answers "what state is this link in" before the form is
+ * read: configured, permission, token, cache age. It is one row so the page
+ * does not grow a dashboard for four words.
+ *
+ * No background colour, and no fixed text colour: the plugin's first rule is
+ * that it inherits the WebGUI theme (`color: inherit`, translucent greys). A
+ * fixed `#fafbfc` here rendered light grey text (#f2f2f2 from Theme--black) on
+ * a near-white strip — measured in a browser, contrast ratio ≈ 1.1:1, i.e.
+ * invisible. The state is carried by the left border and the badge only.
+ */
+.ts-repo-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  /* Inherited translucent border, like every other panel in this stylesheet:
+     a fixed #d5d9de is nearly invisible on the black theme and glaring on the
+     white one. */
+  border: 1px solid rgba(128, 128, 128, .26);
+  border-left-width: 4px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, .06);
+}
+
+.ts-repo-status-ok   { border-left-color: rgba(47, 158, 91, .9); }
+.ts-repo-status-warn { border-left-color: rgba(208, 139, 31, .95); }
+.ts-repo-status-bad  { border-left-color: rgba(217, 83, 79, .95); }
+
+.ts-repo-badge {
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgba(127, 127, 127, .14);
+}
+
+.ts-repo-identity {
+  font-family: var(--ts-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: .92em;
+  word-break: break-all;
+}
+
+/*
+ * Fixed layout with an explicit width budget, for the same reason the template
+ * list needed one: under auto layout the widest cell decides the column, and a
+ * single long repository path or overview line pushed this table 248 px past
+ * its 1180 px panel on the device.
+ *
+ * Budget (panel 1180, table padding 20×2 per cell already inside border-box):
+ *   Template 460 + Path 380 + Size 92 + State 116 = 1048, plus cell padding
+ *   → fits with room to spare, and the two long columns truncate instead of
+ *   pushing the table sideways.
+ */
+.ts-table-repo { min-width: 640px; table-layout: fixed; }
+.ts-table-repo th, .ts-table-repo td { vertical-align: top; }
+.ts-col-repo-name { width: 460px; }
+.ts-col-repo-path { width: 380px; }
+.ts-col-repo-size { width: 92px; }
+.ts-col-repo-state { width: 116px; }
+.ts-table-repo td { overflow: hidden; }
+.ts-repo-overview { font-size: .88em; }
+
+.ts-repo-state {
+  font-size: .85em;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+}
+.ts-repo-state-ok        { color: #2e9e5b; }
+.ts-repo-state-bad       { color: #d08b1f; }
+.ts-repo-state-unchecked { color: inherit; opacity: .55; }
+
+.ts-repo-row-rejected .ts-name { opacity: .75; }
+
+/* A sortable column heading is a link, so the list keeps working without a
+   script and a sort stays a URL (it can be bookmarked, and the browser's own
+   back button undoes it). The arrow is text, not an icon font: it renders in
+   every theme and is readable in a monochrome screenshot. */
+.ts-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+  text-decoration: none;
+  opacity: .75;
+  white-space: nowrap;
+}
+
+.ts-sort:hover { opacity: 1; text-decoration: underline; }
+
+.ts-sort.is-active {
+  opacity: 1;
+  color: #2f7fd1;
+}
+
+.ts-sort-arrow {
+  font-size: 10px;
+  line-height: 1;
+  /* Reserved width on every sortable heading, so switching the sort does not
+     shift the label sideways by the width of an arrow. */
+  display: inline-block;
+  min-width: 8px;
+}
+
+.ts-table thead th .ts-sort { font-size: 11px; }

@@ -159,11 +159,6 @@ DEFAULT_CHANGELOG = """# Changelog
 All notable changes are documented here. Versions are the build time,
 `YYYY.MM.DD.HHMMSS`.
 
-## [Unreleased]
-
-### Added
-- Queued change from the unreleased section.
-
 ## [2020.01.01.000000]
 
 ### Added
@@ -478,15 +473,13 @@ class MakePlgTests(SandboxTestCase):
 
         self.assertEqual(version, BASE_VERSION)
         self.assertIn("Baseline feature for the released version", changes)
-        self.assertNotIn("Queued change", changes)
         self.assertNotIn("Older fix", changes)
-        self.assertNotIn("Unreleased", changes)
         self.assertTrue(changes.startswith(f"### {BASE_VERSION}"))
 
     def test_heading_with_trailing_prose_is_matched(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}] - Phase 1\n\n"
+            f"# Changelog\n\n## [{BASE_VERSION}] - Phase 1\n\n"
             "### Added\n- Feature behind a decorated heading.\n\n"
             f"## [{OLD_VERSION}]\n\n### Fixed\n- Old fix.\n",
         )
@@ -503,7 +496,7 @@ class MakePlgTests(SandboxTestCase):
 
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01.000001]\n\n"
+            "# Changelog\n\n## [2020.01.01.000001]\n\n"
             "### Added\n- Wrong version.\n\n"
             f"## [{BASE_VERSION}]\n\n### Added\n- Right version.\n",
         )
@@ -525,7 +518,7 @@ class MakePlgTests(SandboxTestCase):
 
     def test_missing_section_fails_for_a_release_build(self):
         # VERSION untouched: this is what the release workflow builds, so the
-        # section must exist. [Unreleased] is not an acceptable substitute.
+        # section must exist. There is no staging section to fall back to.
         self.sandbox.write("plugin/VERSION", "2026.09.09.101010\n")
 
         result = self.sandbox.make_plg()
@@ -549,7 +542,7 @@ class MakePlgTests(SandboxTestCase):
     def test_empty_section_fails(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}]\n\n"
+            f"# Changelog\n\n## [{BASE_VERSION}]\n\n"
             f"## [{OLD_VERSION}]\n\n### Fixed\n- Old fix.\n",
         )
 
@@ -558,34 +551,27 @@ class MakePlgTests(SandboxTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is empty", result.stderr)
 
-    def test_local_build_borrows_unreleased(self):
-        """VERSION= override with no section is a throwaway build, not a release."""
+    def test_local_build_without_a_section_fails(self):
+        """VERSION= override is still a build; a missing section is an error."""
 
         result = self.sandbox.make_plg(version="2026.12.06.150000")
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("using [Unreleased]", result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("has no '## [2026.12.06.150000]' section", result.stderr)
 
-        version, changes = self.sandbox.plg_changes()
-
-        self.assertEqual(version, "2026.12.06.150000")
-        self.assertIn("Queued change from the unreleased section", changes)
-        self.assertTrue(changes.startswith("### 2026.12.06.150000"))
-
-    def test_local_build_prefers_its_own_section(self):
+    def test_local_build_with_its_own_section_builds(self):
         result = self.sandbox.make_plg(version=BASE_VERSION)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("[Unreleased]", result.stderr)
 
         _, changes = self.sandbox.plg_changes()
         self.assertIn("Baseline feature", changes)
-        self.assertNotIn("Queued change", changes)
+        self.assertNotIn("Older fix", changes)
 
     def test_xml_metacharacters_are_escaped(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}]\n\n"
+            f"# Changelog\n\n## [{BASE_VERSION}]\n\n"
             "### Changed\n"
             "- The `<FILE Name=\"x\">` block and the `&version;` entity.\n"
             "- **Bold** and a bare & ampersand.\n\n"
@@ -627,7 +613,7 @@ class MakePlgTests(SandboxTestCase):
     def test_legacy_date_only_version_still_builds_with_a_warning(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            "# Changelog\n\n## [Unreleased]\n\n## [2020.01.01]\n\n"
+            "# Changelog\n\n## [2020.01.01]\n\n"
             "### Added\n- Baseline feature.\n",
         )
         self.sandbox.write("plugin/VERSION", "2020.01.01\n")
@@ -711,15 +697,15 @@ class PrepareTests(SandboxTestCase):
         self.assertNotIn("chore(release)", section)
         self.assertNotIn("Maintenance", section)
 
-    def test_unreleased_notes_are_archived_once_not_twice(self):
-        """develop's [Unreleased] and the parsed commits describe the same work.
+    def test_section_is_generated_from_commits_only(self):
+        """The release body is the pending commits, with no staging section.
 
-        Without a back-sync develop's [Unreleased] is never emptied, so it is
-        still full of the notes for the commits being released. Concatenating
-        both would print every change twice in one section.
+        A hand-written section for an older version must survive untouched:
+        the new section is inserted above it, never merged into it.
         """
 
         self.sandbox.commit("feat: add the shared thing")
+        self.sandbox.commit("fix: repair the shared thing")
 
         result, _ = self.sandbox.prepare()
 
@@ -730,22 +716,19 @@ class PrepareTests(SandboxTestCase):
             "## [", 1
         )[0]
 
-        self.assertEqual(
-            section.count("- Queued change from the unreleased section"),
-            1,
-            section,
-        )
         self.assertEqual(section.count("### Added"), 1, section)
-        # The bullet the commits contributed is still there.
         self.assertIn("- add the shared thing", section)
+        self.assertIn("- repair the shared thing", section)
+        # No double grouping of the same heading, and nothing from the past.
+        self.assertNotIn("Baseline feature", section)
 
     def test_the_release_commit_lands_on_develop_itself(self):
         """develop must advance, or it stays one release behind forever.
 
         The commit is made on develop (not on a side branch) and the workflow
         pushes it; `develop -> main` is then a full merge, so both branches end
-        up identical. A side branch would leave develop's VERSION stale and its
-        [Unreleased] would keep re-shipping notes that already went out.
+        up identical. A side branch would leave develop's VERSION stale and the
+        next release would re-ship notes that already went out.
         """
 
         self.sandbox.commit("feat: add the shared thing")
@@ -811,12 +794,18 @@ class PrepareTests(SandboxTestCase):
         changelog = self.sandbox.changelog_on_disk()
         self.assertIn(f"## [{RELEASE_VERSION}]", changelog)
         self.assertIn("- add the shared thing", changelog)
-        self.assertIn("## [Unreleased]", changelog)
+        # No staging section: the new version section is the topmost one.
+        self.assertNotIn("[Unreleased]", changelog)
         # History survives, and the previous release is still intact.
         self.assertIn("Baseline feature for the released version", changelog)
         self.assertIn("Older fix that belongs to the previous release", changelog)
         self.assertLess(
-            changelog.index("## [Unreleased]"),
+            changelog.index(f"## [{RELEASE_VERSION}]"),
+            changelog.index(f"## [{BASE_VERSION}]"),
+        )
+        # The header block stays above the version list.
+        self.assertLess(
+            changelog.index("# Changelog"),
             changelog.index(f"## [{RELEASE_VERSION}]"),
         )
 
@@ -824,14 +813,7 @@ class PrepareTests(SandboxTestCase):
         version, changes = self.sandbox.plg_changes()
         self.assertEqual(version, RELEASE_VERSION)
         self.assertIn("add the shared thing", changes)
-        self.assertIn("Queued change from the unreleased section", changes)
         self.assertNotIn("Baseline feature", changes)
-
-        # [Unreleased] survives as an empty section, so development can carry on.
-        unreleased_body = changelog.split("## [Unreleased]", 1)[1].split(
-            f"## [{RELEASE_VERSION}]", 1
-        )[0].strip()
-        self.assertEqual(unreleased_body, "")
 
         self.assertEqual(
             self.sandbox.git("log", "-1", "--format=%s").strip(),
@@ -1111,13 +1093,12 @@ class ReleaseNotesTests(SandboxTestCase):
         notes = output.read_text(encoding="utf-8")
         self.assertIn(f"Template Studio {BASE_VERSION}", notes)
         self.assertIn("Baseline feature", notes)
-        self.assertNotIn("Queued change", notes)
         self.assertNotIn("Older fix", notes)
 
     def test_notes_refuse_an_empty_section(self):
         self.sandbox.write(
             "CHANGELOG.md",
-            f"# Changelog\n\n## [Unreleased]\n\n## [{BASE_VERSION}]\n\n"
+            f"# Changelog\n\n## [{BASE_VERSION}]\n\n"
             f"## [{OLD_VERSION}]\n",
         )
         output = self.sandbox.base / "notes.md"

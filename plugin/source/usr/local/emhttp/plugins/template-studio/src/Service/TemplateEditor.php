@@ -194,6 +194,15 @@ final class TemplateEditor
      * configs() yields every <Config> child in document order, so the nth
      * entry belongs to the nth element.
      *
+     * Each element is also addressable as `#<n>`, its position in document
+     * order. The panel sends these instead of the derived hash: the hash
+     * includes Name, Target and order, so renaming or reordering an entry
+     * changed every id after it and the next edit referred to an entry that no
+     * longer existed. A position is stable for exactly as long as the browser's
+     * list matches the document, which is the premise the change set already
+     * relies on, and it still addresses nothing but a <Config> child of this
+     * document.
+     *
      * @return array<string,\DOMElement>
      */
     private function configNodes(TemplateDocument $doc): array
@@ -204,6 +213,7 @@ final class TemplateEditor
         foreach ($doc->configs() as $index => $entry) {
             if (isset($elements[$index])) {
                 $nodes[$entry->id] = $elements[$index];
+                $nodes['#' . $index] = $elements[$index];
             }
         }
         return $nodes;

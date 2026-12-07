@@ -5,10 +5,14 @@ Template Studio releases are cut by GitHub Actions, not by hand. A release is
 `YYYY.MM.DD.HHMMSS` - and never SemVer.
 
 ```
-develop ──daily job──▶ automation/release (develop + 1 release commit) ──full merge──▶ main ──▶ vYYYY.MM.DD.HHMMSS
-   ▲                                                                                     │
-   └──────────────── normal merge when develop next needs main ──────────────────────────┘
+develop ──daily job──▶ develop + 1 release commit ──full merge──▶ main ──▶ vYYYY.MM.DD.HHMMSS
+   ▲                                                                │
+   └──────────── normal merge when develop next needs main ─────────┘
 ```
+
+The release commit lands **on `develop` itself**, so `develop` carries the same
+version, CHANGELOG section and `.plg` as `main` right after the merge, and no
+`main → develop` back-sync is ever needed.
 
 ## Version rules
 
@@ -21,7 +25,7 @@ develop ──daily job──▶ automation/release (develop + 1 release commit)
 | Releases per day | **unlimited** — each release gets its own build time |
 | Monotonic | the new version must be **strictly greater than the newest released tag** |
 | Idempotency | the tag — one build time is never published twice |
-| Local dev build | `VERSION=$(date +%Y.%m.%d.%H%M%S) bash plugin/make-plg.sh` (never committed) |
+| Local dev build | `VERSION=<a version with a CHANGELOG section> bash plugin/make-plg.sh` (never committed) |
 
 The time part is not decoration. Unraid only offers an update when the version
 string changes, so two builds on one day must not share a value; that is why
@@ -77,26 +81,26 @@ committed `.plg` matches `plugin/VERSION` and its CHANGELOG section).
 ```text
 pending commits in origin/main..origin/develop?
   none                         -> do nothing
-  release-producing            -> automation/release + PR into main
-  docs/test/build/ci/chore     -> automation/sync    + PR into main
+  release-producing            -> release commit on develop + PR into main
+  docs/test/build/ci/chore     -> plain PR develop -> main (no release)
 ```
 
-Both branches are **develop plus nothing else**: a release branch is develop
-with one extra commit that stamps the version, archives `[Unreleased]` and
-rebuilds the `.plg`; a sync branch is develop as it stands. The pull request
-into `main` is therefore a **full merge** - every file, including
-`plugin/VERSION`, comes from develop. Nothing is excluded or special-cased.
+The release commit is **develop plus one commit**: it stamps
+`plugin/VERSION`, prepends a new `## [YYYY.MM.DD.HHMMSS]` CHANGELOG section
+built from the pending commits, and rebuilds the `.plg`. The pull request into
+`main` is therefore a **full merge** - every file, including `plugin/VERSION`,
+comes from develop. Nothing is excluded or special-cased.
 
-The branch name is fixed (`automation/release`, `automation/sync`), not dated.
-Releases may happen several times a day, and a dated name would leave yesterday's
-release PR open while a second branch rewrote the same three files. A fixed name
-means a rerun refreshes the pending PR instead of racing it.
+The branch name is fixed (`develop`), not dated. Releases may happen several
+times a day, and a dated branch would leave yesterday's release PR open while a
+second one rewrote the same three files. A fixed name means a rerun refreshes
+the pending PR instead of racing it.
 
 Both paths enable auto-merge with a merge commit. Checks still gate the merge: a
 red CI leaves the PR open.
 
 Manual run with `dry_run=true` prints the plan (commits, decision, candidate
-version) and creates nothing - no branch, no commit, no tag, no Release.
+version) and creates nothing - no commit, no tag, no Release.
 
 ### `publish-release.yml` - after a push to `main`
 
@@ -123,20 +127,14 @@ the chain release PR → publish would break.
 
 ## `make-plg.sh` and `<CHANGES>`
 
-`<CHANGES>` is no longer written by hand. The script extracts the
+`<CHANGES>` is never written by hand. The script extracts the
 `## [<plugin/VERSION>]` section of `CHANGELOG.md`, escapes XML metacharacters,
-and refuses a missing or empty section. Two cases are distinguished:
+and refuses a missing or empty section - for release builds and for local
+`VERSION=...` builds alike. There is no staging section to fall back to.
 
-| Build | Section used |
-| --- | --- |
-| `VERSION` untouched (= `plugin/VERSION`) | the exact section; a missing one is an error |
-| `VERSION=... ` override (local build) | the exact section, or `[Unreleased]` with a note |
-
-The override fallback is what keeps `VERSION=$(date +%Y.%m.%d.%H%M%S)
-bash plugin/make-plg.sh` usable for a throwaway build without writing a
-changelog entry for it. A release cannot slip through that path:
-`date_release.py verify` rejects any `.plg` whose first `<CHANGES>` line is not
-`### <version>`, and rejects content leaking from `[Unreleased]`.
+The export path means a local build needs a section that exists: build the
+version already in `plugin/VERSION`, or write a throwaway section first. That
+keeps `<CHANGES>` honest instead of silently shipping an empty block.
 
 ## Manual GitHub settings
 
@@ -175,7 +173,7 @@ workflow run:
 | `is in the future compared with` | `plugin/VERSION` was hand-edited to a future date; correct it on develop |
 | `already exists; refusing to republish` | that build time is already tagged; nothing is wrong, this run is a duplicate |
 | `No pending commits` | `main` already contains everything in `develop` |
-| `already has a section for ...` | develop pre-wrote a CHANGELOG section for a version the automation is about to generate; delete it and let the release write it |
+| `already has a section for ...` | the CHANGELOG already has a section for the build time about to be stamped; that version was published (or hand-written) already. Delete the stale one only if it was never released |
 | the release PR shows conflicts | develop and main diverged and were not merged; merge `main` into `develop` and let auto-merge retry. The automation never resolves conflicts by side |
 | `did not move forward` in the publish log | `plugin/VERSION` went backwards on `main`; no tag was created |
 | auto-merge error | *Allow auto-merge* is off, or the checks are not selected in the ruleset |
@@ -190,8 +188,8 @@ python3 .github/scripts/date_release.py prepare \
 # rebuild the .plg from the current CHANGELOG section
 bash plugin/make-plg.sh
 
-# throwaway build with a fresh timestamp, using [Unreleased] for <CHANGES>
-VERSION="$(date +%Y.%m.%d.%H%M%S)" bash plugin/make-plg.sh
+# throwaway build with a fresh timestamp; needs its own CHANGELOG section
+VERSION="2026.12.06.150000" bash plugin/make-plg.sh
 
 # prove the committed .plg belongs to the current version
 python3 .github/scripts/date_release.py verify \

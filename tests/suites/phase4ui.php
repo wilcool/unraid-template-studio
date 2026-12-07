@@ -190,7 +190,7 @@ TsTest::ok('each layer carries a one-line reason',
 
 // The appdata prefix reaches the starter XML of a new template.
 (new \TemplateStudio\Service\SettingsStore($fs))->save(['defaultAppdataPath' => '/mnt/cache/appdata']);
-$newPage = PageView::render(['view' => 'new'], 'csrf-ui', $catalog, $backup, $log, $fs);
+$newPage = PageView::render(['view' => 'new', 'mode' => 'manual'], 'csrf-ui', $catalog, $backup, $log, $fs);
 // The starter lives inside a <textarea>, so its quotes are entity-escaped in
 // the served HTML; the assertion has to read it the way the browser will.
 TsTest::ok('a new template prefills the configured appdata prefix',
@@ -223,9 +223,13 @@ TsTest::ok('the code input stays transparent when focused',
     && str_contains($script, 'function setValue(next)'));
 TsTest::ok('programmatic value changes repaint the layer',
     str_contains($script, 'target.setValue(formatted)'));
+// One XML display for the editor, both previews and the diff: the block is
+// emitted by src/Ui/XmlView.php and painted by one script function, so the
+// four callers cannot drift apart.
 TsTest::ok('previews render with a line-number gutter',
-    str_contains($settingsPage, 'ts-preview-code')
-    || str_contains($script, 'function paintNumberedLines'));
+    str_contains($settingsPage, 'ts-xmlbox')
+    && str_contains($script, 'function paintXmlBlock')
+    && str_contains($editPage, 'ts-xmlbox-gutter'));
 TsTest::ok('the painted layer scrolls with the textarea',
     str_contains($script, 'highlight.style.transform')
     && str_contains($script, 'gutter.style.transform'));
@@ -250,3 +254,54 @@ TsTest::ok('token colours are defined for every construct',
 TsTest::ok('the conflict state has its own colour, not the error one',
     str_contains($styles, '.ts-save-state-conflict') && str_contains($styles, '.ts-save-state-failed'));
 TsTest::ok('the drag state is styled', str_contains($styles, '.ts-config-dragging'));
+
+/* ====================================================================== *
+ * Import plan — the two defects only a real browser showed
+ *
+ * Both were found on a 7.4.1 device with a real archive, after the structural
+ * assertions above had all passed: the markup was correct and the panel was
+ * still wrong to use. They are pinned here so a stylesheet or script edit
+ * elsewhere cannot quietly bring them back.
+ * ====================================================================== */
+
+TsTest::section('phase4 ui: import plan toolbar');
+
+// 1. The filter box had no visible hint. It has no <label> — it sits in the
+//    batch toolbar beside a checkbox — so without a hint it renders as an empty
+//    rectangle and a sighted user cannot tell what it filters.
+TsTest::ok('the import filter carries a visible hint',
+    str_contains($script, "search.setAttribute('placeholder'"));
+TsTest::ok('the import filter is described for assistive technology',
+    str_contains($script, "search.setAttribute('aria-label'"));
+// The label was written twice and the second write silently won. One
+// assignment per attribute is the contract, not "the attribute exists".
+preg_match_all("/search\\.setAttribute\\('aria-label',/", $script, $ariaLabels);
+TsTest::eq('the filter\'s accessible name is assigned exactly once', 1, count($ariaLabels[0]));
+TsTest::ok('the description says what it filters by',
+    str_contains($script, 'Filter templates by name or file'));
+
+// 2. The wrapper around the input was unsized, so the input's own
+//    `flex: 1 1 260px` applied to nothing and it collapsed to a stub.
+TsTest::ok('the filter wrapper can grow',
+    str_contains($styles, '.ts-import-search') && str_contains($styles, 'flex: 1 1 260px'));
+TsTest::ok('the filter wrapper is what the script tags',
+    str_contains($script, "'ts-inline-row ts-import-search'"));
+
+// 3. Filtering searched the template <Name> and re-searched the row identity.
+//    The filename is now its own attribute, so the file the user picked is
+//    findable even when the template name is empty.
+TsTest::ok('the row exposes the filename for filtering',
+    str_contains($script, "tr.setAttribute('data-import-file'"));
+TsTest::ok('the filter searches name and filename',
+    str_contains($script, "row.getAttribute('data-import-file')")
+    && str_contains($script, "row.getAttribute('data-import-name')"));
+TsTest::ok('a missing attribute cannot break the filter',
+    str_contains($script, "(row.getAttribute('data-import-name') || '')"));
+
+// 4. The chooser's five cards are one row at panel width. It shipped as 4+1
+//    because the grid was `auto-fit`; the count is the contract.
+TsTest::ok('the mode grid declares five explicit columns',
+    str_contains($styles, 'grid-template-columns: repeat(5, minmax(0, 1fr))'));
+TsTest::ok('the mode grid collapses at a stated breakpoint',
+    str_contains($styles, '@media (max-width: 1020px)')
+    && str_contains($styles, 'repeat(3, minmax(0, 1fr))'));

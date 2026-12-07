@@ -160,18 +160,66 @@ final class PluginDataPurger
             @rmdir($logDir);
         }
 
+        // The repository tree cache is disposable by design (its own class says
+        // deleting the directory costs one request), but "clear plugin data"
+        // that leaves a snapshot of a repository listing behind is not what the
+        // button says — and the snapshot is derived from someone's repository,
+        // so it is also the one file a user would not expect to survive.
+        $cacheFiles = 0;
+        $cacheBytes = 0;
+        foreach ($this->cacheTargets() as $target) {
+            $size = $this->removeFile($target['path'], $target['root']);
+            if ($size !== null) {
+                $cacheFiles++;
+                $cacheBytes += $size;
+            }
+        }
+        $cacheDir = $this->pluginDir . DIRECTORY_SEPARATOR . Config::CACHE_DIR;
+        if (!is_link($cacheDir)) {
+            @rmdir($cacheDir); // only succeeds when empty
+        }
+
         return [
             'scope'         => $scope,
             'templates'     => $templates,
             'versions'      => $versions,
             'backupBytes'   => $backupBytes,
-            'files'         => $files,
-            'settingsBytes' => $settingsBytes,
+            'files'         => $files + $cacheFiles,
+            'settingsBytes' => $settingsBytes + $cacheBytes,
             // One number the UI can quote: everything that left flash. On
             // hardware the first version reported freedBytes=0B while removing
             // eight versions, because the backup bytes were tracked separately.
-            'freedBytes'    => $backupBytes + $settingsBytes,
+            'freedBytes'    => $backupBytes + $settingsBytes + $cacheBytes,
         ];
+    }
+
+    /**
+     * Every regular file in the repository cache directory.
+     *
+     * Walked rather than listed, because the file names are hashes of a key
+     * this class cannot recompute. Each candidate still goes through
+     * removeFile(), so symlinks and anything resolving outside the directory
+     * are refused rather than followed.
+     *
+     * @return list<array{path:string,root:string}>
+     */
+    private function cacheTargets(): array
+    {
+        $root = $this->pluginDir . DIRECTORY_SEPARATOR . Config::CACHE_DIR;
+        if (is_link($root) || !is_dir($root)) {
+            return [];
+        }
+        $targets = [];
+        foreach (@scandir($root) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') {
+                continue;
+            }
+            $path = $root . DIRECTORY_SEPARATOR . $entry;
+            if (is_file($path)) {
+                $targets[] = ['path' => $path, 'root' => $root];
+            }
+        }
+        return $targets;
     }
 
     /**
@@ -198,6 +246,12 @@ final class PluginDataPurger
         // Config::SETTING_FILES is the single list FilesystemAdapter also
         // checks, so a settings file can never exist that this purge misses.
         foreach (Config::SETTING_FILES as $name) {
+            $targets[] = ['path' => $this->pluginDir . DIRECTORY_SEPARATOR . $name, 'root' => $this->pluginDir];
+        }
+        // A build before this one stored a repository token here. The plugin no
+        // longer reads the file, so leaving it behind would leave a credential
+        // on flash that the user cannot see and cannot delete from the UI.
+        foreach (Config::LEGACY_SETTING_FILES as $name) {
             $targets[] = ['path' => $this->pluginDir . DIRECTORY_SEPARATOR . $name, 'root' => $this->pluginDir];
         }
         return $targets;

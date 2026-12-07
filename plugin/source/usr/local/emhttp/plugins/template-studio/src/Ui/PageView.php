@@ -52,7 +52,7 @@ final class PageView
         try {
             $body = match ($view) {
                 'edit'        => self::editView($get, $catalog, $backup, $csrf),
-                'new'         => self::newView($csrf, $fs),
+                'new'         => self::newView($get, $csrf, $fs, $catalog),
                 'settings'    => self::settingsView($get, $catalog, $backup, $csrf, $log, $fs),
                 'diagnostics' => self::diagnosticsView(),
                 default       => self::listView($get, $catalog, $backup, $csrf, $log),
@@ -115,11 +115,25 @@ final class PageView
         }
         $filters = ['status' => $status, 'origin' => $origin];
 
+        // Sorting is a property of the view, not of the catalog: the API keeps
+        // its stable user-then-filename order so an id cannot appear to move
+        // between two calls, and the list decides what a reader sees first.
+        // Newest change first is the default because that is the answer to
+        // "what did I just do".
+        $sort = (string)($get['sort'] ?? 'modified');
+        if (!in_array($sort, self::SORTS, true)) {
+            $sort = 'modified';
+        }
+        $dir = strtolower((string)($get['dir'] ?? ''));
+        if (!in_array($dir, ['asc', 'desc'], true)) {
+            $dir = $sort === 'modified' ? 'desc' : 'asc';
+        }
+
         // Counts describe the whole catalog, never the filtered view: a card
         // that says "3 user templates" must not change to "1" just because a
         // search is active, or the numbers stop meaning anything.
         $all    = $catalog->all();
-        $rows   = $catalog->list($search !== '' ? $search : null, $filters);
+        $rows   = self::sortRows($catalog->list($search !== '' ? $search : null, $filters), $sort, $dir);
         $filtered = $search !== '' || $status !== '' || $origin !== '';
 
         $counts = ['user' => 0, 'system' => 0, 'invalid' => 0, 'shadowed' => 0];
@@ -153,6 +167,10 @@ final class PageView
 
         $html .= '<form class="ts-toolbar" method="get" action="">'
             . '<input type="hidden" name="view" value="list">'
+            // The current order travels with the search form, so pressing
+            // Search does not silently drop the sort the user just picked.
+            . '<input type="hidden" name="sort" value="' . self::esc($sort) . '">'
+            . '<input type="hidden" name="dir" value="' . self::esc($dir) . '">'
             . '<input class="ts-input ts-search" type="search" name="search" value="' . self::esc($search) . '" placeholder="Search name, filename, repository, category" aria-label="Search templates">'
             . '<label class="ts-filter-label" for="ts-filter-status">Status</label>'
             . '<select class="ts-input ts-filter ts-filter-status" id="ts-filter-status" name="status" aria-label="Filter by validation status">'
@@ -176,7 +194,7 @@ final class PageView
             . '<option value="system"' . ($origin === 'system' ? ' selected' : '') . '>System</option>'
             . '</select>'
             . '<button class="ts-btn" type="submit">Search</button>'
-            . ($filtered ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list']) . '">Clear</a>' : '')
+            . ($filtered ? '<a class="ts-link ts-toolbar-clear" href="' . self::url(['view' => 'list', 'sort' => $sort, 'dir' => $dir]) . '">Clear</a>' : '')
             . '<span class="ts-toolbar-spacer"></span>'
             . ($csrf !== null ? '<a class="ts-btn ts-btn-new" href="' . self::url(['view' => 'new']) . '">New</a>' : '')
             . '</form>';
@@ -201,6 +219,14 @@ final class PageView
                 . ' system template(s) share a filename with a user template and are shadowed by it.</p>';
         }
 
+        // Only validated values travel into the sort links: the search term is a
+        // free string but is escaped on the way out, the two filters are
+        // already known to be in their enums.
+        $keep = [];
+        if ($search !== '') { $keep['search'] = $search; }
+        if ($status !== '') { $keep['status'] = $status; }
+        if ($origin !== '') { $keep['origin'] = $origin; }
+
         if ($rows === []) {
             $html .= '<div class="ts-empty"><p>No templates found.</p>'
                 . '<p class="ts-muted">Unraid stores user templates in <code>/boot/config/plugins/dockerMan/templates-user/</code>. '
@@ -220,15 +246,26 @@ final class PageView
                     . ' placeholder="Tools: MediaApp:Video" aria-label="Space-separated Category paths">'
                     . '<button class="ts-btn" type="button" data-action="batch-category-add">Add labels</button>'
                     . '<button class="ts-btn" type="button" data-action="batch-category-replace">Replace labels</button>'
+                    // Export sits with the other batch actions because it acts on
+                    // the same selection. The archive holds the selected .xml
+                    // files and nothing else — no manifest, no README, no images.
+                    . '<button class="ts-btn" type="button" data-action="batch-export">Export ZIP</button>'
                     . '<button class="ts-btn ts-btn-danger" type="button" data-action="batch-delete">Delete selected</button>'
                     . '</div><div class="ts-batch-results" data-batch-results aria-live="polite"></div>';
             }
             $html .= '<div class="ts-table-scroll"><table class="ts-table ts-table-list"><thead><tr>'
                 . '<th class="ts-select-col"><input type="checkbox" data-batch-select-all aria-label="Select all editable templates on this page"'
                 . ($hasWritableRows ? '' : ' disabled') . '></th>'
-                . '<th class="ts-col-template">Template</th><th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
+                // Only the two columns that answer a real question are sortable
+                // ("which is this" and "what changed last"); sorting by
+                // Repository or Status would put a badge above a name, which
+                // reads as a shuffled list rather than an ordered one.
+                . '<th class="ts-col-template">' . self::sortHeader('name', 'Template', $sort, $dir, $keep) . '</th>'
+                . '<th class="ts-col-origin">Origin</th><th class="ts-col-repository">Repository</th>'
                 . '<th class="ts-col-category">Category</th>'
-                . '<th class="ts-col-status">Status</th><th class="ts-col-modified">Modified</th><th class="ts-actions-col">Actions</th>'
+                . '<th class="ts-col-status">Status</th>'
+                . '<th class="ts-col-modified">' . self::sortHeader('modified', 'Modified', $sort, $dir, $keep) . '</th>'
+                . '<th class="ts-actions-col">Actions</th>'
                 . '</tr></thead><tbody>';
 
             foreach ($pageRows as $row) {
@@ -250,6 +287,100 @@ final class PageView
      * values, and only a fixed set of context keys is rendered, so this panel
      * cannot leak a template's contents (SECURITY.md §7).
      */
+    /**
+     * Sort keys the list accepts, and the direction each one starts in.
+     *
+     * `modified` starts descending (newest first) and `name` ascending,
+     * because those are the two orders a reader actually wants: "what changed"
+     * and "where is that template". Clicking the active column flips it; the
+     * key is compared against this list, never passed through to a comparator.
+     */
+    public const SORTS = ['name', 'modified'];
+    private const SORT_DEFAULT_DIR = ['name' => 'asc', 'modified' => 'desc'];
+    private const SORT_LABEL = ['name' => 'Template', 'modified' => 'Modified'];
+
+    /**
+     * Order the rows for display.
+     *
+     * The catalog's own order (user first, then filename) is the tiebreaker for
+     * every sort, so two rows with the same mtime — a batch import writes both
+     * inside one second — never swap places between two requests and a pager
+     * cannot show the same row twice.
+     *
+     * @param list<array> $rows
+     * @return list<array>
+     */
+    private static function sortRows(array $rows, string $sort, string $dir): array
+    {
+        if (!in_array($sort, self::SORTS, true)) {
+            return $rows;
+        }
+        $sign = $dir === 'desc' ? -1 : 1;
+
+        // Rank by the catalog's original position and use it as the tiebreaker:
+        // usort is not stable on the keys it is not comparing, so the fallback
+        // is materialised explicitly instead of being assumed.
+        $ranks = [];
+        foreach (array_values($rows) as $rank => $row) {
+            $ranks[(string)$row['id']] = $rank;
+        }
+        usort($rows, static function (array $a, array $b) use ($sort, $sign, $ranks): int {
+            $tie = ($ranks[(string)$a['id']] ?? 0) <=> ($ranks[(string)$b['id']] ?? 0);
+            if ($sort === 'modified') {
+                $left  = (string)($a['modifiedAt'] ?? '');
+                $right = (string)($b['modifiedAt'] ?? '');
+                // A file with no mtime has nothing to sort on; it goes to the
+                // end of a newest-first list rather than pretending to be the
+                // newest thing on flash.
+                if ($left === '' || $right === '') {
+                    if ($left === $right) {
+                        return $tie;
+                    }
+                    return $left === '' ? 1 : -1;
+                }
+                // ISO-8601 UTC strings compare correctly as bytes.
+                $cmp = strcmp($left, $right);
+                return $cmp !== 0 ? $sign * $cmp : $tie;
+            }
+
+            $cmp = strcasecmp(
+                (string)($a['displayName'] ?? $a['name'] ?? ''),
+                (string)($b['displayName'] ?? $b['name'] ?? '')
+            );
+            return $cmp !== 0 ? $sign * $cmp : $tie;
+        });
+        return $rows;
+    }
+
+    /**
+     * One clickable column heading.
+     *
+     * A link, not a script-driven button: the list is server-rendered and works
+     * without JavaScript, and a sort is a URL. The arrow is in the label so the
+     * direction is readable even without the colour, and `aria-sort` carries it
+     * for a screen reader.
+     *
+     * `$keep` carries only values that were already validated against their
+     * enums by the caller. Reading them from `$get` here put an unknown
+     * `status=…` straight back into the URL: harmless (it is escaped) but it
+     * made "an unknown filter is ignored" quietly untrue.
+     *
+     * @param array<string,string> $keep
+     */
+    private static function sortHeader(string $key, string $label, string $sort, string $dir, array $keep): string
+    {
+        $active = $sort === $key;
+        $next   = $active && $dir === 'asc' ? 'desc' : ($active ? 'asc' : self::SORT_DEFAULT_DIR[$key]);
+        $params = ['view' => 'list', 'sort' => $key, 'dir' => $next] + $keep;
+        $arrow = $active ? ($dir === 'asc' ? '&uarr;' : '&darr;') : '';
+        $title = $active
+            ? 'Sorted by ' . strtolower($label) . ' (' . ($dir === 'asc' ? 'ascending' : 'descending') . ') — click to reverse'
+            : 'Sort by ' . strtolower($label);
+        return '<a class="ts-sort' . ($active ? ' is-active' : '') . '" href="' . self::esc(self::url($params)) . '"'
+            . ' title="' . self::esc($title) . '" aria-sort="' . ($active ? ($dir === 'asc' ? 'ascending' : 'descending') : 'none') . '">'
+            . self::esc($label) . '<span class="ts-sort-arrow" aria-hidden="true">' . $arrow . '</span></a>';
+    }
+
     /**
      * Deleted templates whose backups are still on flash (AGENTS.md rule 8).
      * Rendered only when there is something to recover.
@@ -347,13 +478,22 @@ final class PageView
         $offset = ($page - 1) * $size;
         $slice  = array_slice($rows, $offset, $size);
 
-        // Preserve the search term and the active filters across pages,
-        // otherwise page 2 silently widens back to the whole catalog.
+        // Preserve the search term, the active filters and the chosen order
+        // across pages, otherwise page 2 silently widens back to the whole
+        // catalog and reverts to the default sort.
         $extra = [];
         foreach (['search', 'status', 'origin'] as $key) {
             $value = (string)($get[$key] ?? '');
             if ($value !== '') {
                 $extra[$key] = $value;
+            }
+        }
+        if ($section === 'list') {
+            $sort = (string)($get['sort'] ?? '');
+            $dir  = strtolower((string)($get['dir'] ?? ''));
+            if (in_array($sort, self::SORTS, true) && in_array($dir, ['asc', 'desc'], true)) {
+                $extra['sort'] = $sort;
+                $extra['dir']  = $dir;
             }
         }
 
@@ -529,7 +669,20 @@ final class PageView
 
         if ($doc !== null) {
             $html .= self::summaryTable($entry, $doc);
-            $html .= self::fieldEditor($id, $doc, $entry, $writable, $csrf);
+            // The panel is re-rendered by the server after every structural
+            // change, so it is wrapped in an id the script can replace. That is
+            // what makes the panel and the source one document instead of two
+            // views that drift: the panel is a rendering of the XML, not a
+            // second copy of it.
+            $html .= '<div id="ts-panel" data-panel-mode="edit">'
+                . self::fieldEditor([
+                    'id'       => $id,
+                    'doc'      => $doc,
+                    'writable' => $writable,
+                    'csrf'     => $csrf,
+                    'mode'     => 'edit',
+                ])
+                . '</div>';
         }
 
         if ($validation['errors'] !== [] || $validation['warnings'] !== []) {
@@ -546,13 +699,7 @@ final class PageView
             // undo stack, form submission and accessibility, and the layer only
             // paints colours and numbers. Without JavaScript the textarea is
             // still complete, so this degrades to the old plain editor.
-            . '<div class="ts-code" data-code-editor>'
-            . '<div class="ts-code-gutter" aria-hidden="true" data-code-gutter></div>'
-            . '<div class="ts-code-main">'
-            . '<pre class="ts-code-highlight ts-mono" aria-hidden="true" data-code-highlight></pre>'
-            . '<textarea id="ts-xml" name="xml" class="ts-textarea ts-mono ts-code-input" spellcheck="false" rows="' . self::rowsFor($xml) . '"' . $readonly . '>'
-            . self::esc($xml) . '</textarea>'
-            . '</div></div>'
+            . XmlView::editor('xml', $xml, 'ts-xml', '', self::rowsFor($xml), $readonly, !$writable)
             . '</form>';
 
         // Feedback next to the source buttons as well: the header flash sits at
@@ -561,10 +708,13 @@ final class PageView
         $html .= '<div id="ts-flash-editor" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>';
         $html .= '<div class="ts-actions">';
         if ($writable) {
+            // One save action for the whole document. The field panel writes
+            // into this same textarea as the user types, so there is nothing
+            // left for a second "Apply fields" button to do.
             $html .= '<button class="ts-btn ts-btn-primary" type="button" data-action="save"' . $disabled . '>Save</button>';
         }
-        $html .= '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-editor"' . ($csrf === null ? ' disabled' : '') . '>Format XML</button>';
-        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview source XML</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-editor"' . ($csrf === null ? ' disabled' : '') . '>Format</button>';
+        $html .= '<button class="ts-btn" type="button" data-action="source-preview"' . ($csrf === null ? ' disabled' : '') . '>Preview</button>';
         $html .= '<button class="ts-btn" type="button" data-action="advanced-validation" data-id="' . self::esc($id) . '"' . ($csrf === null ? ' disabled' : '') . '>Advanced validation</button>';
 
         // Compare sits inline with the save row, as a compact select + button.
@@ -991,14 +1141,47 @@ final class PageView
     }
 
     /**
+     * Render just the field panel for a document.
+     *
+     * Used by the sync endpoint: after the script sends a change set, the server
+     * parses the XML it produced and returns this, so the panel is always a
+     * rendering of the bytes in the editor and never a second copy of them.
+     * Public because it is an output of the API, not an internal helper.
+     */
+    public static function fieldPanel(TemplateDocument $doc, string $id, bool $writable, ?string $csrf, string $mode = 'edit'): string
+    {
+        return self::fieldEditor([
+            'id'       => $id,
+            'doc'      => $doc,
+            'writable' => $writable,
+            'csrf'     => $csrf,
+            'mode'     => $mode,
+        ]);
+    }
+
+    /**
      * Structured field editor (Phase 2).
      *
-     * Sends a change set to the `apply` action instead of XML: the server
-     * edits the retained DOM, so unknown nodes and formatting stay intact.
-     * Only fields listed in TemplateEditor are offered here.
+     * Sends a change set to the server instead of XML: the server edits the
+     * retained DOM, so unknown nodes and formatting stay intact. Only fields
+     * listed in TemplateEditor are offered here.
+     *
+     * One implementation for both pages. `$mode` changes only the identity of
+     * the form and which endpoint the two buttons call — the fields, the Config
+     * cards, the add-entry skeleton and the change-set shape are identical.
+     * Two generated forms would have drifted: a field added to Edit and not to
+     * Create is a template that can be edited but not created.
+     *
+     * @param array{id:string,doc:TemplateDocument,writable:bool,csrf:?string,mode:string} $options
      */
-    private static function fieldEditor(string $id, TemplateDocument $doc, array $entry, bool $writable, ?string $csrf): string
+    private static function fieldEditor(array $options): string
     {
+        $id       = $options['id'];
+        $doc      = $options['doc'];
+        $writable = $options['writable'];
+        $csrf     = $options['csrf'];
+        $create   = ($options['mode'] ?? 'edit') === 'create';
+
         $container = $doc->container();
         $disabled  = $writable && $csrf !== null ? '' : ' disabled';
         // container() keys are lower-case (TemplateParser), the XML element
@@ -1019,9 +1202,25 @@ final class PageView
 
         // Open by default on editable templates: a collapsed panel hides the
         // point of this section.
+        //
+        // The wrapper is a <form> on the Edit page, where it is the only form
+        // around the fields. On the Create page the panel already sits inside
+        // `#ts-new`, and a <form> inside a <form> is invalid HTML — the browser
+        // closes the outer one at the inner tag, so the panel's fields ended up
+        // outside the form that Create submits. The wrapper is therefore a
+        // <div> in create mode, and `data-mode` is what marks it either way.
+        $wrapper = $create ? 'div' : 'form';
+        $formId  = $create ? 'ts-fields-new' : 'ts-fields';
         $html = '<details class="ts-fields"' . ($writable ? ' open' : '') . '>'
             . '<summary>Fields &middot; edit without touching the XML</summary>'
-            . '<form id="ts-fields" class="ts-fields-form" data-id="' . self::esc($id) . '">';
+            // The id is on both wrappers: the stylesheet hides the panel's own
+            // Preview/Apply row and its undo/redo controls in create mode, and
+            // both of those selectors need something to hang on. Leaving the
+            // id off the <div> made the rules match nothing and shipped a pair
+            // of buttons that silently did nothing.
+            . '<' . $wrapper . ' id="' . $formId . '"'
+            . ' class="ts-fields-form" data-id="' . self::esc($id) . '"'
+            . ' data-mode="' . ($create ? 'create' : 'edit') . '">';
 
         foreach ([
             ['Name', 'Container name', 64],
@@ -1030,11 +1229,11 @@ final class PageView
             ['Icon', 'Icon URL', 200],
             ['WebUI', 'Web UI', 200],
         ] as [$field, $label, $max]) {
-            $placeholder = $field === 'WebUI' ? 'http://[IP]:[PORT:8080]' : '';
+            $hint = $field === 'WebUI' ? 'http://[IP]:[PORT:8080]' : '';
             $html .= '<label class="ts-field"><span>' . self::esc($label) . '</span>'
                 . '<input class="ts-input" type="text" data-container="' . self::esc($field) . '"'
                 . ' data-original="' . self::esc($value($field)) . '"'
-                . ' placeholder="' . self::esc($placeholder) . '"'
+                . ' placeholder="' . self::esc($hint) . '"'
                 . ' maxlength="' . (int)$max . '" value="' . self::esc($value($field)) . '"' . $disabled . '></label>';
         }
         $html .= '<label class="ts-field ts-field-wide"><span>Description</span>'
@@ -1043,19 +1242,30 @@ final class PageView
             . ' value="' . self::esc($value('Description')) . '"' . $disabled . '></label>';
 
         $configs = $doc->configs();
+        // Undo/redo earns its place now that every edit is written into the
+        // source: an accidental Copy or Remove in the panel has no other way
+        // back (a form control offers no undo stack of its own). Each step
+        // stores the XML it belonged to as well as the fields, so undoing a
+        // removal restores the document and the panel together.
         $html .= '<div class="ts-actions ts-history-actions" data-history-controls>'
             . '<button class="ts-btn" type="button" data-action="undo-fields" disabled>Undo</button>'
             . '<button class="ts-btn" type="button" data-action="redo-fields" disabled>Redo</button>'
-            . '<span class="ts-muted">Undo and redo field changes before applying.</span>'
+            . '<span class="ts-muted">Every change here is written into the XML below straight away.</span>'
             . '</div>';
         $html .= '<h4 class="ts-subtitle">Config entries <span class="ts-muted" data-config-count>(' . count($configs) . ')</span></h4>'
             . '<p class="ts-muted">This order is the order Unraid\'s Add Container form shows. '
             . 'Type, Display, Required and Mask decide how the field behaves there.</p>'
-            // Always rendered, even with zero entries: new entries are appended
-            // here, so a template without Configs must still have the container.
+            // Always rendered, even with zero entries: a template without
+            // Configs must still have the container the cards live in.
             . '<div class="ts-config-list" id="ts-config-list">';
+        // Cards are addressed by their position among the <Config> children,
+        // never by the parser's derived hash. The hash includes Name, Target
+        // and order, so renaming one entry changed the id of every entry after
+        // it — which is why a name could not be edited in this panel at all and
+        // why the second edit of a renamed entry referred to nothing.
+        $index = 0;
         foreach ($configs as $config) {
-            $cid = self::esc($config->id);
+            $cid = self::esc('#' . $index);
             $html .= '<details class="ts-config" data-config-entry="' . $cid . '" draggable="true">'
                 . '<summary>'
                     . '<span class="ts-drag-handle" title="Drag to reorder" aria-hidden="true">&#8942;&#8942;</span>'
@@ -1066,10 +1276,11 @@ final class PageView
                         . '<button type="button" class="ts-btn ts-btn-icon" data-move="up" title="Move up"' . $disabled . '>&uarr;</button>'
                         . '<button type="button" class="ts-btn ts-btn-icon" data-move="down" title="Move down"' . $disabled . '>&darr;</button>'
                         . '<button type="button" class="ts-btn ts-btn-icon" data-duplicate-entry title="Copy this entry after itself"' . $disabled . '>Copy</button>'
-                        . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove when applying"' . $disabled . '>&times;</button>'
+                        . '<button type="button" class="ts-btn ts-btn-icon ts-btn-danger" data-remove-entry title="Remove this entry"' . $disabled . '>&times;</button>'
                     . '</span>'
                 . '</summary>'
                 . '<div class="ts-config-body">'
+                    . self::configInput('Name', $cid, $config->name, 120, $disabled)
                     . self::configSelect('Type', $cid, $config->type, TemplateEditor::TYPES, $disabled)
                     . self::configInput('Target', $cid, $config->target, 200, $disabled)
                     . self::configInput('Mode', $cid, $config->mode, 20, $disabled, false, ['Path', 'Port', 'Device'], $config->type)
@@ -1079,27 +1290,18 @@ final class PageView
                     . self::configSelect('Mask', $cid, $config->mask ? 'true' : 'false', TemplateEditor::BOOLEANS, $disabled, ['Variable'], $config->type)
                     . self::configInput('Description', $cid, $config->description, 200, $disabled, true)
                 . '</div></details>';
+            $index++;
         }
         $html .= '</div>';
 
-        // A new entry is not a separate "add" form: pressing the button clones
-        // the template below into the list above, after the last existing
-        // entry. It is an ordinary card, same markup and same width, and Apply
-        // sends every card that carries data-new-entry.
-        $html .= '<div class="ts-actions ts-add-actions">'
-            . '<button class="ts-btn" type="button" data-action="add-entry"' . $disabled . '>Add an entry</button>'
-            . '<span class="ts-muted">The new entry is added after the last one and written when you press Apply fields. '
-            . 'Mode defaults to rw for a Path and tcp for a Port.</span>'
-            . '</div>';
-        $html .= self::newEntryTemplate($disabled);
-
+        // One Save, not three. A field edit is pushed into the source straight
+        // away (see app.js), so there is nothing left for an "Apply fields" to
+        // do that Save would not do, and a second button for the same write is
+        // exactly the ambiguity this page had.
         $html .= '<div id="ts-flash-local" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
-            . '<div class="ts-actions">'
-            . '<button class="ts-btn" type="button" data-action="preview"' . $disabled . '>Preview fields</button>'
-            . '<button class="ts-btn ts-btn-primary" type="button" data-action="apply"' . $disabled . '>Apply fields</button>'
-            . '<span class="ts-muted">Preview opens the XML Apply would write, without saving. Apply goes through the same backup and revision checks as the XML editor.</span>'
-            . '</div>'
-            . '</form></details>';
+            . '<p class="ts-muted">Changes in this panel are written into the XML below immediately, '
+            . 'then saved with <strong>Save</strong> at the bottom of the page.</p>'
+            . '</' . $wrapper . '></details>';
 
         return $html;
     }
@@ -1208,64 +1410,356 @@ final class PageView
                 . $input('Description', 200, true)
             . '</div></details></template>';
     }
-    private static function newView(?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs): string
+    /**
+     * Add Template: choose a way in, then do only that thing.
+     *
+     * The page used to show every input at once — a Compose file, an XML file,
+     * a filename box and the source editor — in collapsible panels of unequal
+     * weight. That read as one long form and made the actual choice ("which of
+     * these am I doing?") invisible.
+     *
+     * So `view=new` is a chooser and nothing else. Each card links to the same
+     * view with a `mode`, and every mode renders its own panel with a single
+     * back link to the chooser. Nothing is hidden behind JavaScript: the chooser
+     * and the Compose/XML/Manual panels are server-rendered links and forms, so
+     * the page degrades to plain navigation without a script.
+     */
+    private static function newView(array $get, ?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs, ?TemplateCatalog $catalog = null): string
+    {
+        $mode = (string)($get['mode'] ?? '');
+        if (!in_array($mode, self::ADD_MODES, true)) {
+            return self::addChooserView($csrf);
+        }
+
+        return match ($mode) {
+            'compose'  => self::addComposeView($get, $csrf, $fs),
+            'xml'      => self::addXmlView($get, $csrf, $fs),
+            'zip'      => self::addZipView($get, $csrf),
+            'git'      => self::addGitView($get, $csrf),
+            default    => self::addManualView($get, $csrf, $fs, $catalog),
+        };
+    }
+
+    /** The five ways a template can enter the folder. One list, used everywhere. */
+    public const ADD_MODES = ['compose', 'xml', 'zip', 'git', 'manual'];
+
+    /** Back link to the chooser, rendered at the top of every mode panel. */
+    private static function addBackLink(): string
+    {
+        return '<p class="ts-breadcrumb"><a class="ts-link" href="' . self::url(['view' => 'new']) . '">&larr; Add Template</a></p>';
+    }
+
+    private static function addModeHeader(string $title, string $purpose): string
+    {
+        return self::addBackLink()
+            . '<h2 class="ts-title">' . self::esc($title) . '</h2>'
+            . '<p class="ts-muted">' . $purpose . '</p>';
+    }
+
+    /**
+     * The chooser.
+     *
+     * Five cards, each an icon + title + one sentence. Descriptions say what the
+     * *outcome* is, not how it works internally: a user does not need to know
+     * that Git is cloned shallowly or that a ZIP is reduced to its XML entries.
+     */
+    private static function addChooserView(?string $csrf): string
+    {
+        // Ordered by what a user most often wants, not by when the mode was
+        // built: writing a template from scratch and importing one file are
+        // everyday actions, cloning a repository is not.
+        $modes = [
+            [
+                'mode'  => 'manual',
+                'icon'  => '&#9998;',
+                'title' => 'Create Manually',
+                'text'  => 'Start from a blank template and fill in the editor.',
+            ],
+            [
+                'mode'  => 'xml',
+                'icon'  => '&#128196;',
+                'title' => 'Import an existing template',
+                'text'  => 'Open one existing Unraid XML file in the editor.',
+            ],
+            [
+                'mode'  => 'compose',
+                'icon'  => '&#128230;',
+                'title' => 'Import Docker Compose',
+                'text'  => 'Import one or more services from a Docker Compose file.',
+            ],
+            [
+                'mode'  => 'zip',
+                'icon'  => '&#128476;',
+                'title' => 'Import from ZIP',
+                'text'  => 'Import multiple Unraid XML templates from a ZIP archive.',
+            ],
+            [
+                'mode'  => 'git',
+                'icon'  => '&#128279;',
+                'title' => 'Import from Git Repository',
+                'text'  => 'Clone a Git repository and select XML templates to import.',
+            ],
+        ];
+
+        $html = '<section class="ts-section">'
+            . '<p class="ts-breadcrumb"><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>'
+            . '<h2 class="ts-title">Add Template</h2>'
+            . '<p class="ts-muted">Choose how the template should be created. Every option ends in the same place: '
+            . 'a validated <code>.xml</code> file in the user template directory.</p>';
+
+        if ($csrf === null) {
+            $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so creating and importing are disabled on this page.</p>';
+        }
+
+        $html .= '<div class="ts-mode-grid">';
+        foreach ($modes as $mode) {
+            $html .= '<a class="ts-mode-card" href="' . self::esc(self::url(['view' => 'new', 'mode' => $mode['mode']])) . '">'
+                . '<span class="ts-mode-icon" aria-hidden="true">' . $mode['icon'] . '</span>'
+                . '<span class="ts-mode-title">' . self::esc($mode['title']) . '</span>'
+                . '<span class="ts-mode-text">' . self::esc($mode['text']) . '</span>'
+                . '</a>';
+        }
+        $html .= '</div>'
+            . '<p class="ts-muted">Nothing here starts or changes a Docker container. '
+            . 'A template is a file that Unraid\'s Add Container form reads.</p>'
+            . '</section>';
+
+        return $html;
+    }
+
+    /**
+     * Import Docker Compose.
+     *
+     * Behaviour is unchanged from the previous New-template page: the file is
+     * read in the browser, sent to `compose-preview`, and each chosen service is
+     * written as its own template. The service fan-out is deliberately NOT
+     * routed through the import pipeline — a Compose file produces generated
+     * XML rather than carrying existing files, and funnelling it through an
+     * import path would have meant inventing a filename for each service twice.
+     */
+    private static function addComposeView(array $get, ?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs): string
+    {
+        $disabled = $csrf === null ? ' disabled' : '';
+
+        return '<section class="ts-section">'
+            . self::addModeHeader(
+                'Import Docker Compose',
+                'Each selected service becomes a separate XML template. Dependencies and unsupported options are '
+                . 'listed in the preview and are not transferred. Nothing is written until you choose the services to create.'
+            )
+            . '<div class="ts-panel-body">'
+            . '<label class="ts-label" for="ts-compose-file">Compose YAML</label>'
+            . '<input id="ts-compose-file" class="ts-file" type="file" accept=".yml,.yaml,text/yaml,application/yaml"' . $disabled . '>'
+            . '<label class="ts-label" for="ts-compose-prefix">Filename prefix</label>'
+            . '<input id="ts-compose-prefix" class="ts-input" type="text" maxlength="28" value="compose"' . $disabled . '>'
+            . '<p class="ts-muted">Each generated file is named <code>&lt;prefix&gt;-&lt;service&gt;.xml</code>.</p>'
+            . '<div class="ts-actions"><button class="ts-btn" type="button" data-action="compose-preview"' . $disabled . '>Preview services</button></div>'
+            . '<div data-compose-results aria-live="polite"></div>'
+            . '</div>'
+            . '</section>';
+    }
+
+    /**
+     * Import a single .xml file.
+     *
+     * The file never leaves the browser until Create: it is read into the
+     * source editor, edited if the user wants, and validated on the server.
+     */
+    private static function addXmlView(array $get, ?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs): string
+    {
+        $disabled = $csrf === null ? ' disabled' : '';
+
+        return '<section class="ts-section">'
+            . self::addModeHeader(
+                'Import an existing template',
+                'Choose an <code>.xml</code> file. It is read in your browser and placed into the editor below; '
+                . 'nothing is written until you press Create, and it is validated on the server first.'
+            )
+            . '<div class="ts-panel-body">'
+            . '<label class="ts-label" for="ts-import">Template file</label>'
+            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml"' . $disabled . '>'
+            . '</div>'
+            . self::createForm($csrf, $fs, 'xml')
+            . '</section>';
+    }
+
+    /**
+     * Import from a ZIP archive.
+     *
+     * Three steps in one panel, in the order the server performs them: choose a
+     * file, analyse it (parses and validates every XML entry, and checks each
+     * name against the local folder), then import the chosen entries.
+     *
+     * The archive is posted base64 rather than uploaded as a file, because the
+     * device's `upload_max_filesize` is 2 MiB — a bundle of ten templates with
+     * real Overviews exceeds that, and a 500 was the result. base64 fits inside
+     * `post_max_size` and costs one third more bytes on a LAN.
+     */
+    private static function addZipView(array $get, ?string $csrf): string
+    {
+        $disabled = $csrf === null ? ' disabled' : '';
+        $maxEntries = \TemplateStudio\Import\ZipCodec::MAX_ENTRIES;
+        $maxArchive = \TemplateStudio\Import\ZipCodec::describe(\TemplateStudio\Import\ZipCodec::MAX_ARCHIVE_BYTES);
+        $maxTotal   = \TemplateStudio\Import\ZipCodec::describe(\TemplateStudio\Import\ZipCodec::MAX_TOTAL_BYTES);
+
+        return '<section class="ts-section">'
+            . self::addModeHeader(
+                'Import from ZIP',
+                'An archive is read for its <code>.xml</code> files only; anything else in it is reported and ignored. '
+                . 'A name that already exists is never overwritten without choosing Replace, and Replace keeps a backup.'
+            )
+            . '<div class="ts-panel-body">'
+            . '<label class="ts-label" for="ts-zip-file">ZIP archive</label>'
+            . '<div class="ts-inline-row">'
+            . '<input id="ts-zip-file" class="ts-file" type="file" accept=".zip,application/zip"' . $disabled . '>'
+            . '<button class="ts-btn" type="button" data-action="zip-analyse"' . $disabled . '>Analyse</button>'
+            . '</div>'
+            . '<p class="ts-muted">At most ' . (int)$maxEntries . ' entries, ' . $maxTotal . ' unpacked, '
+            . $maxArchive . ' as an archive. Only <code>.xml</code> files are imported.</p>'
+            . '</div>'
+            . '<div data-import-plan="zip" aria-live="polite"></div>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="zip-import" hidden' . $disabled . '>Import selected</button>'
+            . '</div>'
+            . '</section>';
+    }
+
+    /**
+     * Import from a Git repository.
+     *
+     * Clone, scan, choose, import, forget. There is no saved configuration and
+     * no repository list: the URL is used once and the clone is deleted once
+     * the chosen files have been copied into the template folder.
+     *
+     * The token field is optional and starts empty. A blank value means
+     * anonymous access — it is never remembered, so there is nothing to leak
+     * from flash and nothing to "forget" later.
+     */
+    private static function addGitView(array $get, ?string $csrf): string
+    {
+        $disabled = $csrf === null ? ' disabled' : '';
+        $maxDepth = (int)\TemplateStudio\Import\PathScanner::MAX_DEPTH;
+
+        return '<section class="ts-section">'
+            . self::addModeHeader(
+                'Import from Git Repository',
+                'The repository is cloned read-only into a temporary folder, its XML templates are listed, and the '
+                . 'folder is deleted once you have imported what you chose. Nothing is pushed, and no configuration is saved.'
+            )
+            . '<div class="ts-panel-body">'
+            . '<div class="ts-field-grid">'
+            . '<label class="ts-field-block"><span class="ts-field-head">Repository URL</span>'
+            . '<input id="ts-git-url" class="ts-input" type="url" maxlength="2048"' . $disabled . '>'
+            . '<span class="ts-field-help">Any host that serves Git over https: GitHub, GitLab, Gitea, Forgejo. Read-only.</span></label>'
+            . '<label class="ts-field-block"><span class="ts-field-head">Branch</span>'
+            . '<input id="ts-git-branch" class="ts-input" type="text" maxlength="200"' . $disabled . '>'
+            . '<span class="ts-field-help">Leave empty for the repository&rsquo;s default branch.</span></label>'
+            . '<label class="ts-field-block"><span class="ts-field-head">Folder (optional)</span>'
+            . '<input id="ts-git-path" class="ts-input" type="text" maxlength="300"' . $disabled . '>'
+            . '<span class="ts-field-help">Only look inside this folder. Empty scans from the repository root.</span></label>'
+            . '<label class="ts-field-block"><span class="ts-field-head">Access token (private repositories)</span>'
+            . '<input id="ts-git-token" class="ts-input" type="password" autocomplete="off" maxlength="512"' . $disabled . '>'
+            . '<span class="ts-field-help">Used for this clone only, never stored and never logged. Read access is enough.</span></label>'
+            . '</div>'
+            . '<p class="ts-muted">Up to ' . $maxDepth . ' folder levels below the clone root are scanned for <code>.xml</code> files. '
+            . 'Nothing in the repository is executed.</p>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn" type="button" data-action="git-clone"' . $disabled . '>Clone and scan</button>'
+            . '<button class="ts-btn" type="button" data-action="git-cancel" hidden' . $disabled . '>Discard clone</button>'
+            . '</div>'
+            . '</div>'
+            . '<div data-import-plan="git" aria-live="polite"></div>'
+            . '<div class="ts-actions">'
+            . '<button class="ts-btn ts-btn-primary" type="button" data-action="git-import" hidden' . $disabled . '>Import selected</button>'
+            . '</div>'
+            . '</section>';
+    }
+
+    /**
+     * Create Manually.
+     *
+     * This is the Edit page's editor, opened on a blank template: the same field
+     * panel, the same Config cards, the same source area. Only three things
+     * differ, and they are all about identity rather than about editing — the
+     * filename is an input instead of a heading, the primary button creates
+     * instead of saving, and the revision is absent because there is nothing to
+     * protect yet.
+     */
+    private static function addManualView(array $get, ?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs, ?TemplateCatalog $catalog): string
+    {
+        return '<section class="ts-section">'
+            . self::addModeHeader(
+                'Create Manually',
+                'A new template starts from the same editor the Edit page uses. Fields and Config entries are '
+                . 'written when you press Create; the XML preview shows exactly what will be saved.'
+            )
+            . self::createForm($csrf, $fs, 'manual')
+            . '</section>';
+    }
+
+    /**
+     * The create form, shared by the XML import and the manual mode.
+     *
+     * `$source` only decides whether the file picker is offered above it. The
+     * form itself — filename, field editor, Config cards, source area, buttons —
+     * is one implementation, and its markup matches the Edit page's so the
+     * change-set code in app.js works unchanged.
+     */
+    private static function createForm(?string $csrf, \TemplateStudio\Fs\FilesystemAdapter $fs, string $source): string
     {
         $disabled = $csrf === null ? ' disabled' : '';
         $settings = (new SettingsStore($fs))->get();
         $starter  = self::starterXml($settings['defaultAppdataPath']);
 
-        $html  = '<section class="ts-section">';
-        $html .= '<p><a class="ts-link" href="' . self::url(['view' => 'list']) . '">&larr; All templates</a></p>';
-        $html .= '<h2 class="ts-title">New template</h2>';
-        $html .= '<p class="ts-muted">The file is written to the user template directory. Unraid\'s '
-            . 'Add Container picker reads it after a refresh; nothing is started automatically.</p>';
-        if ($csrf === null) {
-            $html .= '<p class="ts-note ts-note-warn">No CSRF token was found, so creating is disabled on this page.</p>';
+        // Parse the starter so the field panel shows real, editable values
+        // rather than an empty form the user would have to retype. A starter
+        // that fails to parse is not fatal: the source area still carries it.
+        $doc = null;
+        try {
+            $doc = (new \TemplateStudio\Domain\TemplateParser())->parseString($starter, 'my-container.xml');
+        } catch (\Throwable) {
+            $doc = null;
         }
 
-        // Three distinct, collapsible sections. Import is an optional shortcut;
-        // Source XML is the actual content and is open by default so the form
-        // is immediately usable.
-        $html .= '<details class="ts-panel" data-compose-import>'
-            . '<summary>Import Docker Compose</summary>'
-            . '<p class="ts-muted">Each service becomes a separate XML template. Dependencies and unsupported options are listed in the preview and are not transferred.</p>'
-            . '<label class="ts-label" for="ts-compose-file">Compose YAML</label>'
-            . '<input id="ts-compose-file" class="ts-file" type="file" accept=".yml,.yaml,text/yaml,application/yaml"' . $disabled . '>'
-            . '<label class="ts-label" for="ts-compose-prefix">Filename prefix</label>'
-            . '<input id="ts-compose-prefix" class="ts-input" type="text" maxlength="28" value="compose"' . $disabled . '>'
-            . '<button class="ts-btn" type="button" data-action="compose-preview"' . $disabled . '>Preview services</button>'
-            . '<div data-compose-results aria-live="polite"></div>'
-            . '</details>';
-
-        $html .= '<details class="ts-panel">'
-            . '<summary>Import an existing template (.xml)</summary>'
-            . '<p class="ts-muted">Choose a <code>.xml</code> file. It is read in your browser and placed into Source XML below; nothing is written until you press Create, and it is validated on the server first.</p>'
-            . '<input id="ts-import" class="ts-file" type="file" accept=".xml,application/xml,text/xml">'
-            . '</details>';
-
-        $html .= '<details class="ts-panel" open>'
-            . '<summary>Source XML</summary>'
-            . '<form id="ts-new" class="ts-editor" method="post" action="">'
+        $html = '<form id="ts-new" class="ts-editor" method="post" action="" data-source="' . self::esc($source) . '">'
             . '<label class="ts-label" for="ts-filename">Filename</label>'
-            . '<input id="ts-filename" class="ts-input" type="text" name="filename" value="my-container.xml" maxlength="68" '
-            . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required>'
+            . '<input id="ts-filename" class="ts-input ts-filename" type="text" name="filename" value="my-container.xml" maxlength="68" '
+            . 'pattern="[A-Za-z0-9][A-Za-z0-9._ -]*\.xml" required' . $disabled . '>'
             . '<p class="ts-muted">One file name ending in .xml. Use my-&lt;something&gt;.xml to match '
-            . 'Unraid\'s convention for user templates.</p>'
-            . '<label class="ts-label" for="ts-new-xml">Source XML</label>'
-            . '<textarea id="ts-new-xml" name="xml" class="ts-textarea ts-mono" spellcheck="false" rows="' . self::rowsFor($starter) . '">'
-            . self::esc($starter) . '</textarea>'
+            . 'Unraid\'s convention for user templates.</p>';
+
+        if ($doc !== null) {
+            // The field panel is rendered with the same builder as Edit. Its own
+            // Preview/Apply buttons are hidden on this page by the
+            // `data-mode="create"` styling below, because Create is the single
+            // action here.
+            $html .= self::fieldEditor([
+                'id'       => '',
+                'doc'      => $doc,
+                'writable' => $csrf !== null,
+                'csrf'     => $csrf,
+                'mode'     => 'create',
+            ]);
+        }
+
+        $html .= '<label class="ts-label" for="ts-new-xml">Source XML</label>'
+            . '<p class="ts-muted">Editing the source keeps unknown elements, comments and namespaces. '
+            . 'Changes are validated on the server before anything is written.</p>'
+            . XmlView::editor('xml', $starter, 'ts-new-xml', '', self::rowsFor($starter), '', $csrf === null)
             . '<div class="ts-actions">'
-            . '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-new"' . $disabled . '>Format XML</button>'
+            . '<button class="ts-btn" type="button" data-action="format-xml" data-form="ts-new"' . $disabled . '>Format</button>'
+            . '<button class="ts-btn" type="button" data-action="create-preview"' . $disabled . '>Preview</button>'
             . '</div>'
-            . '</form>'
-            . '</details>';
-        $html .= '<div class="ts-actions">'
+            . '<div id="ts-flash-editor" class="ts-flash ts-flash-local" role="status" aria-live="polite"></div>'
+            . '<div class="ts-actions">'
             . '<button class="ts-btn ts-btn-primary" type="button" data-action="create"' . $disabled . '>Create</button>'
-            . '<a class="ts-btn" href="' . self::url(['view' => 'list']) . '">Cancel</a>'
-            . '</div>';
-        $html .= '</section>';
+            . '<a class="ts-btn" href="' . self::url(['view' => 'new']) . '">Cancel</a>'
+            . '</div>'
+            . '</form>';
+
         return $html;
     }
+
 
     private static function diagnosticsView(): string
     {
@@ -1287,7 +1781,7 @@ final class PageView
         $html .= '<header class="ts-head">';
         $html .= '<h1 class="ts-h1">Template Studio</h1>';
         $html .= '<nav class="ts-nav">'
-            . '<a href="' . self::url(['view' => 'list']) . '" class="' . ($view === 'list' || $view === 'edit' || $view === 'new' ? 'is-active' : '') . '">Templates</a>'
+            . '<a href="' . self::url(['view' => 'list']) . '" class="' . ($view === 'list' || $view === 'edit' ? 'is-active' : '') . '">Templates</a>'
             . '<a href="' . self::url(['view' => 'diagnostics']) . '" class="' . ($view === 'diagnostics' ? 'is-active' : '') . '">Diagnostics</a>'
             . '<a href="' . self::url(['view' => 'settings']) . '" class="' . ($view === 'settings' ? 'is-active' : '') . '">Settings</a>'
             . '</nav>';
@@ -1364,11 +1858,11 @@ final class PageView
             . '<h3 class="ts-dialog-title">Preview · nothing is written</h3>'
             . '<p class="ts-dialog-body ts-preview-status" data-preview-status></p>'
             . '<ul class="ts-preview-issues" data-preview-issues hidden></ul>'
-            . '<div class="ts-preview-code"><div class="ts-preview-gutter" aria-hidden="true" data-preview-gutter></div>'
-            . '<pre class="ts-preview-xml" data-preview-xml></pre></div>'
+            // Same structure as the source editor, so a preview and the editor
+            // cannot disagree about indentation, gutter width or scrolling.
+            . XmlView::block('', 'ts-xmlbox-preview', true)
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-preview-close>Close</button>'
-            . '<button class="ts-btn ts-btn-primary" value="apply" data-preview-apply>Apply fields</button>'
             . '</div>'
             . '</form></dialog>';
     }
@@ -1410,8 +1904,7 @@ final class PageView
             . '<h3 class="ts-dialog-title">Preview · Source XML</h3>'
             . '<p class="ts-dialog-body ts-preview-status" data-source-preview-status></p>'
             . '<ul class="ts-preview-issues" data-source-preview-issues hidden></ul>'
-            . '<div class="ts-preview-code"><div class="ts-preview-gutter" aria-hidden="true" data-source-preview-gutter></div>'
-            . '<pre class="ts-preview-xml" data-source-preview-xml></pre></div>'
+            . XmlView::block('', 'ts-xmlbox-preview', true)
             . '<div class="ts-actions">'
             . '<button class="ts-btn" value="close" data-source-preview-close>Close</button>'
             . '</div>'
@@ -1424,13 +1917,10 @@ final class PageView
             . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
             . '<h3 class="ts-dialog-title" data-diff-title>Compare</h3>'
             . '<p class="ts-dialog-body" data-diff-status></p>'
-            // A scrollable wrapper with a gutter, mirroring the preview dialog:
-            // without it long lines were clipped by dialog overflow:hidden and
-            // the user could not tell which XML line a change touched.
-            . '<div class="ts-preview-code ts-diff-code">'
-            . '<div class="ts-preview-gutter" aria-hidden="true" data-diff-gutter></div>'
-            . '<pre class="ts-preview-xml ts-diff-body" data-diff-lines></pre>'
-            . '</div>'
+            // Same frame as every other XML block: one scroll box, a sticky
+            // gutter, and a <pre> as wide as its longest line. A diff whose long
+            // lines were clipped by the dialog could not show the change.
+            . XmlView::block('', 'ts-xmlbox-preview ts-xmlbox-diff', true)
             . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
             . '</form></dialog>';
     }
@@ -1454,6 +1944,14 @@ final class PageView
             'purgeddata'    => 'Plugin data cleared. Backups, the operation log and local settings were removed from flash.',
         ];
         $notice = (string)($get['notice'] ?? '');
+        if ($notice === 'imported') {
+            // The count is a number the script puts in the URL after an import.
+            // Clamped, never echoed as given: the query string is user input.
+            $count = max(0, min(999, (int)($get['count'] ?? 0)));
+            return '<p class="ts-note ts-note-ok" role="status">'
+                . self::esc($count > 0 ? $count . ' template(s) imported.' : 'Import finished.')
+                . ' The archive you uploaded was released.</p>';
+        }
         if (!isset($messages[$notice])) {
             return '';
         }

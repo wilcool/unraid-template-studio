@@ -279,7 +279,20 @@ $n1 = $orderBk->create($orderId, 'a.xml', '<Container version="2"><Name>v1</Name
 $n2 = $orderBk->create($orderId, 'a.xml', '<Container version="2"><Name>v2</Name></Container>')['name'];
 $n3 = $orderBk->create($orderId, 'a.xml', '<Container version="2"><Name>v3</Name></Container>')['name'];
 
-TsTest::eq('the sequence increments within one second', 3, PathPolicy::parseBackupName($n3)['seq'] ?? 0);
+// The sequence is per second, so three creates that happen to straddle a
+// second boundary legitimately restart at 1. Asserting "== 3" made this test
+// fail about one run in twenty for a reason that is not a defect; the property
+// that matters is that the stamps are non-decreasing and that, within one
+// second, the sequence increases.
+$p1 = PathPolicy::parseBackupName($n1);
+$p2 = PathPolicy::parseBackupName($n2);
+$p3 = PathPolicy::parseBackupName($n3);
+$stampsOrdered = strcmp((string)$p1['stamp'], (string)$p3['stamp']) <= 0;
+$seqIncreasesWithinSecond = $p1['stamp'] !== $p3['stamp']
+    || (($p3['seq'] ?? 0) > ($p1['seq'] ?? 0));
+TsTest::ok('the sequence keeps three same-second backups in order',
+    $stampsOrdered && $seqIncreasesWithinSecond,
+    json_encode([$p1['stamp'] ?? '', $p1['seq'] ?? 0, $p3['stamp'] ?? '', $p3['seq'] ?? 0]));
 $ordered = array_column($orderBk->list($orderId), 'name');
 TsTest::eq('the newest same-second backup is listed first', $n3, $ordered[0]);
 TsTest::eq('the middle one follows', $n2, $ordered[1]);

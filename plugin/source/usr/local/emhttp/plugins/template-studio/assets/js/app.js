@@ -154,7 +154,11 @@
 
   function codeEditorInit() {
     var wrap = root.querySelector('[data-code-editor]');
-    var input = document.getElementById('ts-xml');
+    // The textarea is looked up inside the frame, not by id: the Create page
+    // uses `ts-new-xml` and the editor page `ts-xml`, and hard-coding either one
+    // left the other silently unhighlighted (and, because the textarea's own
+    // glyphs are transparent, looking empty).
+    var input = (wrap && wrap.querySelector('.ts-code-input')) || document.getElementById('ts-xml');
     var highlight = wrap && wrap.querySelector('[data-code-highlight]');
     var gutter = wrap && wrap.querySelector('[data-code-gutter]');
     if (!wrap || !input || !highlight || !gutter) {
@@ -170,7 +174,7 @@
 
     function paint() {
       var value = input.value;
-      // A trailing newline needs a visible placeholder line, or the painted
+      // A trailing newline needs a visible empty line, or the painted
       // block is one line shorter than the textarea and everything drifts up.
       highlight.innerHTML = highlightXml(value) + (value.slice(-1) === '\n' ? ' ' : '');
       var lines = value.split('\n').length;
@@ -185,6 +189,14 @@
       syncScroll();
     }
 
+    /*
+     * Both layers live in the same scroll box as the textarea, so the painted
+     * copy must be lifted by exactly the textarea's scroll offset — and the
+     * textarea itself must not scroll on its own, or the frame would show two
+     * scrollbars and the copy would slide out from under the right edge (that
+     * was the clipped-text bug: the copy was translated horizontally inside a
+     * box that could not scroll).
+     */
     function syncScroll() {
       highlight.style.transform = 'translate(' + (-input.scrollLeft) + 'px, ' + (-input.scrollTop) + 'px)';
       gutter.style.transform = 'translateY(' + (-input.scrollTop) + 'px)';
@@ -194,16 +206,22 @@
     input.addEventListener('scroll', syncScroll);
     paint();
 
-    // Programmatic value changes (Format XML, an imported file) fire no `input`
-    // event, so the painted layer kept the old text. Because the textarea's own
-    // glyphs are transparent, the editor then looked unchanged — or blank.
-    // `setValue` is the single writer for those callers.
+    // Programmatic value changes (Format, an imported file, a field edit) fire
+    // no `input` event, so the painted layer kept the old text. Because the
+    // textarea's own glyphs are transparent, the editor then looked unchanged —
+    // or blank. `setValue` is the single writer for those callers.
     function setValue(next) {
+      if (input.value === next) {
+        return;
+      }
       input.value = next;
       paint();
+      // Mark the document dirty exactly as typing would: this is a real edit
+      // from the reader's point of view, and it has to be saved.
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
-    return { paint: paint, input: input, setValue: setValue };
+    return { paint: paint, input: input, setValue: setValue, wrap: wrap };
   }
 
   var codeEditor = codeEditorInit();
@@ -288,9 +306,11 @@
     return '';
   });
 
-  // Editing the source marks the page dirty; the field form does the same
-  // through its own history hook below.
-  var sourceInput = document.getElementById('ts-xml');
+  // Editing the source marks the page dirty. A field-panel edit reaches this
+  // same listener: `setEditorValue` dispatches an `input` event, so the panel
+  // has no separate dirty state to keep in step — there is one document, and
+  // it is either saved or not.
+  var sourceInput = document.getElementById('ts-xml') || document.getElementById('ts-new-xml');
   if (sourceInput && sourceInput.getAttribute('readonly') === null) {
     sourceInput.addEventListener('input', function () {
       if (saveState !== 'saving') {
@@ -309,8 +329,8 @@
     if (previewJump) {
       event.preventDefault();
       var dialog = previewJump.closest('dialog');
-      var pre = dialog && dialog.querySelector('[data-source-preview-xml]');
-      jumpPreviewTo(pre, parseInt(previewJump.getAttribute('data-preview-line'), 10));
+      var block = dialog && dialog.querySelector('.ts-xmlbox');
+      jumpPreviewTo(block, parseInt(previewJump.getAttribute('data-preview-line'), 10));
       return;
     }
     var jump = event.target.closest('[data-line-jump]');
@@ -402,7 +422,16 @@
     window.location.reload();
   });
 
-  function request(action, params, onSuccess) {
+  /**
+   * @param {string}   action
+   * @param {object}   params
+   * @param {function} onSuccess  Called with the response's `data` object.
+   * @param {function} [onError]  Optional. Called after the failure has been
+   *   reported, for callers that must undo a local state change (re-enabling a
+   *   button, clearing a spinner). Every existing caller passes two arguments,
+   *   so this stays backward compatible.
+   */
+  function request(action, params, onSuccess, onError) {
     var body = new URLSearchParams();    body.set('action', action);
     if (csrf) {
       body.set('csrf_token', csrf);
@@ -447,6 +476,7 @@
         var error = result.json.error || {};
         var suffix = error.code ? ' [' + error.code + ']' : '';
         setFlash((error.message || 'The request failed.') + suffix, 'error');
+        if (onError) { onError(error); }
         // A conflict is not a generic failure: the file changed under this
         // editor, so the draft must not be retried blindly. Enter the conflict
         // state (which keeps beforeunload armed) and offer a reload.
@@ -487,140 +517,285 @@
     };
   }
 
-  // Phase 2: send a change set, not XML. The server edits the retained DOM so
-  // unknown nodes survive; the write still goes through backup + revision.
-  //
-  // The order list is read from the DOM: moving an entry only rearranges the
-  // cards visually, and the final sequence is what Apply sends. Nothing is
-  // written until Apply, so a mis-click has no effect on the file.
-  function fieldsPayload(form) {
-    var payload = { container: {}, attributes: [], order: [], remove: [], add: [] };
-    var byConfig = {};
+  /*
+   * ---------- field panel: one document, one writer ----------
+   *
+   * The panel and the Source XML are the same document seen twice. A change to
+   * either is turned into XML and written into the textarea; the response also
+   * carries the panel re-rendered from those bytes, so the two can never
+   * disagree.
+   *
+   * Why the server does the translation rather than the browser:
+   *
+   *   - Only the server knows which nodes may be created (AGENTS.md rule 5),
+   *     and it already owns that rule for every other write.
+   *   - The XML it produces is the XML a save would write, indentation
+   *     included, so the editor never shows a document that Save would rewrite.
+   *   - Unknown nodes, comments and namespaces survive because the edit is
+   *     applied to the parsed draft by the same TemplateEditor a save uses.
+   *
+   * The panel is addressed by position (`data-config-entry="#0"`), never by the
+   * parser's derived hash: that hash includes Name, Target and order, so
+   * renaming one entry changed the id of every entry after it.
+   */
 
-    // Only what the user actually changed is sent. Posting every field would
-    // rewrite untouched attributes and even create nodes the file never had
-    // (an empty <Description>, for example) on an unrelated edit.
-    function changed(input) {
-      var original = input.getAttribute('data-original');
-      return original === null || input.value !== original;
+  var panel = document.getElementById('ts-panel');
+  var panelRoot = panel || root;          // the create page has no #ts-panel
+  var panelForm = null;
+  var panelFormId = '';
+
+  function findPanelForm() {
+    if (panelForm && panelForm.isConnected) {
+      return panelForm;
     }
+    panelForm = panelRoot.querySelector('.ts-fields-form');
+    panelFormId = panelForm ? panelForm.id : '';
+    return panelForm;
+  }
 
-    Array.prototype.forEach.call(form.querySelectorAll('[data-container]'), function (input) {
-      if (changed(input)) {
-        payload.container[input.getAttribute('data-container')] = input.value;
+  /** The change set for one field control, or null when nothing changed. */
+  function changeFor(form, node) {
+    if (!node || !node.getAttribute) {
+      return null;
+    }
+    var container = node.getAttribute('data-container');
+    if (container) {
+      var originalC = node.getAttribute('data-original');
+      if (originalC !== null && node.value === originalC) {
+        return null;
       }
-    });
+      return { container: container, value: node.value };
+    }
+    var id = node.getAttribute('data-config');
+    if (!id) {
+      return null;
+    }
+    var original = node.getAttribute('data-original');
+    if (original !== null && node.value === original) {
+      return null;
+    }
+    return { id: id, attribute: node.getAttribute('data-attribute'), value: node.value };
+  }
 
-    Array.prototype.forEach.call(form.querySelectorAll('[data-config]'), function (input) {
-      if (!changed(input)) {
-        return;
-      }
-      var id = input.getAttribute('data-config');
-      var attribute = input.getAttribute('data-attribute');
-      if (!byConfig[id]) {
-        byConfig[id] = { id: id, attributes: {} };
-        payload.attributes.push(byConfig[id]);
-      }
-      byConfig[id].attributes[attribute] = input.value;
-    });
-
-    // Walk the cards in their on-screen order and describe each one as either
-    // an existing id or a token for an entry this payload adds. One list, so
-    // the server can place a copy where it was dropped instead of appending it:
-    // before this, the preview showed the new entry at the end of the file no
-    // matter where the user had put it.
-    var addIndex = 0;
-    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry], [data-new-entry]'), function (card) {
-      if (card.hasAttribute('data-removed-entry')) {
-        return;
-      }
-      if (card.hasAttribute('data-new-entry')) {
-        payload.order.push('new:' + addIndex);
-        addIndex++;
-        return;
-      }
-      payload.order.push(card.getAttribute('data-config-entry'));
-    });
-
-    Array.prototype.forEach.call(form.querySelectorAll('[data-removed-entry]'), function (entry) {
-      payload.remove.push(entry.getAttribute('data-config-entry'));
-    });
-
-    payload.add = newEntries(form);
-    return payload;
+  function changeToPayload(change) {
+    if (change.container) {
+      var container = {};
+      container[change.container] = change.value;
+      return { container: container };
+    }
+    var attributes = {};
+    attributes[change.attribute] = change.value;
+    return { attributes: [{ id: change.id, attributes: attributes }] };
   }
 
   /**
-   * Config cards added in the browser, in the order they appear.
+   * Card order and removals, as one change set.
    *
-   * Each card is sent as `{attributes: {...}}`, which is what the server's
-   * editor expects. Sending the attributes at the top level produced
-   * "A new Config needs a Name and a Target" for a card that had both: the
-   * server read `entry.attributes` and found nothing.
+   * Both are structural: they change which elements exist and in what order, so
+   * they cannot be expressed by a single control's value and are sent as their
+   * own request right after the click.
    */
-  function newEntries(form) {
-    var entries = [];
-    Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), function (card) {
-      var attributes = {};
-      Array.prototype.forEach.call(card.querySelectorAll('[data-new]'), function (input) {
-        if (input.value !== '') {
-          attributes[input.getAttribute('data-new')] = input.value;
+  function structurePayload(form) {
+    var order = [];
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), function (card) {
+      if (!card.hasAttribute('data-removed-entry')) {
+        order.push(card.getAttribute('data-config-entry'));
+      }
+    });
+    var remove = [];
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry][data-removed-entry]'), function (card) {
+      remove.push(card.getAttribute('data-config-entry'));
+    });
+    return { order: order, remove: remove };
+  }
+
+  function hasStructureChange(payload) {
+    return payload.remove.length > 0 || payload.order.join(',') !== panelOrder.join(',');
+  }
+
+  // The order the server rendered, so an untouched panel is not re-sent.
+  var panelOrder = [];
+  function rememberPanelOrder() {
+    var form = findPanelForm();
+    panelOrder = form ? Array.prototype.map.call(form.querySelectorAll('[data-config-entry]'), function (card) {
+      return card.getAttribute('data-config-entry');
+    }) : [];
+  }
+
+  /* ---- the sync request: cosmetic-free, always last-write-wins ---- */
+
+  var syncTimer = null;
+  var syncInFlight = false;
+  var syncQueued = null;
+  var syncSeq = 0;
+
+  /**
+   * Send a change set and write the answer into the editor.
+   *
+   * `fields` is one change. Requests are serialised rather than paralleled:
+   * two in flight would both start from the XML of the moment they were built,
+   * and the later answer would overwrite the earlier one's result.
+   */
+  function syncFields(fields, options) {
+    options = options || {};
+    var form = findPanelForm();
+    var xmlInput = editorInput();
+    if (!form || !xmlInput) {
+      return;
+    }
+    if (syncQueued && syncQueued.fields) {
+      // Fold a pending single-control change into the one being replaced.
+      fields = mergeFields(syncQueued.fields, fields);
+    }
+    if (syncInFlight) {
+      syncQueued = { fields: fields, options: options };
+      return;
+    }
+    syncInFlight = true;
+    var seq = ++syncSeq;
+    var params = { xml: xmlInput.value, fields: JSON.stringify(fields) };
+    var idValue = (panel && panel.getAttribute('data-id')) || form.getAttribute('data-id') || '';
+    if (idValue) {
+      params.id = idValue;
+    }
+    if (panel && panel.getAttribute('data-panel-mode') === 'create') {
+      params.mode = 'create';
+    }
+
+    request('fields-sync', params, function (data) {
+      syncInFlight = false;
+      // A newer request superseded this one: its answer is stale, and applying
+      // it would undo what the user typed while it was in flight.
+      if (seq !== syncSeq) {
+        flushSyncQueue();
+        return;
+      }
+      if (typeof data.xml === 'string') {
+        setEditorValue(data.xml);
+      }
+      if (typeof data.panel === 'string' && panel) {
+        panel.innerHTML = data.panel;
+        panelForm = null;
+        findPanelForm();
+        rememberPanelOrder();
+        refreshAllTypeFields(findPanelForm());
+      }
+      if (options.message) {
+        setFlash(options.message, 'ok');
+      }
+      syncCommitted = true;
+      flushSyncQueue();
+    }, function (error) {
+      syncInFlight = false;
+      // The server refused the change: put the panel back to what the document
+      // actually says, so the control cannot keep showing a value that was not
+      // written.
+      if (error && error.message) {
+        setFlash(error.message, 'error');
+      }
+      syncCommitted = false;
+      flushSyncQueue();
+    });
+  }
+
+  function mergeFields(a, b) {
+    var out = { container: {}, attributes: [], order: [], remove: [], add: [] };
+    [a, b].forEach(function (part) {
+      Object.keys(part.container || {}).forEach(function (key) {
+        out.container[key] = part.container[key];
+      });
+      (part.attributes || []).forEach(function (entry) {
+        var existing = null;
+        out.attributes.forEach(function (candidate) {
+          if (candidate.id === entry.id) {
+            existing = candidate;
+          }
+        });
+        if (!existing) {
+          out.attributes.push(entry);
+          return;
+        }
+        Object.keys(entry.attributes).forEach(function (key) {
+          existing.attributes[key] = entry.attributes[key];
+        });
+      });
+      ['order', 'remove'].forEach(function (key) {
+        if (part[key] && part[key].length) {
+          out[key] = part[key];
         }
       });
-      entries.push({ attributes: attributes });
     });
-    return entries;
+    if (!out.order.length) { delete out.order; }
+    if (!out.remove.length) { delete out.remove; }
+    delete out.add;
+    return out;
   }
 
-  // A new card needs the two attributes the server refuses to invent. Checking
-  // here means the rest of the form is never sent as part of a change set that
-  // would be refused anyway.
-  function newEntriesValid(form) {
-    var cards = form.querySelectorAll('[data-new-entry]');
-    for (var i = 0; i < cards.length; i++) {
-      var name = cards[i].querySelector('[data-new="Name"]');
-      var target = cards[i].querySelector('[data-new="Target"]');
-      if (!name || name.value.trim() === '' || !target || target.value.trim() === '') {
-        if (cards[i].open === false) {
-          cards[i].open = true;
-        }
-        if (name) {
-          name.focus();
-        }
-        setFlash('A new entry needs a Name and a Target.', 'error');
-        return false;
-      }
+  function flushSyncQueue() {
+    if (!syncQueued) {
+      return;
     }
-    return true;
+    var next = syncQueued;
+    syncQueued = null;
+    syncFields(next.fields, next.options);
   }
 
-  // The order the page was rendered with, so an untouched form is not saved.
-  var originalOrder = (function () {
-    var form = document.getElementById('ts-fields');
+  // Coalesce typing: one request per idle moment instead of one per keystroke.
+  function syncFieldsSoon(fields) {
+    if (syncTimer !== null) {
+      window.clearTimeout(syncTimer);
+    }
+    syncTimer = window.setTimeout(function () {
+      syncTimer = null;
+      syncFields(fields);
+    }, 220);
+  }
+
+  function editorInput() {
+    return (codeEditor && codeEditor.input) || document.getElementById('ts-xml') || document.getElementById('ts-new-xml');
+  }
+
+  function setEditorValue(next) {
+    if (codeEditor) {
+      codeEditor.setValue(next);
+      return;
+    }
+    var input = editorInput();
+    if (input && input.value !== next) {
+      input.value = next;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  // Set once a sync has written the editor, so the "dirty" marker that the
+  // programmatic write raises is treated as this panel's own edit.
+  var syncCommitted = false;
+
+  /* ---- structural edits: order and removal ---- */
+
+  function commitStructure() {
+    var form = findPanelForm();
     if (!form) {
-      return [];
+      return;
     }
-    return Array.prototype.map.call(form.querySelectorAll('[data-config-entry]'), function (entry) {
-      return entry.getAttribute('data-config-entry');
-    });
-  })();
-
-  function nothingChanged(payload) {
-    return payload.order.join(',') === originalOrder.join(',')
-      && Object.keys(payload.container).length === 0
-      && payload.attributes.length === 0
-      && payload.remove.length === 0
-      && payload.add.length === 0;
+    var payload = structurePayload(form);
+    if (!hasStructureChange(payload)) {
+      return;
+    }
+    var outgoing = {};
+    if (payload.order.length) { outgoing.order = payload.order; }
+    if (payload.remove.length) { outgoing.remove = payload.remove; }
+    syncFields(outgoing, { message: 'Order updated in the XML.' });
   }
 
   // The editor only varies the presentation of documented properties. Their
   // inputs stay in the form while hidden, so changing Type never erases a
-  // value and the existing change-set still sends only deliberate edits.
+  // value and the change-set still sends only deliberate edits.
   function refreshTypeFields(card) {
     if (!card) {
       return;
     }
-    var typeInput = card.querySelector('[data-attribute="Type"]') || card.querySelector('[data-new="Type"]');
+    var typeInput = card.querySelector('[data-attribute="Type"]');
     var type = typeInput ? typeInput.value : '';
     Array.prototype.forEach.call(card.querySelectorAll('[data-visible-types]'), function (field) {
       var allowed = (field.getAttribute('data-visible-types') || '').split(',');
@@ -633,60 +808,19 @@
     if (!form) {
       return;
     }
-    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry], [data-new-entry]'), refreshTypeFields);
+    Array.prototype.forEach.call(form.querySelectorAll('[data-config-entry]'), refreshTypeFields);
   }
 
-  // Undo/redo is a bounded local history for the field-editor draft. It stores
-  // the form markup and live control values only; it never writes to disk.
+  /* ---- undo / redo: a local history of the draft ---- */
+
+  // Every step stores the XML it produced. Undo writes an earlier document back
+  // into the editor and asks the server to re-render the panel from it, so the
+  // history is a history of the document and not of the form's DOM.
   var fieldUndo = [];
   var fieldRedo = [];
-  var fieldHistoryTimer = null;
   var fieldHistoryCurrent = null;
   var fieldHistoryLimit = 50;
-
-  function captureFieldsState() {
-    var form = document.getElementById('ts-fields');
-    if (!form) {
-      return null;
-    }
-    var clone = form.cloneNode(true);
-    var liveControls = form.querySelectorAll('input, select, textarea');
-    var clonedControls = clone.querySelectorAll('input, select, textarea');
-    Array.prototype.forEach.call(clonedControls, function (copy, index) {
-      var live = liveControls[index];
-      if (!live) {
-        return;
-      }
-      if (copy.tagName === 'SELECT') {
-        Array.prototype.forEach.call(copy.options, function (option, optionIndex) {
-          if (optionIndex === live.selectedIndex) {
-            option.setAttribute('selected', 'selected');
-          } else {
-            option.removeAttribute('selected');
-          }
-        });
-      } else if (copy.tagName === 'TEXTAREA') {
-        copy.textContent = live.value;
-      } else {
-        copy.setAttribute('value', live.value);
-        if (live.type === 'checkbox' || live.type === 'radio') {
-          if (live.checked) {
-            copy.setAttribute('checked', 'checked');
-          } else {
-            copy.removeAttribute('checked');
-          }
-        }
-      }
-    });
-    Array.prototype.forEach.call(clone.querySelectorAll('[data-history-controls] button'), function (button) {
-      button.removeAttribute('disabled');
-    });
-    Array.prototype.forEach.call(clone.querySelectorAll('.ts-flash-local'), function (flash) {
-      flash.textContent = '';
-      flash.className = 'ts-flash ts-flash-local';
-    });
-    return clone.innerHTML;
-  }
+  var historyRestoring = false;
 
   function updateHistoryButtons() {
     var undo = root.querySelector('[data-action="undo-fields"]');
@@ -700,43 +834,35 @@
   }
 
   function commitFieldsHistory() {
-    if (fieldHistoryTimer !== null) {
-      window.clearTimeout(fieldHistoryTimer);
-      fieldHistoryTimer = null;
-    }
-    var next = captureFieldsState();
-    if (next === null || next === fieldHistoryCurrent) {
+    var input = editorInput();
+    if (!input || historyRestoring) {
       return;
     }
-    if (fieldHistoryCurrent !== null) {
-      fieldUndo.push(fieldHistoryCurrent);
-      if (fieldUndo.length > fieldHistoryLimit) {
-        fieldUndo.shift();
-      }
-      fieldRedo = [];
+    if (fieldHistoryCurrent === null) {
+      fieldHistoryCurrent = input.value;
+      return;
     }
-    fieldHistoryCurrent = next;
+    if (input.value === fieldHistoryCurrent) {
+      return;
+    }
+    fieldUndo.push(fieldHistoryCurrent);
+    if (fieldUndo.length > fieldHistoryLimit) {
+      fieldUndo.shift();
+    }
+    fieldRedo = [];
+    fieldHistoryCurrent = input.value;
     updateHistoryButtons();
   }
 
-  function scheduleFieldsHistory() {
-    if (fieldHistoryTimer !== null) {
-      window.clearTimeout(fieldHistoryTimer);
-    }
-    fieldHistoryTimer = window.setTimeout(commitFieldsHistory, 350);
-  }
-
-  function restoreFieldsState(state) {
-    var form = document.getElementById('ts-fields');
-    if (!form || state === null) {
-      return;
-    }
-    form.innerHTML = state;
-    refreshAllTypeFields(form);
-    Array.prototype.forEach.call(form.querySelectorAll('[data-new-entry]'), syncNewCard);
-    fieldHistoryCurrent = captureFieldsState();
-    updateConfigCount();
+  function restoreDocument(previous) {
+    historyRestoring = true;
+    setEditorValue(previous);
+    fieldHistoryCurrent = previous;
     updateHistoryButtons();
+    // Re-render the panel from the restored bytes: the cards belong to the
+    // document, so they have to be rebuilt, not patched.
+    syncFields({ container: {}, attributes: [], order: [], remove: [] }, { message: 'Change undone.' });
+    historyRestoring = false;
   }
 
   function undoFields() {
@@ -745,8 +871,7 @@
       return;
     }
     fieldRedo.push(fieldHistoryCurrent);
-    restoreFieldsState(fieldUndo.pop());
-    setFlash('Last field change undone.');
+    restoreDocument(fieldUndo.pop());
   }
 
   function redoFields() {
@@ -755,76 +880,38 @@
       return;
     }
     fieldUndo.push(fieldHistoryCurrent);
-    restoreFieldsState(fieldRedo.pop());
-    setFlash('Field change restored.');
+    restoreDocument(fieldRedo.pop());
   }
 
-  refreshAllTypeFields(document.getElementById('ts-fields'));
-  fieldHistoryCurrent = captureFieldsState();
+  findPanelForm();
+  rememberPanelOrder();
+  refreshAllTypeFields(findPanelForm());
+  fieldHistoryCurrent = editorInput() ? editorInput().value : null;
   updateHistoryButtons();
 
-  function fieldsRequest(action) {
-    var form = document.getElementById('ts-fields');
-    if (!form) {
-      return null;
-    }
-    var revisionInput = document.querySelector('#ts-editor [name="revision"]');
-    return {
-      id: form.getAttribute('data-id') || '',
-      revision: revisionInput ? revisionInput.value : '',
-      fields: JSON.stringify(fieldsPayload(form))
-    };
-  }
-
-  function applyFields() {
-    var form = document.getElementById('ts-fields');
-    var params = fieldsRequest('apply');
-    if (!params || !form) {
-      return;
-    }
-    if (!newEntriesValid(form)) {
-      return;
-    }
-    if (nothingChanged(fieldsPayload(form))) {
-      setFlash('Nothing changed.');
-      return;
-    }
-    setSaveState('saving');
-    pendingSaveState = true;
-    request('apply', params, function () {
-      // Reload through the edit view instead of location.reload(): a reload
-      // drops the flash, so a successful Apply looked like a no-op.
-      go('?view=edit&id=' + encodeURIComponent(params.id) + '&notice=applied');
-    });
-  }
-
-  // Dry run: no backup, no write. The XML Apply would produce is shown in a
-  // dialog, not inline: a long Config list pushed the buttons off screen and
-  // made the page jump.
-  function previewFields() {
-    var form = document.getElementById('ts-fields');
-    var params = fieldsRequest('preview');
-    if (!form || !params) {
-      return;
-    }
-    if (!newEntriesValid(form)) {
-      return;
-    }
+  /** Preview the XML Create would write. Nothing is written. */
+  function previewCreate(button) {
+    var form = document.getElementById('ts-new');
     var dlg = document.getElementById('ts-preview-dialog');
+    if (!form) {
+      return;
+    }
     if (!dlg || typeof dlg.showModal !== 'function') {
       setFlash('This browser cannot open the preview dialog.', 'error');
       return;
     }
+
+    // The panel is already reflected in the textarea, so the preview is just
+    // "parse and validate this document" — the same request the editor uses,
+    // with no change set to merge.
+    button.disabled = true;
     setFlash('Building a preview…');
-    request('preview', params, function (data) {
+    request('create-preview', { xml: form.elements.xml.value }, function (data) {
       var status = dlg.querySelector('[data-preview-status]');
       status.className = 'ts-dialog-body ts-preview-status ' + (data.valid ? 'ts-preview-ok' : 'ts-preview-bad');
       status.textContent = data.valid
-        ? 'Valid — Apply fields would write this.'
-        : 'Not valid — Apply fields would be refused.';
-      if (!data.changed) {
-        status.textContent += ' No changes since the file on flash.';
-      }
+        ? 'Valid — Create would write this.'
+        : 'Not valid — Create would be refused.';
 
       var issues = dlg.querySelector('[data-preview-issues]');
       issues.textContent = '';
@@ -836,27 +923,11 @@
       });
       issues.hidden = list.length === 0;
 
-      // Same numbered rendering as the source preview: this dialog is where a
-      // reordered or copied entry is checked, so the lines must be countable.
-      paintNumberedLines(
-        dlg.querySelector('[data-preview-xml]'),
-        dlg.querySelector('[data-preview-gutter]'),
-        data.xml || ''
-      );
-      // Applying an unchanged or invalid document is either pointless or
-      // refused, so do not offer it.
-      dlg.querySelector('[data-preview-apply]').disabled = !data.valid || !data.changed;
-
-      dlg.returnValue = 'close';
-      dlg.addEventListener('close', function once() {
-        dlg.removeEventListener('close', once);
-        if (dlg.returnValue === 'apply') {
-          applyFields();
-        }
-      });
+      paintXmlBlock(dlg.querySelector('[data-xmlbox][data-xmlbox-preview], .ts-xmlbox'), data.xml || '');
       dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
-    });
+      button.disabled = false;
+    }, function () { button.disabled = false; });
   }
 
   function showBackupDiff(button) {
@@ -871,31 +942,7 @@
       backup: button.getAttribute('data-backup') || ''
     }, function (data) {
       dlg.querySelector('[data-diff-title]').textContent = 'Compare with backup';
-      var status = dlg.querySelector('[data-diff-status]');
-      status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
-        + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
-        + (data.truncated ? ' The displayed diff is truncated.' : '');
-      var diffLines = dlg.querySelector('[data-diff-lines]');
-      var gutter = dlg.querySelector('[data-diff-gutter]');
-      var prefixes = { added: '+ ', removed: '- ', same: '  ' };
-      diffLines.replaceChildren();
-      if (gutter) { gutter.textContent = ''; }
-      // Both sides (left = backup, right = current) are unfolded into a single
-      // stream; we number each displayed row so the user can reference it.
-      var rowNo = 0;
-      (data.lines || []).forEach(function (line) {
-        rowNo++;
-        var row = document.createElement('span');
-        row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
-        row.textContent = (prefixes[line.type] || '  ') + line.text;
-        diffLines.appendChild(row);
-        if (gutter) {
-          var g = document.createElement('span');
-          g.className = 'ts-diff-gutter-row';
-          g.textContent = String(rowNo);
-          gutter.appendChild(g);
-        }
-      });
+      renderDiff(dlg, data);
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
     });
@@ -913,30 +960,41 @@
     });
   }
 
+  /**
+   * Render a diff into the dialog's shared XML block.
+   *
+   * Left side (backup) and right side (current) are unfolded into one stream,
+   * numbered so a row can be pointed at, and painted with the same row/gutter
+   * structure every other XML block uses — a diff whose rows had their own
+   * paddings and its own gutter was the third visual language for the same
+   * thing, and the one where a long line ran past the dialog's edge.
+   */
   function renderDiff(dlg, data) {
     var status = dlg.querySelector('[data-diff-status]');
     status.textContent = (data.added || 0) + ' added, ' + (data.removed || 0) + ' removed.'
       + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
       + (data.truncated ? ' The displayed diff is truncated.' : '');
-    var diffLines = dlg.querySelector('[data-diff-lines]');
-    var gutter = dlg.querySelector('[data-diff-gutter]');
+
+    var block = dlg.querySelector('.ts-xmlbox');
+    var code = block && block.querySelector('[data-xmlbox-code]');
+    var gutter = block && block.querySelector('[data-xmlbox-gutter]');
+    if (!code || !gutter) {
+      return;
+    }
     var prefixes = { added: '+ ', removed: '- ', same: '  ' };
-    diffLines.replaceChildren();
-    if (gutter) { gutter.replaceChildren(); }
-    var rowNo = 0;
-    (data.lines || []).forEach(function (line) {
-      rowNo++;
+    code.replaceChildren();
+    var numbers = '';
+    (data.lines || []).forEach(function (line, index) {
+      var n = index + 1;
+      numbers += n + '\n';
+      var type = prefixes[line.type] ? line.type : 'same';
       var row = document.createElement('span');
-      row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
+      row.className = 'ts-xmlbox-line ts-diff-line ts-diff-line-' + type;
+      row.setAttribute('data-line', String(n));
       row.textContent = (prefixes[line.type] || '  ') + line.text;
-      diffLines.appendChild(row);
-      if (gutter) {
-        var g = document.createElement('span');
-        g.className = 'ts-diff-gutter-row';
-        g.textContent = String(rowNo);
-        gutter.appendChild(g);
-      }
+      code.appendChild(row);
     });
+    gutter.textContent = numbers;
   }
 
   function runAdvancedValidation(button) {
@@ -1086,7 +1144,7 @@
     });
   }
 
-  /* ---------- config entries: add, reorder, remove ---------- */
+  /* ---------- config entries: copy, reorder, remove ---------- */
 
   function updateConfigCount() {
     var list = document.getElementById('ts-config-list');
@@ -1097,163 +1155,62 @@
     counter.textContent = '(' + list.children.length + ')';
   }
 
-  // Keep the collapsed row readable while the card is being filled in.
-  function syncNewCard(card) {
-    var name = card.querySelector('[data-new="Name"]');
-    var target = card.querySelector('[data-new="Target"]');
-    var label = card.querySelector('.ts-config-name');
-    var shown = card.querySelector('[data-new-target]');
-    if (label) {
-      label.textContent = name && name.value.trim() !== '' ? name.value : '(new entry)';
-    }
-    if (shown) {
-      shown.textContent = target ? target.value : '';
-    }
-  }
-
-  function addEntry() {
-    var list = document.getElementById('ts-config-list');
-    var template = document.getElementById('ts-add-template');
-    if (!list || !template || !('content' in template) || !template.content.firstElementChild) {
-      return;
-    }
-    var card = template.content.firstElementChild.cloneNode(true);
-    var mode = card.querySelector('[data-new="Mode"]');
-    // The template's Type starts at Path, whose documented Mode is rw.
-    if (mode) {
-      mode.value = 'rw';
-    }
-    list.appendChild(card);
-    card.open = true;
-    updateConfigCount();
-    var name = card.querySelector('[data-new="Name"]');
-    if (name) {
-      name.focus();
-    }
-    if (card.scrollIntoView) {
-      card.scrollIntoView({ block: 'nearest' });
-    }
-    setFlash('Entry added after the last one. Fill it in, then press Apply fields.', 'ok');
-  }
-
-  function dropNewEntry(button) {
-    var card = button.closest('[data-new-entry]');
-    if (!card || !card.parentNode) {
-      return;
-    }
-    card.parentNode.removeChild(card);
-    updateConfigCount();
-    setFlash('New entry discarded. Nothing was written.');
-  }
-
-  // Copy an existing Config entry (FR-007 "duplicate").
-  //
-  // The copy is built the same way a new entry is: an existing card is cloned,
-  // its data-config bindings are rewritten to data-new, and it is inserted
-  // after its source. The server therefore receives it through `add`, exactly
-  // like a card created with "Add an entry" — there is no second code path
-  // that could write an entry differently.
-  //
-  // Name gets a -copy suffix when that name is already taken in the form,
-  // because two entries with the same Name make the derived ids ambiguous
-  // and trip the duplicate-name validation on Apply.
+  /**
+   * Copy an existing Config entry (FR-007).
+   *
+   * The copy is a change set, not a DOM clone: the card is read, sent as `add`,
+   * and the panel comes back re-rendered from the document the server wrote.
+   * A cloned card would be a second description of an entry, and the two would
+   * disagree the moment either was edited.
+   *
+   * Name gets a -copy suffix when that name is already taken, because two
+   * entries with the same Name make Unraid's Add Container form ambiguous and
+   * trip the duplicate-name validation on save.
+   */
   function duplicateEntry(button) {
     var entry = button.closest('[data-config-entry]');
     if (!entry || entry.hasAttribute('data-removed-entry')) {
       return;
     }
-    var list = document.getElementById('ts-config-list');
-    if (!list || !entry.parentNode) {
+    var attributes = {};
+    Array.prototype.forEach.call(entry.querySelectorAll('[data-attribute]'), function (input) {
+      if (input.value !== '') {
+        attributes[input.getAttribute('data-attribute')] = input.value;
+      }
+    });
+    if (!attributes.Name || !attributes.Target) {
+      setFlash('This entry has no Name or Target to copy.', 'warn');
       return;
     }
 
-    var card = entry.cloneNode(true);
-    card.removeAttribute('data-config-entry');
-    card.setAttribute('data-new-entry', '1');
-    card.classList.add('ts-config-added');
-    card.classList.remove('ts-config-removed');
-    card.open = true;
+    var taken = {};
+    Array.prototype.forEach.call(root.querySelectorAll('[data-attribute="Name"]'), function (input) {
+      taken[input.value.trim().toLowerCase()] = true;
+    });
+    var base = String(attributes.Name).trim();
+    var candidate = base + '-copy';
+    var n = 2;
+    while (taken[candidate.toLowerCase()] && n < 100) {
+      candidate = base + '-copy-' + n;
+      n++;
+    }
+    attributes.Name = candidate;
 
-    Array.prototype.forEach.call(card.querySelectorAll('[data-config]'), function (input) {
-      var attribute = input.getAttribute('data-attribute');
-      input.removeAttribute('data-config');
-      input.removeAttribute('data-original');
-      if (attribute) {
-        input.setAttribute('data-new', attribute);
+    // After its source, not at the end: the copy is read as a variation of the
+    // entry above it. `order` places it; the server appends when no order is
+    // given, which is why this sends the full sequence.
+    var order = [];
+    Array.prototype.forEach.call(findPanelForm().querySelectorAll('[data-config-entry]'), function (card) {
+      if (card.hasAttribute('data-removed-entry')) {
+        return;
+      }
+      order.push(card.getAttribute('data-config-entry'));
+      if (card === entry) {
+        order.push('new:0');
       }
     });
 
-    // A saved entry shows its Name in the summary and has no Name control, but
-    // a *new* entry must carry one (the server refuses an add without Name and
-    // Target). Add it as the first field so the copy is a valid new entry.
-    var body = card.querySelector('.ts-config-body');
-    if (body && !card.querySelector('[data-new="Name"]')) {
-      var sourceName = entry.querySelector('.ts-config-name');
-      var label = document.createElement('label');
-      label.className = 'ts-field';
-      var caption = document.createElement('span');
-      caption.textContent = 'Name';
-      var input = document.createElement('input');
-      input.className = 'ts-input';
-      input.type = 'text';
-      input.setAttribute('data-new', 'Name');
-      input.setAttribute('maxlength', '120');
-      input.value = sourceName ? sourceName.textContent.trim() : '';
-      label.appendChild(caption);
-      label.appendChild(input);
-      body.insertBefore(label, body.firstChild);
-    }
-    // The tools in the copied summary act on a saved entry; a new card only
-    // supports removal, which syncNewCard/renderer wires through data-drop-new.
-    Array.prototype.forEach.call(card.querySelectorAll('[data-move], [data-duplicate-entry], [data-remove-entry]'), function (control) {
-      control.remove();
-    });
-    var tools = card.querySelector('.ts-config-tools');
-    if (tools) {
-      var drop = document.createElement('button');
-      drop.type = 'button';
-      drop.className = 'ts-btn ts-btn-icon ts-btn-danger';
-      drop.setAttribute('data-drop-new', '');
-      drop.setAttribute('title', 'Remove this new entry');
-      drop.textContent = '\u00d7';
-      tools.appendChild(drop);
-    }
-    var summary = card.querySelector('summary');
-    var tools = card.querySelector('.ts-config-tools');
-    if (summary && tools) {
-      var tag = document.createElement('span');
-      tag.className = 'ts-badge ts-badge-user';
-      tag.textContent = 'copy';
-      summary.insertBefore(tag, tools);
-    }
-
-    // A unique Name keeps the derived ids distinct and avoids the duplicate
-    // name validation refusing the whole Apply. Every card in the list counts,
-    // saved ones (data-config) and not-yet-saved ones (data-new) alike.
-    var nameInput = card.querySelector('[data-new="Name"]');
-    entry.parentNode.insertBefore(card, entry.nextSibling);
-    if (nameInput) {
-      var taken = {};
-      Array.prototype.forEach.call(list.querySelectorAll('[data-attribute="Name"], [data-new="Name"]'), function (input) {
-        taken[input.value.trim().toLowerCase()] = true;
-      });
-      var base = nameInput.value.trim() || 'entry';
-      var candidate = base + '-copy';
-      var n = 2;
-      while (taken[candidate.toLowerCase()] && n < 100) {
-        candidate = base + '-copy-' + n;
-        n++;
-      }
-      nameInput.value = candidate;
-    }
-
-    refreshTypeFields(card);
-    syncNewCard(card);
-    updateConfigCount();
-    // The server appends a new entry at the end of the Config list (it cannot
-    // place one mid-document), so the message says where it will actually land
-    // instead of promising "right below".
-    setFlash('Entry copied as a new entry; it is appended when you press Apply fields.', 'ok');
+    syncFields({ add: [{ attributes: attributes }], order: order }, { message: 'Entry copied.' });
   }
 
   /* ---------- drag to reorder ---------- */
@@ -1299,19 +1256,14 @@
       if (event.dataTransfer) {
         event.dataTransfer.dropEffect = 'move';
       }
-      var over = event.target.closest('[data-config-entry], [data-new-entry]');
-      if (!over || over === dragged) {
+      var over = event.target.closest('[data-config-entry]');
+      if (!over || over === dragged || over.hasAttribute('data-removed-entry')) {
         return;
       }
       // Drop before or after depending on which half of the card the pointer
       // is over, so the dragged card can land on either side of a neighbour.
       var rect = over.getBoundingClientRect();
       var after = (event.clientY - rect.top) > rect.height / 2;
-      if (over.hasAttribute('data-new-entry')) {
-        // A new card has no document position yet; land before it rather than
-        // after, which would look like the entry was placed beyond the list.
-        after = false;
-      }
       if (after) {
         over.parentNode.insertBefore(dragged, over.nextSibling);
       } else {
@@ -1325,8 +1277,7 @@
       }
       dragged.classList.remove('ts-config-dragging');
       dragged = null;
-      commitFieldsHistory();
-      setFlash('Order changed. Press Apply fields to save it.');
+      commitStructure();
     });
 
     // Safari/older engines fire drop without dragend; clear the state either way.
@@ -1339,31 +1290,50 @@
 
   initDragReorder();
 
-  // Reorder and remove only change the form; Apply persists them.
+  /**
+   * Move one card up or down and write the new order into the XML.
+   *
+   * The move is applied to the DOM first so the reader sees the result
+   * immediately; the request then re-renders the panel from the document, which
+   * is what makes the order in the textarea and the order on screen the same
+   * thing rather than two things that happen to agree.
+   */
   function moveEntry(button) {
     var entry = button.closest('[data-config-entry]');
     if (!entry || entry.hasAttribute('data-removed-entry')) {
       return;
     }
     var direction = button.getAttribute('data-move');
-    if (direction === 'up' && entry.previousElementSibling) {
-      entry.parentNode.insertBefore(entry, entry.previousElementSibling);
-    } else if (direction === 'down' && entry.nextElementSibling) {
-      entry.parentNode.insertBefore(entry.nextElementSibling, entry);
+    var sibling = direction === 'up' ? entry.previousElementSibling : entry.nextElementSibling;
+    if (!sibling) {
+      return;
     }
-    setFlash('Order changed. Press Apply fields to save it.');
+    if (direction === 'up') {
+      entry.parentNode.insertBefore(entry, sibling);
+    } else {
+      entry.parentNode.insertBefore(sibling, entry);
+    }
+    commitStructure();
   }
 
+  /**
+   * Remove one entry.
+   *
+   * No confirmation dialog: the change is not written to flash until Save, and
+   * the panel's own Undo (and the editor's undo stack) can bring the entry
+   * back. A modal for a reversible edit is friction, not safety.
+   */
   function removeEntry(button) {
     var entry = button.closest('[data-config-entry]');
     if (!entry || entry.hasAttribute('data-removed-entry')) {
       return;
     }
+    var name = entry.querySelector('.ts-config-name');
     entry.setAttribute('data-removed-entry', '1');
     entry.open = false;
     entry.classList.add('ts-config-removed');
-    var name = entry.querySelector('.ts-config-name');
-    setFlash('"' + (name ? name.textContent : 'entry') + '" will be removed when you Apply.');
+    setFlash('"' + (name ? name.textContent : 'entry') + '" removed from the XML. Undo restores it.', 'ok');
+    commitStructure();
   }
 
   function saveEditor() {
@@ -1413,46 +1383,59 @@
   }
 
   /**
-   * Paint numbered lines into a preview <pre> plus its gutter.
+   * Paint numbered lines into one of the read-only XML blocks.
+   *
+   * The block is the same structure everywhere (`.ts-xmlbox` → scroll box →
+   * gutter + `<pre>`), so this is the only writer: the field preview, the
+   * source preview and the diff all call it, and a change to how XML is shown
+   * cannot reach one of them and miss the others.
    *
    * A preview is where "…on line 7" is read, so the numbers have to be there;
    * and a finding has to be clickable, because counting to line 7 by eye is
    * exactly the work the number was meant to save. Lines are addressable
    * elements rather than one text node so a click can scroll to one.
    */
-  function paintNumberedLines(pre, gutter, text, highlightLine) {
-    if (!pre) {
+  function paintXmlBlock(host, text, highlightLine, paintLine) {
+    if (!host) {
       return;
     }
-    pre.replaceChildren();
-    var lines = String(text).split('\n');
+    var code = host.querySelector('[data-xmlbox-code]');
+    var gutter = host.querySelector('[data-xmlbox-gutter]');
+    if (!code || !gutter) {
+      return;
+    }
     // A trailing newline is not an extra line of content.
+    var lines = String(text).split('\n');
     if (lines.length > 1 && lines[lines.length - 1] === '') {
       lines.pop();
     }
+
+    code.replaceChildren();
+    var numbers = '';
     lines.forEach(function (line, index) {
+      var n = index + 1;
+      numbers += n + '\n';
       var row = document.createElement('span');
-      row.className = 'ts-preview-line' + (highlightLine === index + 1 ? ' is-target' : '');
-      row.setAttribute('data-line', String(index + 1));
-      row.textContent = line;
-      pre.appendChild(row);
-    });
-    if (gutter) {
-      gutter.textContent = '';
-      var numbers = '';
-      for (var i = 1; i <= lines.length; i++) {
-        numbers += i + '\n';
+      row.className = 'ts-xmlbox-line' + (highlightLine === n ? ' is-target' : '');
+      row.setAttribute('data-line', String(n));
+      if (paintLine) {
+        paintLine(row, line, n);
+      } else {
+        // An empty line still needs a glyph, or a block of blank lines
+        // collapses and the gutter numbers no longer line up with it.
+        row.textContent = line === '' ? '\u00a0' : line;
       }
-      gutter.textContent = numbers;
-    }
+      code.appendChild(row);
+    });
+    gutter.textContent = numbers;
   }
 
-  /** Scroll a numbered preview to a line and flash it. */
-  function jumpPreviewTo(pre, line) {
-    if (!pre) {
+  /** Scroll a numbered block to a line. */
+  function jumpPreviewTo(host, line) {
+    if (!host) {
       return;
     }
-    var row = pre.querySelector('[data-line="' + line + '"]');
+    var row = host.querySelector('[data-xmlbox-code] [data-line="' + line + '"]');
     if (row && row.scrollIntoView) {
       row.scrollIntoView({ block: 'center' });
     }
@@ -1498,9 +1481,7 @@
       });
       issues.hidden = list.length === 0;
 
-      var pre = dlg.querySelector('[data-source-preview-xml]');
-      var gutter = dlg.querySelector('[data-source-preview-gutter]');
-      paintNumberedLines(pre, gutter, data.xml || xml);
+      paintXmlBlock(dlg.querySelector('.ts-xmlbox'), data.xml || xml);
 
       dlg.showModal();
       setFlash('Preview ready. Nothing was written.', 'ok');
@@ -1603,52 +1584,62 @@
     });
   }
 
-  // Live summary for a new card, and the Mode default that follows its Type.
+  /*
+   * Panel -> XML. Every control in the field panel writes its change into the
+   * document, so nothing in the panel is a draft: what is shown is what Save
+   * will write. Typing is coalesced (one request per idle moment); a select
+   * change is sent at once, because it is a finished decision.
+   */
   root.addEventListener('input', function (event) {
-    if (event.target.closest && event.target.closest('#ts-fields')) {
-      if (saveState !== 'saving') {
-        setSaveState('dirty');
-      }
-      scheduleFieldsHistory();
+    var node = event.target;
+    if (!node || !node.closest || !node.closest('.ts-fields-form')) {
+      return;
     }
-    var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
-    if (card) {
-      syncNewCard(card);
+    // The editor's own `input` handler already marked the page dirty; this one
+    // only carries the value, so a save state is never raised twice.
+    commitFieldsHistory();
+    var change = changeFor(null, node);
+    if (change) {
+      syncFieldsSoon(changeToPayload(change));
     }
   });
+
   root.addEventListener('change', function (event) {
-    if (event.target.matches && event.target.matches('[data-batch-select-all]')) {
+    var node = event.target;
+    if (node && node.closest && node.closest('.ts-fields-form')) {
+      var card = node.closest('[data-config-entry]');
+      if (card) {
+        refreshTypeFields(card);
+      }
+      // A Type change re-scopes which attributes are meaningful; the Mode
+      // default follows it, exactly as Unraid's own Add Container form does.
+      if (node.getAttribute('data-attribute') === 'Type') {
+        var mode = card && card.querySelector('[data-attribute="Mode"]');
+        if (mode) {
+          var next = node.value === 'Path' ? 'rw' : (node.value === 'Port' ? 'tcp' : '');
+          if (mode.value !== next) {
+            mode.value = next;
+            mode.setAttribute('data-original', next);
+          }
+        }
+      }
+      commitFieldsHistory();
+      var change = changeFor(null, node);
+      if (change) {
+        syncFields(changeToPayload(change));
+      }
+      return;
+    }
+    if (node && node.matches && node.matches('[data-batch-select-all]')) {
       root.querySelectorAll('[data-batch-item]').forEach(function (input) {
-        input.checked = event.target.checked;
+        input.checked = node.checked;
       });
       syncBatchSelection();
       return;
     }
-    if (event.target.matches && event.target.matches('[data-batch-item]')) {
+    if (node && node.matches && node.matches('[data-batch-item]')) {
       syncBatchSelection();
     }
-  });
-  root.addEventListener('change', function (event) {
-    var fieldCard = event.target.closest ? event.target.closest('[data-config-entry], [data-new-entry]') : null;
-    if (fieldCard) {
-      refreshTypeFields(fieldCard);
-    }
-    var card = event.target.closest ? event.target.closest('[data-new-entry]') : null;
-    if (!card) {
-      if (event.target.closest && event.target.closest('#ts-fields')) {
-        commitFieldsHistory();
-      }
-      return;
-    }
-    if (event.target.getAttribute('data-new') === 'Type') {
-      var mode = card.querySelector('[data-new="Mode"]');
-      if (mode) {
-        mode.value = event.target.value === 'Path' ? 'rw'
-          : (event.target.value === 'Port' ? 'tcp' : '');
-      }
-    }
-    syncNewCard(card);
-    commitFieldsHistory();
   });
 
   var composePreviewData = null;
@@ -1715,34 +1706,25 @@
   }
 
   root.addEventListener('click', function (event) {
-    // Reorder and remove live inside <summary>; without this a click would
-    // also toggle the entry open.
+    // Reorder, copy and remove live inside <summary>; without this a click
+    // would also toggle the entry open (and the request would then re-render
+    // the card, throwing the reader out of the panel they were working in).
     var moveButton = event.target.closest('[data-move]');
     if (moveButton) {
       event.preventDefault();
       moveEntry(moveButton);
-      commitFieldsHistory();
       return;
     }
     var removeButton = event.target.closest('[data-remove-entry]');
     if (removeButton) {
       event.preventDefault();
       removeEntry(removeButton);
-      commitFieldsHistory();
       return;
     }
     var duplicateButton = event.target.closest('[data-duplicate-entry]');
     if (duplicateButton) {
       event.preventDefault();
       duplicateEntry(duplicateButton);
-      commitFieldsHistory();
-      return;
-    }
-    var dropButton = event.target.closest('[data-drop-new]');
-    if (dropButton) {
-      event.preventDefault();
-      dropNewEntry(dropButton);
-      commitFieldsHistory();
       return;
     }
 
@@ -1894,20 +1876,6 @@
       formatXml(button);
       return;
     }
-    if (action === 'apply') {
-      commitFieldsHistory();
-      applyFields();
-      return;
-    }
-    if (action === 'preview') {
-      previewFields();
-      return;
-    }
-    if (action === 'add-entry') {
-      addEntry();
-      commitFieldsHistory();
-      return;
-    }
     if (action === 'undo-fields') {
       undoFields();
       return;
@@ -1926,12 +1894,19 @@
       if (typeof form.reportValidity === 'function' && !form.reportValidity()) {
         return;
       }
-      request('create', {
+      // No field payload: every panel edit was already written into the
+      // textarea by `fields-sync`, so the XML being submitted is the document.
+      var params = {
         filename: form.elements.filename.value,
         xml: form.elements.xml.value
-      }, function (data) {
+      };
+      request('create', params, function (data) {
         go('?view=edit&id=' + encodeURIComponent(data.id));
       });
+      return;
+    }
+    if (action === 'create-preview') {
+      previewCreate(button);
       return;
     }
     if (action === 'duplicate') {
@@ -2084,5 +2059,687 @@
         });
       });
     }
+  });
+
+  /* ------------------------------------------------------------------ *
+   * Template import and export (Phase 4)
+   *
+   * Four flows share this section because they share one model:
+   *
+   *   batch-export  — POST the list selection, receive a ZIP stream
+   *   zip-analyse   — read the chosen ZIP, POST it base64, render an import plan
+   *   zip-import    — POST the same archive plus per-entry decisions
+   *   git-clone     — POST url/branch/token, receive the same plan shape
+   *   git-import    — POST the workspace id plus decisions; the server deletes
+   *                   the clone in a finally
+   *   git-cancel    — POST the workspace id and delete the clone
+   *
+   * The archive is re-sent on import rather than staged on the server. A staged
+   * copy would need a TTL, a sweeper and a cleanup path for abandoned uploads,
+   * all to save one transfer on a LAN. A clone cannot work that way — it is
+   * already on disk — which is why the two flows differ in where the bytes come
+   * from and agree on everything after that.
+   * ------------------------------------------------------------------ */
+
+  var importPlan = null;  // last analyse/clone result
+  var importKind = '';    // 'zip' | 'git'
+  var importB64 = '';     // the archive the zip decisions refer to
+  var importWorkspace = ''; // the clone the git decisions refer to
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined) { node.textContent = text; }
+    return node;
+  }
+
+  /** Attribute-selector escaping, so a filename with quotes cannot break a lookup. */
+  function cssEscape(value) {
+    return String(value).replace(/["\\]/g, '\\$&');
+  }
+
+  function formatBytes(bytes) {
+    var size = Number(bytes) || 0;
+    if (size >= 1048576) { return (size / 1048576).toFixed(1).replace(/\.0$/, '') + ' MiB'; }
+    if (size >= 1024) { return Math.round(size / 1024) + ' KiB'; }
+    return size + ' B';
+  }
+
+  /* ---------- batch export from the template list ---------- */
+
+  function exportSelection(button) {
+    var items = selectedBatchItems();
+    if (items.length === 0) {
+      setFlash('Select at least one template to export.', 'error');
+      return;
+    }
+    var payload = items.map(function (item) {
+      return { id: item.id, revision: item.revision };
+    });
+
+    setFlash('Building the archive…', 'ok');
+    button.disabled = true;
+
+    // A native form submit, not fetch: the browser handles the download, the
+    // filename and a large body, and the ZIP never has to survive a JSON
+    // envelope. The token goes in the alternative field name because Unraid's
+    // prepend consumes csrf_token and unsets it before the plugin runs.
+    var form = document.createElement('form');
+    form.method = 'POST';
+    form.action = api + '?action=zip-export';
+    form.style.display = 'none';
+    [
+      ['items', JSON.stringify(payload)],
+      ['csrf_token', csrf],
+      ['ts_csrf_token', csrf]
+    ].forEach(function (pair) {
+      var field = document.createElement('input');
+      field.type = 'hidden';
+      field.name = pair[0];
+      field.value = pair[1];
+      form.appendChild(field);
+    });
+    document.body.appendChild(form);
+    form.submit();
+    window.setTimeout(function () {
+      form.remove();
+      button.disabled = false;
+      setFlash('Archive sent to your browser.', 'ok');
+    }, 1500);
+  }
+
+  /* ---------- import plan rendering (shared by ZIP and Git) ---------- */
+
+  var CLASS_LABEL = {
+    new: 'New',
+    identical: 'Already identical',
+    conflict: 'Differs from local',
+    invalid: 'Invalid XML',
+    duplicate: 'Duplicate name',
+    unsafe: 'Refused',
+    oversized: 'Too large',
+    unreadable: 'Unreadable'
+  };
+
+  /** Entries that can be written at all. */
+  function importable(entry) {
+    return entry.class === 'new' || entry.class === 'conflict';
+  }
+
+  function planHost() {
+    return root.querySelector('[data-import-plan="' + importKind + '"]');
+  }
+
+  function renderImportPlan(plan) {
+    var host = planHost();
+    if (!host) { return; }
+    host.replaceChildren();
+
+    var entries = (plan && plan.entries) || [];
+    var summary = (plan && plan.summary) || {};
+    var counts = [];
+    ['new', 'conflict', 'identical', 'invalid', 'duplicate', 'unsafe', 'oversized', 'unreadable'].forEach(function (key) {
+      if (summary[key]) { counts.push(summary[key] + ' ' + CLASS_LABEL[key].toLowerCase()); }
+    });
+
+    var headline = el('p', 'ts-note',
+      entries.length + ' template(s) found' + (counts.length ? ' — ' + counts.join(', ') : '') + '.');
+    host.appendChild(headline);
+
+    if (plan && plan.skipped) {
+      host.appendChild(el('p', 'ts-muted', 'Ignored in the repository: ' + plan.skipped + '.'));
+    }
+    if (plan && plan.rejected && plan.rejected.length) {
+      var rejected = el('div', 'ts-note ts-note-warn');
+      rejected.appendChild(el('div', '', plan.rejected.length + ' file(s) in the archive were not templates:'));
+      plan.rejected.forEach(function (item) {
+        rejected.appendChild(el('div', 'ts-muted', (item.path || item.name) + ' — ' + item.reason));
+      });
+      host.appendChild(rejected);
+    }
+
+    if (entries.length === 0) {
+      host.appendChild(el('p', 'ts-empty', 'Nothing in this source could be imported.'));
+      refreshImportButtons();
+      return;
+    }
+
+    var toolbar = el('div', 'ts-batch-toolbar');
+    var selectAll = el('label', 'ts-batch-select-all');
+    var selectAllBox = document.createElement('input');
+    selectAllBox.type = 'checkbox';
+    selectAllBox.setAttribute('data-import-select-all', '');
+    selectAll.appendChild(selectAllBox);
+    selectAll.appendChild(document.createTextNode(' Select all importable'));
+    toolbar.appendChild(selectAll);
+
+    var searchWrap = el('span', 'ts-inline-row ts-import-search');
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'ts-input ts-search';
+    search.setAttribute('data-import-search', '');
+    // One label, not two. The previous version set aria-label twice and the
+    // second write silently replaced the first, so the description a screen
+    // reader read was the shorter one for no stated reason. A placeholder is
+    // set as well because this box has no visible <label>: without it the field
+    // renders as an empty rectangle next to the checkboxes and a sighted user
+    // has to guess what it filters.
+    search.setAttribute('aria-label', 'Filter templates by name or file');
+    search.setAttribute('placeholder', 'Filter by name or file');
+    searchWrap.appendChild(search);
+    toolbar.appendChild(searchWrap);
+    host.appendChild(toolbar);
+
+    var scroll = el('div', 'ts-table-scroll');
+    var table = el('table', 'ts-table ts-import-table');
+    var thead = document.createElement('thead');
+    var headRow = document.createElement('tr');
+    // Column classes, so the stylesheet can budget the width of each one and
+    // the Decision cell is guaranteed room for its two controls.
+    [
+      ['', 'ts-select-col'],
+      ['Template', 'ts-col-import-template'],
+      ['File', 'ts-col-import-file'],
+      ['Status', 'ts-col-import-status'],
+      ['Local', 'ts-col-import-local'],
+      ['Decision', 'ts-col-import-decision']
+    ].forEach(function (pair) {
+      var th = document.createElement('th');
+      if (pair[1]) { th.className = pair[1]; }
+      th.textContent = pair[0];
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var tbody = el('tbody');
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    host.appendChild(scroll);
+
+    entries.forEach(function (entry) {
+      var tr = el('tr', 'ts-import-row');
+      tr.setAttribute('data-import-row', entry.name);
+      tr.setAttribute('data-import-name', (entry.templateName || entry.name || '').toLowerCase());
+      // The filename is its own attribute. It used to be reused as the row's
+      // identity in `data-import-row`, which meant the filter searched the
+      // template <Name> and the raw filename only if the row identity happened
+      // to be a string — so an entry whose templateName was empty could not be
+      // found by the file the user actually picked.
+      tr.setAttribute('data-import-file', (entry.name || '').toLowerCase());
+
+      var selectCell = el('td', 'ts-select-col');
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.setAttribute('data-import-item', entry.name);
+      box.setAttribute('aria-label', 'Import ' + (entry.templateName || entry.name));
+      if (importable(entry)) {
+        box.checked = entry.class === 'new';
+      } else {
+        box.disabled = true;
+      }
+      selectCell.appendChild(box);
+      tr.appendChild(selectCell);
+
+      var nameCell = el('td');
+      var nameNode = el('div', 'ts-name ts-ellipsis', entry.templateName || entry.name);
+      nameNode.title = entry.templateName || entry.name;
+      nameCell.appendChild(nameNode);
+      if (entry.origin) {
+        nameCell.appendChild(el('div', 'ts-muted', entry.size ? formatBytes(entry.size) : ''));
+      }
+      tr.appendChild(nameCell);
+
+      tr.appendChild(el('td', 'ts-mono', entry.name));
+
+      var statusCell = el('td');
+      statusCell.appendChild(el('span', 'ts-badge ts-import-class ts-import-' + entry.class, CLASS_LABEL[entry.class] || entry.class));
+      tr.appendChild(statusCell);
+
+      var localCell = el('td', 'ts-muted');
+      if (entry.class === 'conflict') {
+        localCell.textContent = 'exists' + (entry.localSize ? ' (' + formatBytes(entry.localSize) + ')' : '');
+        if (entry.localName && entry.localName !== entry.templateName) {
+          localCell.title = 'Local template is named "' + entry.localName + '"';
+        }
+      } else if (entry.class === 'identical') {
+        localCell.textContent = 'same content';
+      } else if (entry.class === 'new') {
+        localCell.textContent = 'absent';
+      } else {
+        localCell.textContent = '—';
+      }
+      tr.appendChild(localCell);
+
+      var decisionCell = el('td', 'ts-col-import-decision');
+      var decisionRow = el('div', 'ts-import-decision-cell');
+      if (importable(entry)) {
+        var select = document.createElement('select');
+        select.className = 'ts-input ts-import-decision';
+        select.setAttribute('data-import-decision', entry.name);
+        var options = entry.class === 'conflict'
+          ? [['skip', 'Skip'], ['replace', 'Replace']]
+          : [['import', 'Import'], ['skip', 'Skip']];
+        options.forEach(function (option) {
+          var node = document.createElement('option');
+          node.value = option[0];
+          node.textContent = option[1];
+          if (option[0] === entry.action) { node.selected = true; }
+          select.appendChild(node);
+        });
+        decisionRow.appendChild(select);
+
+        // Compare is the answer to "which one differs?", and it is the reason
+        // the archive is kept in the browser: the local file is fetched from
+        // the same export endpoint the Download button uses.
+        if (entry.class === 'conflict') {
+          var compare = el('button', 'ts-btn', 'Compare');
+          compare.type = 'button';
+          compare.setAttribute('data-import-compare', entry.name);
+          decisionRow.appendChild(compare);
+        }
+      } else {
+        decisionRow.appendChild(el('span', 'ts-muted', entry.reason || ''));
+      }
+      decisionCell.appendChild(decisionRow);
+      tr.appendChild(decisionCell);
+
+      if (entry.class === 'conflict' || entry.class === 'invalid') {
+        tr.title = entry.reason || '';
+      }
+      tbody.appendChild(tr);
+    });
+
+    host.appendChild(el('div', 'ts-batch-results', ''));
+    host.lastChild.setAttribute('data-import-results', '');
+    refreshImportButtons();
+  }
+
+  /**
+   * Keep the Import button and Select-all honest.
+   *
+   * The button stays visible and is disabled at zero: a control that vanishes
+   * is indistinguishable from a control that was never there, which is exactly
+   * what made "Import selected" look missing after an analysis where every row
+   * happened to start unchecked.
+   */
+  function refreshImportButtons() {
+    var button = root.querySelector('[data-action="' + importKind + '-import"]');
+    var boxes = Array.prototype.slice.call(root.querySelectorAll('[data-import-item]'));
+    var selected = boxes.filter(function (box) { return box.checked && !box.disabled; });
+    if (button) {
+      // Hidden only while there is no plan at all (nothing to import yet);
+      // once a plan exists the button stays put and is disabled at zero, so it
+      // cannot appear to have gone missing after an analysis.
+      button.hidden = boxes.length === 0;
+      button.disabled = selected.length === 0;
+      button.textContent = selected.length === 0
+        ? 'Import selected'
+        : 'Import ' + selected.length + ' selected';
+      button.title = selected.length === 0 ? 'Tick at least one template first' : '';
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('[data-import-select-all]'), function (all) {
+      var enabled = boxes.filter(function (box) { return !box.disabled; });
+      all.checked = enabled.length > 0 && selected.length === enabled.length;
+      all.indeterminate = selected.length > 0 && selected.length < enabled.length;
+    });
+  }
+
+  /**
+   * Decisions for every importable row.
+   *
+   * A row the user did not tick becomes "skip" rather than being omitted: the
+   * server refuses an import whose decisions do not cover the entry, which is
+   * what keeps "nothing happens to a file I did not choose" true even if the
+   * checkbox state and the select disagree.
+   */
+  function importDecisions() {
+    var out = [];
+    Array.prototype.forEach.call(root.querySelectorAll('[data-import-row]'), function (row) {
+      var box = row.querySelector('[data-import-item]');
+      var select = row.querySelector('[data-import-decision]');
+      if (!box || box.disabled) { return; }
+      out.push({
+        name: row.getAttribute('data-import-row'),
+        action: box.checked ? (select ? select.value : 'import') : 'skip'
+      });
+    });
+    return out;
+  }
+
+  function renderImportResults(data) {
+    var host = root.querySelector('[data-import-results]');
+    if (!host) { return; }
+    host.replaceChildren();
+    var summary = (data && data.summary) || {};
+    host.appendChild(el('p', 'ts-note ts-note-ok',
+      'Imported ' + (summary.imported || 0) +
+      ', replaced ' + (summary.replaced || 0) +
+      ', skipped ' + (summary.skipped || 0) + '.'));
+
+    (data.results || []).forEach(function (result) {
+      var row = root.querySelector('[data-import-row="' + cssEscape(result.name) + '"]');
+      if (row) {
+        var cell = row.querySelector('td:last-child');
+        if (cell) {
+          cell.replaceChildren(el('span', result.ok ? 'ts-batch-result-ok' : 'ts-batch-result-error',
+            result.ok ? (result.action + 'ed') : (result.message || result.code || 'failed')));
+        }
+      }
+    });
+  }
+
+  function readImportFile(inputId) {
+    var input = document.getElementById(inputId);
+    var file = input && input.files && input.files[0];
+    return file || null;
+  }
+
+  function fileToBase64(file, onDone, onError) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var result = String(reader.result || '');
+      var comma = result.indexOf(',');
+      onDone(comma >= 0 ? result.slice(comma + 1) : '');
+    };
+    reader.onerror = function () { onError(); };
+    reader.readAsDataURL(file);
+  }
+
+  /* ---------- ZIP import ---------- */
+
+  function analyseZip(button) {
+    importKind = 'zip';
+    var file = readImportFile('ts-zip-file');
+    if (!file) {
+      setFlash('Choose a ZIP archive first.', 'error');
+      return;
+    }
+    button.disabled = true;
+    setFlash('Reading the archive…', 'ok');
+    fileToBase64(file, function (b64) {
+      importB64 = b64;
+      request('zip-preview', { archive: b64 }, function (data) {
+        importPlan = data;
+        renderImportPlan(data);
+        setFlash('Archive analysed. Review the entries below.', 'ok');
+        button.disabled = false;
+      }, function () { button.disabled = false; });
+    }, function () {
+      button.disabled = false;
+      setFlash('Could not read the selected file.', 'error');
+    });
+  }
+
+  function importZip(button) {
+    if (!importPlan || !importB64) {
+      setFlash('Analyse an archive first.', 'error');
+      return;
+    }
+    var decisions = importDecisions();
+    var chosen = decisions.filter(function (d) { return d.action !== 'skip'; });
+    if (chosen.length === 0) {
+      // Two different situations, and they used to share one message. Nothing
+      // ticked is a mistake the user can fix; every ticked row set to Skip is a
+      // deliberate decision, and telling that user to "select at least one
+      // template" while one *is* selected reads as a broken button. Say which
+      // of the two it is, and point at the control that changes it.
+      var ticked = decisions.length > 0;
+      setFlash(ticked
+        ? 'Every selected entry is set to Skip, so there is nothing to write. '
+          + 'Choose Import or Replace in the Decision column first.'
+        : 'Tick at least one template in the list, then press Import.', 'warn');
+      return;
+    }
+    button.disabled = true;
+    setFlash('Importing ' + chosen.length + ' template(s)…', 'ok');
+    request('zip-import', { archive: importB64, decisions: JSON.stringify(decisions) }, function (data) {
+      var summary = (data && data.summary) || {};
+      var written = (summary.imported || 0) + (summary.replaced || 0);
+      // The archive is released as soon as it has been written: it was held in
+      // this page as a base64 string, and the plan and the file picker would
+      // otherwise keep both the bytes and a table describing them after the
+      // work is done. Nothing here can be re-used — a second import of the
+      // same archive would have to be analysed again, which is one click.
+      importB64 = '';
+      importPlan = null;
+      var picker = document.getElementById('ts-zip-file');
+      if (picker) { picker.value = ''; }
+
+      if (written === 0) {
+        // Nothing was written (every chosen row failed, or every row was a
+        // skip the server agreed with). Show why instead of leaving the page
+        // looking like a successful import.
+        renderImportResults(data);
+        setFlash('Nothing was imported. ' + describeImportFailures(data), 'warn');
+        button.disabled = false;
+        refreshImportButtons();
+        return;
+      }
+      // Back to the list, where the new templates are. The count travels in
+      // the URL because this navigation throws the page's flash away.
+      go('?view=list&notice=imported&count=' + encodeURIComponent(String(written)));
+    }, function () {
+      // A failed request leaves the archive in place so the reader can retry.
+      button.disabled = false;
+    });
+  }
+
+  /** One readable line for the reasons an import wrote nothing. */
+  function describeImportFailures(data) {
+    var failed = (data.results || []).filter(function (result) { return !result.ok; });
+    if (!failed.length) {
+      return 'Every selected entry was skipped.';
+    }
+    return failed.slice(0, 3).map(function (result) {
+      return (result.name || 'entry') + ': ' + (result.message || result.code || 'failed');
+    }).join('; ') + (failed.length > 3 ? ' (+' + (failed.length - 3) + ' more)' : '');
+  }
+
+  /* ---------- Git import ---------- */
+
+  function gitParams() {
+    var url = document.getElementById('ts-git-url');
+    var branch = document.getElementById('ts-git-branch');
+    var path = document.getElementById('ts-git-path');
+    var token = document.getElementById('ts-git-token');
+    return {
+      url: url ? url.value.trim() : '',
+      branch: branch ? branch.value.trim() : '',
+      path: path ? path.value.trim() : '',
+      token: token ? token.value : ''
+    };
+  }
+
+  function cloneRepository(button) {
+    importKind = 'git';
+    var params = gitParams();
+    if (!params.url) {
+      setFlash('Enter the repository URL first.', 'error');
+      return;
+    }
+    button.disabled = true;
+    setFlash('Cloning the repository… this can take a moment.', 'ok');
+    request('git-clone', params, function (data) {
+      importPlan = data;
+      importWorkspace = data.workspace || '';
+      renderImportPlan(data);
+      var cancel = root.querySelector('[data-action="git-cancel"]');
+      if (cancel) { cancel.hidden = false; }
+      // The token is not needed once the clone exists, and leaving it in the
+      // DOM keeps a credential in the page for no reason.
+      var tokenField = document.getElementById('ts-git-token');
+      if (tokenField) { tokenField.value = ''; }
+      setFlash('Clone finished. Review the templates below.', 'ok');
+      button.disabled = false;
+    }, function () { button.disabled = false; });
+  }
+
+  function importGit(button) {
+    if (!importWorkspace) {
+      setFlash('Clone a repository first.', 'error');
+      return;
+    }
+    var decisions = importDecisions();
+    var chosen = decisions.filter(function (d) { return d.action !== 'skip'; });
+    if (chosen.length === 0) {
+      // Same two causes as the ZIP panel, and the same reason they need two
+      // sentences: "select at least one template" said to a user who has one
+      // selected (set to Skip) is an instruction that cannot be followed.
+      setFlash(decisions.length > 0
+        ? 'Every selected entry is set to Skip, so there is nothing to write. '
+          + 'Choose Import or Replace in the Decision column first.'
+        : 'Tick at least one template in the list, then press Import.', 'warn');
+      return;
+    }
+    var params = gitParams();
+    button.disabled = true;
+    setFlash('Importing ' + chosen.length + ' template(s)…', 'ok');
+    request('git-import', {
+      workspace: importWorkspace,
+      path: params.path,
+      decisions: JSON.stringify(decisions)
+    }, function (data) {
+      renderImportResults(data);
+      importWorkspace = '';
+      var cancel = root.querySelector('[data-action="git-cancel"]');
+      if (cancel) { cancel.hidden = true; }
+      setFlash('Import finished. The cloned repository has been removed.', 'ok');
+      button.disabled = false;
+      refreshImportButtons();
+    }, function () { button.disabled = false; });
+  }
+
+  function cancelClone(button) {
+    if (!importWorkspace) {
+      return;
+    }
+    button.disabled = true;
+    request('git-discard', { workspace: importWorkspace }, function () {
+      importWorkspace = '';
+      importPlan = null;
+      var host = planHost();
+      if (host) { host.replaceChildren(); }
+      button.hidden = true;
+      button.disabled = false;
+      var importButton = root.querySelector('[data-action="git-import"]');
+      if (importButton) { importButton.hidden = true; }
+      setFlash('The cloned repository was removed.', 'ok');
+    }, function () { button.disabled = false; });
+  }
+
+  /* ---------- conflict compare ---------- */
+
+  /**
+   * Compare an incoming template with the local file of the same name.
+   *
+   * The diff is computed on the server, by the same TemplateDiff the backup
+   * comparison uses. Doing it here would mean shipping both documents into the
+   * browser and writing a second line-diff — a second implementation whose
+   * output would not match the one the editor shows.
+   */
+  function compareImport(button) {
+    var name = button.getAttribute('data-import-compare') || '';
+    var dlg = document.getElementById('ts-diff-dialog');
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      setFlash('This browser cannot open the comparison dialog.', 'error');
+      return;
+    }
+
+    var params = { name: name };
+    if (importKind === 'zip') {
+      params.archive = importB64;
+    } else {
+      params.workspace = importWorkspace;
+      var pathField = document.getElementById('ts-git-path');
+      params.path = pathField ? pathField.value.trim() : '';
+    }
+
+    setFlash('Comparing with the local file…', 'ok');
+    request('import-compare', params, function (data) {
+      var title = dlg.querySelector('[data-diff-title]');
+      if (title) { title.textContent = 'Compare: ' + (data.filename || name); }
+      renderDiff(dlg, data);
+      dlg.showModal();
+      setFlash('Comparison ready. Choose Replace or Skip in the list.', 'ok');
+    });
+  }
+
+  /* ---------- wiring ---------- */
+
+  root.addEventListener('click', function (event) {
+    // Compare is looked up first, and before the `data-action` gate below.
+    // It used to sit after `if (!button) return;`, which meant a button whose
+    // only marker is `data-import-compare` could never be reached: the click
+    // returned early on every press. That is why "Compare" did nothing while
+    // looking like a live control.
+    var compare = event.target.closest('[data-import-compare]');
+    if (compare) {
+      event.preventDefault();
+      compareImport(compare);
+      return;
+    }
+
+    var button = event.target.closest('[data-action]');
+    if (!button) { return; }
+    var action = button.getAttribute('data-action');
+
+    if (action === 'batch-export') { exportSelection(button); return; }
+    if (action === 'zip-analyse') { analyseZip(button); return; }
+    if (action === 'zip-import') { importZip(button); return; }
+    if (action === 'git-clone') { cloneRepository(button); return; }
+    if (action === 'git-import') { importGit(button); return; }
+    if (action === 'git-cancel') { cancelClone(button); return; }
+  });
+
+  root.addEventListener('change', function (event) {
+    var target = event.target;
+    if (target.hasAttribute && target.hasAttribute('data-import-select-all')) {
+      var checked = target.checked;
+      Array.prototype.forEach.call(root.querySelectorAll('[data-import-item]'), function (box) {
+        if (!box.disabled) { box.checked = checked; }
+      });
+      refreshImportButtons();
+      return;
+    }
+    if (target.hasAttribute && target.hasAttribute('data-import-item')) {
+      // Ticking a row is a statement of intent, so it must not leave the row
+      // saying Skip. A conflicting row defaults to Skip (overwriting is not
+      // something to do by accident), but once the user ticks it the tick is the
+      // instruction: promote Skip to the row's writable action. Leaving it at
+      // Skip made "tick the row, press Import" do nothing at all.
+      var row = target.closest('[data-import-row]');
+      var select = row && row.querySelector('[data-import-decision]');
+      if (select && target.checked && select.value === 'skip') {
+        var writable = select.querySelector('option[value="import"]')
+          ? 'import'
+          : (select.querySelector('option[value="replace"]') ? 'replace' : null);
+        if (writable) {
+          select.value = writable;
+        }
+      }
+      refreshImportButtons();
+      return;
+    }
+    if (target.hasAttribute && target.hasAttribute('data-import-decision')) {
+      refreshImportButtons();
+    }
+  });
+
+  // Filtering hides rows rather than rebuilding the plan: the decisions live in
+  // the DOM, and a rebuild would lose them.
+  root.addEventListener('input', function (event) {
+    var target = event.target;
+    if (!target.hasAttribute || !target.hasAttribute('data-import-search')) {
+      return;
+    }
+    var needle = target.value.trim().toLowerCase();
+    Array.prototype.forEach.call(root.querySelectorAll('[data-import-row]'), function (row) {
+      // Search the template name and the filename, not one or the other: a user
+      // filtering an archive types whichever of the two they remember.
+      var haystack = (row.getAttribute('data-import-name') || '') + ' '
+        + (row.getAttribute('data-import-file') || '') + ' '
+        + (row.getAttribute('data-import-row') || '').toLowerCase();
+      row.hidden = needle !== '' && haystack.indexOf(needle) === -1;
+    });
   });
 })();

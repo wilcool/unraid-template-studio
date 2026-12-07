@@ -241,4 +241,98 @@ verify availability - JavaScript editor library bundled locally - No
 runtime package download required - No database, Redis, Node.js server
 or Docker Socket
 
+`ZipArchive` (the `zip` extension) is used by the archive import and export and
+is present on the target Unraid build (`--enable-zip`, measured). The suite skips
+the archive half rather than failing when it is absent off-device, because a
+stock Windows PHP build ships `php_zip.dll` disabled and a fatal error there
+would take every later suite with it.
+
+`git` is invoked as a subprocess for a repository import and is **not** a
+dependency of anything else: no page, no list, no editor touches it. When it is
+missing the Git import reports that plainly and the other four ways in still
+work.
+
 Third-party assets must be version-pinned and their licenses included.
+
+## 10. Import layer (Phase 4)
+
+Four sources feed one destination. The sources differ only in how they produce
+candidate bytes; everything after that is one implementation, because the
+classification rule and the write rule are the storage contract and a second
+copy would drift from the first.
+
+```
+Git repository ──┐
+                 │
+ZIP archive ─────┤
+                 │      ┌──────────────────────────┐
+Existing .xml ───┼─────>│ TemplateImportPipeline    │
+                 │      │  classify → decisions     │
+Docker Compose ──┘      │  → write → result         │
+                        └──────────────────────────┘
+                                   │
+                                   ▼
+                        FilesystemAdapter::writeAtomic
+                        (shared with the editor)
+```
+
+### 10.1 Why a repository is not a resource
+
+An earlier build configured one primary GitHub repository, cached its tree,
+stored a token in `repository.json` and offered update checks. It was withdrawn
+entirely, and the reason is worth recording: all of it existed to keep a
+repository around between requests, and nothing in the product needs a
+repository to persist. A Git import clones, lists, copies the chosen XML and
+deletes the clone. There is no configuration to get wrong, no token on flash, no
+cache with a TTL and no quota arithmetic — a large amount of machinery whose
+only justification was a feature nobody asked for.
+
+What survived is the part that does the work: an HTTPS-only URL policy, a `git
+clone` invoked with an argv array, a depth-limited scan, and the pipeline.
+
+### 10.2 Components as implemented
+
+The names below are the real files under `src/Import/`.
+
+| File | Responsibility | Does not |
+| --- | --- | --- |
+| `ZipCodec` | read and write archives; Zip Slip defence by basename reduction, entry/size/ratio caps, symlink detection | touch the template folder |
+| `PathScanner` | depth, extension, type and size filters; the skip report | read a file |
+| `GitUrlPolicy` | https only; refuses userinfo, query, non-443 port, `ext::`, leading dash | resolve DNS |
+| `GitCli` | the only file that runs `git`: argv array, allowlisted environment, empty hooks path, protocol allowlist, token in the environment only, timeout, capped output | decide policy |
+| `ImportWorkspace` | a private 0700 directory per import, opaque id, symlink-safe removal, TTL sweep | choose a path from a browser value |
+| `TemplateImportPipeline` | classify (validate + duplicate check), apply decisions, atomic write with backup on replace, export | parse XML itself |
+| `GitImportService` | clone → scan → classify, keep the workspace until the user decides, re-read, discard | write a template |
+
+`ZipCodec` and `PathScanner` are pure, so every hostile case is a constructed
+input rather than a fixture on disk. `GitCli` takes no policy decision: it runs
+what it is given, and `GitUrlPolicy` is the gate in front of it.
+
+### 10.3 The clone's lifetime, which is the delicate part
+
+```
+git-clone    creates a workspace, clones, scans, classifies → returns the plan
+             the workspace is KEPT: the user has not chosen anything yet
+git-import   re-reads the chosen bytes from that workspace, writes them, and
+             deletes the workspace in a finally
+git-discard  deletes it without importing
+sweep()      removes anything whose marker is older than the TTL (2 h); runs on
+             page load, so a hard kill or a reboot leaves nothing behind
+```
+
+Deleting the clone at the end of `git-clone` would be the obvious mistake: the
+user has seen a list and not yet acted on it. The bytes are therefore read twice
+— once to classify, once to write — and both reads are bounded by the same caps.
+
+### 10.4 What is never trusted
+
+A cloned repository is someone else's content, and so is an archive. Both reach
+disk only through the same `TemplateParser`, `TemplateValidator` and
+`FilesystemAdapter::writeAtomic` the editor uses. There is no path from a remote
+file to the template folder that bypasses the existing write transaction (§4,
+and `SECURITY.md` §8).
+
+No repository script can run: `core.hooksPath` points at an empty directory,
+`--no-recurse-submodules` is set, `protocol.allow=never` refuses an `insteadOf`
+rewrite into `ext::sh`, and the child environment is built from an allowlist
+rather than inherited.

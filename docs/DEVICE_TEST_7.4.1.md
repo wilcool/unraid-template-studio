@@ -1,13 +1,18 @@
 # On-device verification — Unraid 7.4.1
 
-Date: 2026-12-05
+Date: 2026-12-05 (first round) — 2026-12-07 (latest)
 Server: `192.168.2.6` (hostname `Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli)
 Plugin build: local `.plg`, 29 files embedded plus a base64-installed PNG
-icon, installed with `plugin install`
+icon, installed with `plugin install`; later rounds 34 and 43 files
 
-This document replaces the earlier "pending on-device checks" placeholders. It
-records only what was actually executed on the server, and separates it from
-what still needs a human at a browser.
+This document replaces the earlier "pending on-device checks" notes. It records
+only what was actually executed on the server, and separates it from what still
+needs a human at a browser.
+
+Sections are appended in the order the rounds happened, so later sections
+describe later code. The **Phase 4 import workflow** section at the end is the
+current state; the repository section before it records work that was
+subsequently withdrawn and is kept only for history.
 
 ### How to read the numbers
 
@@ -535,3 +540,473 @@ highlight layer's caret alignment at unusual font sizes, CSP acceptance of the
 inlined page body in every browser profile, and the Add Container selector
 recognising a generated template. The scripted checks above prove the payloads
 and the rendered markup, not a person driving the browser.
+
+---
+
+## Phase 4.2 — Repository foundation (2026-12-07) — **withdrawn**
+
+> **This section is a historical record, not a description of the shipped
+> plugin.** The primary-repository design it verifies was removed in the Phase 4
+> rewrite: no `Repository` page, no REST client, no tree cache, no
+> `repository.json`, no update checks. A Git import now clones into a temporary
+> workspace instead (`docs/PHASE4_REQUIREMENTS.md` rev 3.0).
+>
+> It is kept because the measurements below are still true and still useful —
+> `curl`/`openssl` presence, TLS working unconfigured, `/boot` being FAT32, the
+> GitHub anonymous quota. What is obsolete is the conclusion drawn from them:
+> that the quota had to shape the design. A shallow `git clone` has no hourly
+> quota, which is why the API path is gone.
+>
+> The Git import has **not** been verified on a device. What the CLI suite
+> proves is the clone machinery against a local repository; a real https clone
+> from GitHub, GitLab or Gitea on the box is still outstanding, and it is listed
+> as an open item in `docs/DEVELOPMENT.md`.
+
+Server: `192.168.2.6` (`Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli).
+Repository under test: `selfhosters/unRAID-CA-templates` (`master`, 270 tree
+entries, 132 `.xml` candidates, anonymous access).
+
+Three harnesses, all run on the box. They are in `tests/dev-harness/`:
+
+| Harness | Run | Result |
+| --- | --- | --- |
+| `ts-repo.php` | `php /tmp/ts-repo.php` | 58 / 58 |
+| `ts-repo-http.php` | `php /tmp/ts-repo-http.php` | 38 / 38 |
+| `ts-repo-ui.js` | `TS_SID=… node ts-repo-ui.js` (local Chrome) | 28 / 28 |
+
+### Facts measured before writing the code
+
+| Measurement | Value | Consequence |
+| --- | --- | --- |
+| `curl` / `openssl` present | yes / `OpenSSL/3.5.9` | no dependency to add |
+| CA bundle | `/etc/ssl/certs/ca-certificates.crt` present, `curl.cainfo` empty | TLS verification works unconfigured; no bundle to ship |
+| `GET /rate_limit` **without** `User-Agent` | `403 Request forbidden by administrative rules` | a UA is mandatory, and without one this reads like a credentials failure |
+| `GET /rate_limit` with a UA | `200`, `limit 60` | quota is per IP, shared with anything else on this address |
+| Conditional GET with `If-None-Match` | `304`, empty body, no quota used | the 10-minute cache can revalidate for free |
+| Branch name as tree ref | `GET /git/trees/master?recursive=1` → `200`, `truncated: false` | one request per scan, no branch→commit→tree chain |
+| `Accept: application/vnd.github.raw` on a blob | `200`, the file itself | one third fewer bytes than the base64 envelope |
+| `gethostbynamel` / `dns_get_record` | return answers | the private-address check can resolve before connecting |
+| `FILTER_FLAG_NO_PRIV_RANGE` on `100.64.1.1` | **allowed** | the flag is not sufficient; ranges are listed explicitly |
+| `FILTER_FLAG_NO_PRIV_RANGE` on `198.18.0.1` | allowed | the transparency range is not private either; not a bypass here but worth knowing |
+| RSS/`allow_url_fopen` | `On` | `file://`, `php://`, `data://` are live without a scheme allowlist |
+
+### Verified on the device
+
+- **Configure, probe, list.** `repo-test` on the public repository reported
+  `permission: read`, `canWrite: false`, the numeric id, the default branch
+  (`master`) and the remaining quota. `repo-save` then persisted it, and the
+  page showed `Read only` with the cache age.
+- **One request per scan, zero per cache hit.** With GitHub's own
+  `x-ratelimit-remaining` read before and after: `repo-test` cost exactly 1,
+  `repo-scan?refresh=1&verify=0` cost exactly 1, a following `repo-scan` cost
+  0 and reported `source: "cache"`.
+- **Opening the page costs nothing.** Read from `x-ratelimit-remaining` either
+  side of a full page load: unchanged. Counted in the browser as well: zero
+  calls to `api.php` on load.
+- **Filters.** 132 of 270 entries became candidates; 138 were reported as
+  skipped — `127 not .xml, 11 not a file` — rather than silently dropped. No
+  candidate was deeper than three levels, none exceeded 2 MiB, and every one
+  carried a 40-hex blob sha.
+- **Recognition.** With a full quota the verify pass is budgeted by the
+  remaining requests (see `ARCHITECTURE.md` §10.2.1), so this run read as many
+  candidates as the hour allowed and recognised templates among them
+  (`GymApp`, `addarr`, `adminer`, `Agate`, `agent_zero`, …). A file with no
+  `<Name>` was reported with its reason, and the rest were listed as
+  `not checked` with a count and a reason rather than silently omitted.
+- **Byte-exact content.** For a fetched file, `strlen` matched the tree entry's
+  size and `sha1("blob " + len + "\0" + body)` matched the tree's blob sha — the
+  same hash Git computed, so the bytes are the bytes.
+- **Token hygiene.** With a fake token saved: `hasToken: true`, `tokenHint`
+  four characters, the token absent from the JSON, absent from the rendered
+  page, and absent from the audit log — while `repository.json` did contain it,
+  as documented. A bad token returned `AUTH_FAILED` without echoing it.
+- **Refusal paths.** `http://`, `file://`, `php://filter`, `data://` and
+  `gopher://` were refused by scheme; `192.168.2.1`, `10.0.0.1`, `::1` and
+  `100.64.1.1` were refused by address; a mutation without a CSRF token was
+  refused before the plugin ran.
+- **Layout.** In Chrome at 1440 px: the repository table is inside its panel
+  with no horizontal scrollbar, and the template list still is too.
+- **Cleanup.** The real `repository.json` was restored (or removed) and the
+  cache directory deleted; 27 user templates and 6 backups, unchanged.
+
+### Defects this round found (all fixed before finishing)
+
+| # | Defect | Why the offline suite missed it |
+| --- | --- | --- |
+| 1 | Saving `https://192.168.2.1/tpl` succeeded — the syntax is valid — and the page said "Saved"; the first scan then refused it. | The offline suite only asserted that the *request* path refuses a private address. Refusing at first use is indistinguishable from an override, so the save path now rejects a literal internal address without resolving anything (a save must still work offline). |
+| 2 | The saved branch defaulted to `main`; this repository's default is `master`, so every scan answered `404` and the message said "may not exist, may be private, or the token may not have access" — none of which was true. | The offline fixtures always used the branch the test expected. Now the branch is stored empty, resolved from the API once, and a tree `404` reports `BRANCH_NOT_FOUND` while a repository `404` keeps its own meaning. |
+| 3 | The repository table ran 248 px past its 1180 px panel: auto layout let one long `<Overview>` line decide the first column (913 px). | Same class of defect as the Phase 3 list table. The CLI cannot see layout; a browser measured it. Fixed layout with declared widths (460/380/92/116), column class on both head and body. |
+| 4 | The status strip was invisible on the black theme: `background: #fafbfc` with the theme's inherited `#f2f2f2` text, ≈ 1.1:1 contrast. | Rendered HTML looks correct; only a computed-style read (`getComputedStyle`) and a screenshot showed it. This was the stylesheet's own first rule being broken by a newly added block. |
+| 5 | `[b]Agent-Zero[/b]` from a template's `<Overview>` appeared literally in the table. | Editable fixtures contain no BBCode; a real Community Applications repository does. Stripped through an allowlist of known tags — a generic pattern also ate ordinary bracketed words. |
+
+A sixth, smaller one: `repository-test` logged the quota count under the `files`
+key, so the activity panel read "files: 37" after a probe that touched no file.
+The key is meaningful everywhere else in that log; the quota is a property of a
+response, not of an action, and is no longer logged.
+### The quota ran out mid-verification, which became a test
+
+Anonymous access is 60 requests per hour **per IP**, and this verification
+spends requests deliberately: a probe, a scan, eight blob reads, twice over for
+two harnesses. It ran out.
+
+Two things were learnt from that, and both are now fixed:
+
+1. **`ts-repo.php` died with an uncaught `RATE_LIMITED`** in the middle of a
+   section, printed half its output and exited 255 — which reads as "the plugin
+   crashed" rather than "GitHub said no". It now catches that one code, prints
+   the reset time and exits 0 with `SKIP=1`. The remaining sections all need the
+   network, so a clean skip is the honest result.
+2. **The exhausted quota is the only way to test §3.6 for real.** A scripted
+   `403` proves the code path; it does not prove that GitHub sends
+   `X-RateLimit-Remaining: 0` and a reset timestamp the code can parse.
+   `ts-repo-rate.php` was written against the real limit and passed 14/14:
+
+   | Case | Expected | Observed |
+   | --- | --- | --- |
+   | Exhausted, no cache | error, `RATE_LIMITED`, reset time, nothing written | as expected; no cache file created, no template touched |
+   | Exhausted, cache present | the stale snapshot, still listed, with the reset time | `source: "stale"`, the entry kept its name and verdict, the cache survived |
+
+   The reset time reported by the harness matched GitHub's own `reset` field
+   exactly, so the page's "resets at 14:32" comes from the server rather than
+   from arithmetic.
+
+The practical consequence for anyone repeating this: run the harnesses in the
+order `ts-repo.php` → `ts-repo-http.php` → `ts-repo-ui.js` and expect the first
+one after an hour of silence to be the one that spends the budget. `ts-repo-ui.js`
+reports `RATE_LIMITED` in the flash if it runs dry, which is itself a valid
+observation of the degraded state, not a test failure.
+
+### Still not verified
+
+- A human click-through on the repository page (the scripted browser run
+  drives the same DOM, but a person has not done it).
+- The permission probe against a **private** repository with a real token, and
+  a token that genuinely has `push`. Only the anonymous and the rejected-token
+  paths were exercised with real credentials; the rest is fixture-driven.
+- `master` vs another default branch on a second repository.
+- Download, upload and the update checker: not implemented yet (4.3–4.5).
+
+## Phase 4 import workflow (2026-12-07)
+
+Date: 2026-12-07
+Server: same `192.168.2.6` (`Tower`), Unraid `7.4.1`, PHP `8.4.28`
+Build: local `.plg`, 43 files embedded, installed with `plugin install`
+
+This round verifies the rebuilt Phase 4: the Share page and the Repository page
+are gone, Add Template is a chooser of five cards, and ZIP and Git are importers
+feeding one pipeline. The section above records the repository work that was
+withdrawn; it is kept for history and does not describe the shipped code.
+
+### What was measured on the box, before trusting anything
+
+| Measured | Value | Consequence for this round |
+| --- | --- | --- |
+| `php -m` | `zip`, `curl`, `openssl`, `dom`, `libxml`, `mbstring` present | the ZIP path can run for real; no skip is needed |
+| `git --version` | `2.56.1` | the Git path can run for real |
+| `git clone` of a public https repo | success, 248 files, `.git` 5.1 MiB | the clone path is reachable from this network |
+| `sys_get_temp_dir()` | `/tmp` on `rootfs` (3.8 G, 3.1 G free) | workspaces are NOT on flash; a 2 h TTL is cheap |
+| `upload_max_filesize` / `post_max_size` | `2M` / `8M` | still why the archive travels base64, not as a file upload |
+
+### Round 1 — import layer against the real template folder (CLI)
+
+`ts-import.php`, run as `php -d auto_prepend_file= /tmp/ts-import.php`. It reads
+the real `/boot/config/plugins/dockerMan/templates-user`, and every import goes
+into a staged directory injected through `FilesystemAdapter`'s constructor — the
+same seam the offline suite uses, so no probe template ever lands in the user's
+folder.
+
+**126 assertions, 0 failures, 0 skips.** What only this run can show:
+
+- The device's libzip builds the archive this code produces: entries are
+  `CM_STORE`, the name list equals the selection, and re-reading returns bytes
+  identical to flash for real templates (non-ASCII, comments, many Config
+  entries).
+- A symlink entry is refused **by the device's libzip attributes**. PHP cannot
+  create that entry (`setExternalAttributesIndex` accepts it and drops it on
+  close — measured again here), so the harness patches the central directory
+  byte by byte to make one. Building the hostile sample with the same library
+  that reads it would have tested nothing.
+- Traversal, absolute path, backslash traversal, non-XML, empty entry, oversized
+  entry, a deflate bomb and 201 entries all get their own verdict.
+- The pipeline on a real filesystem: `New` writes and takes no backup; a second
+  import of the same bytes is `Identical` and is refused; a local edit makes it
+  `Conflict`, `import` on it is refused and leaves the edit in place, `Replace`
+  writes and stores the pre-replace bytes in the backup; `Skip` is accepted on
+  any class; a case-only name collision is `Duplicate`.
+- `ImportWorkspace`: 0700, marker file, id shape enforced, `../` and a guessed
+  id both resolve to null, a path outside the root is refused, and removal does
+  not follow a symlink planted inside the workspace (the outside target
+  survives).
+- **A real https clone**: shallow (`.git/shallow` exists), origin carries no
+  credentials, the empty hooks directory stayed empty, no hook ran, 248 entries
+  scanned and 131 candidates found at depth ≤ 3, the workspace resolves and is
+  re-readable, one template imported from it byte-identically, then `discard`
+  removed it and a second `discard` returned false instead of failing.
+- A clone that cannot succeed leaves **no** workspace behind, its message is a
+  sentence rather than git's stderr, and the token used for it appears nowhere
+  in that message.
+
+### Round 2 — the five existing harnesses still pass
+
+Re-run against the installed plugin, because the router and the page changed
+under them: `ts-devtest` 69, `ts-webgui` 30, `ts-webgui-json` 5, `ts-csrf` 14,
+`ts-phase2` 52. **170 assertions, 0 failures.**
+
+### Round 3 — the wire, not the router
+
+`ts-import-http.sh`, through nginx → `auth_request` → php-fpm →
+`local_prepend.php` → `Api\Endpoint`. **48 assertions, 0 failures.**
+
+The session is one that already existed on the box; the harness never creates
+one. Two things had to be got right before it could run at all, and both are
+worth writing down because they look like product failures:
+
+1. `curl` to `127.0.0.1` needs `-H "Host: 192.168.2.6"`. Without it nginx picks
+   the unix-socket server block, the `auth_request` never runs, and every request
+   is a `302` to `/login`.
+2. The session cookie name is `md5(strstr($host.':', ':', true))` — the host
+   **including** the colon before `strstr` cuts it. Hard-coding `md5($host.':')`
+   produces a cookie the prepend never sees.
+
+What the wire run proved:
+
+- `zip-export` streams a real ZIP: `200`, `Content-Type: application/zip`,
+  `Content-Disposition: attachment; filename=…`, body starts `PK`, exactly the
+  requested entry, no manifest/README/JSON/images.
+- The base64 body (2 940 bytes for a 2 204-byte archive) fits `post_max_size`.
+- `zip-preview` classifies that same file `identical` and writes nothing.
+- `zip-import` of a renamed archive writes one file, adds exactly one template,
+  leaves the 26 pre-existing ones byte-identical, and a second identical import
+  is refused with `IMPORT_ACTION_NOT_ALLOWED`.
+- `import-compare` returns a diff; `create-preview` returns XML and writes
+  nothing.
+- `git-clone` over the real HTTPS path returns a workspace id, and the response
+  contains neither the temp path nor a `token` field. `git-discard` with
+  `workspace=../../etc` reports `removed:false` and `/etc` survives; the real
+  discard empties the temp root.
+- No `csrf_token` → refused by the prepend; a wrong token → refused; a mutation
+  over `GET` → refused; no session → `302`; `url=file:///etc/passwd` → refused.
+
+### Round 4 — a real browser against the live box
+
+Two browser runs on purpose, because they answer different questions.
+
+**Captured-page layout probe** (`probe.js`, headless Chrome on the `#ts-app`
+fragment with the device's own `app.css`, `app.js` and `black.css`): **84
+assertions, 0 failures.** The full WebGUI document cannot be driven headlessly —
+its own bundle scripts terminate the renderer — so the fragment is extracted
+from an authenticated `GET`. It measured:
+
+- The chooser: five cards, one row, five explicit columns, 5×226.4 + 4×12 = 1180
+  inside a 1180 panel, no card clipped, taller than 90 px, five distinct modes
+  and five link targets. At 900 px it becomes 3 columns / 2 rows; at 560 px, 1
+  column. No horizontal scroll at any of the three widths.
+- Every mode panel: one heading, no repeated chooser, a back link to
+  `?view=new`, never a `<form>` inside a `<form>`, and no button that is marked
+  `hidden` yet still visible.
+- Create Manually: filename, field panel and source editor are all **inside**
+  `#ts-new`, the field panel wrapper is a `<div>` not a nested form, the
+  editor's own undo/redo row is hidden, Apply/Preview are not offered, and no
+  field sticks out past the form.
+- The ZIP panel: picker, Analyse available before choosing, Import hidden until
+  a plan exists, an `aria-live="polite"` plan region, and limits stated as
+  "200 entries / 8 MiB unpacked / 4 MiB as an archive" rather than the upload
+  cap.
+- The Git panel: `type="url"` and `type="password"` with `autocomplete="off"`,
+  token empty on load, Discard and Import hidden, and the help text promising the
+  token is never stored or logged. No saved repository list anywhere.
+- The list: Export ZIP sits beside Delete selected, the table fits its scroll
+  box (1180 = 1180) and neither the table nor the page scrolls sideways.
+
+**Live-page run** (`browser-live.js`, a real Chrome against
+`http://192.168.2.6` with a real session cookie, driving the real file input):
+**33 assertions, 0 failures.** This is the run that proves the JavaScript, which
+a `file://` copy cannot. It uploads a real archive, clicks Analyse, waits for the
+plan table, types into the filter, and checks that exactly one request reached
+`api.php` and that **no import request was sent** — plus Preview XML on the
+manual page returns the typed name without writing anything. No console error or
+page error was raised.
+
+### Four defects only a browser or a wire run could show
+
+All four passed the structural assertions first. They are listed with the
+assertion that now pins each one.
+
+1. **The chooser was 4+1, not 5.** The grid used `auto-fit`; at the panel's
+   1180 px the fifth card wrapped onto a second row. Fixed with five explicit
+   columns and two breakpoints. Pinned in the layout probe and in `phase4ui`.
+2. **A control marked `hidden` was still visible.** `.ts .ts-btn{display:inline-flex}`
+   is more specific than the `[hidden]` UA rule, so "Import selected" and
+   "Discard clone" showed before there was anything to import. Fixed with
+   `.ts .ts-btn[hidden]{display:none}`. Pinned per mode.
+3. **The import filter was unusable.** It rendered as an 84 px stub next to
+   "Select all importable" (its `flex: 1 1 260px` applied to nothing, because it
+   was wrapped in an unsized `<span>`), it had no visible hint at all, and its
+   `aria-label` was written **twice** so the shorter text silently won. Fixed by
+   sizing the wrapper (`.ts-import-search`), adding a placeholder, and assigning
+   the label once. Its search also now covers the filename explicitly
+   (`data-import-file`) instead of re-reading the row identity.
+4. **`zip-export-preview` leaked a ZIP per call.** It built a full archive to
+   report its size and dropped the path; nothing ever removed the file.
+   **Measured: three 2204-byte files survived one acceptance run** — the
+   intermittent "no staged zip survives" failure was this, not the streamed
+   export. Fixed with a `finally` that deletes the archive. `ts-zip-leak.sh`
+   isolates the action (preview alone now leaves 0), and the wire harness asserts
+   the streamed export and the dry run in **separate** windows, because one
+   window was what hid the cause.
+
+### Two harness defects found while re-running this round
+
+Both were in the test scripts, and both are recorded because they each looked
+like a product failure for one run:
+
+1. **`ls /tmp/ts-zip-* | wc -l` counts 1 on an empty match.** The shell passes
+   the literal pattern to `ls`, `ls` reports the missing file, and the "no
+   archive survives" assertion failed on a clean directory — after the leak was
+   already fixed. The count now comes from `find -maxdepth 1 -name`, which
+   prints nothing and yields 0.
+2. **`ts-import-http.sh` computed the template id itself** (`"user/" + filename`)
+   instead of reading it from the list response. `TemplateCatalog::idFor()` is
+   `strtolower(filename)`, so every id it guessed was wrong and `zip-export`
+   answered `NOT_FOUND`. Ids are now taken from the list, which is also what the
+   browser does.
+
+### Counts for this round
+
+| Run | Assertions | Failures |
+| --- | --- | --- |
+| offline suite (`php tests/run.php`) | 1050 | 0 |
+| CLI harnesses on the device | 126 + 170 | 0 |
+| wire run (`ts-import-http.sh`) | 48 | 0 |
+| captured-page layout probe | 84 | 0 |
+| live browser run | 33 | 0 |
+
+None of these numbers may be added together with the earlier rounds: the suites
+changed, and the earlier rounds measured a different product.
+
+### What is still not verified
+
+- **A person has not clicked through it.** Every run above is scripted. The
+  choices a human would make — pressing Import, pressing Replace, reading the
+  conflict message — are covered at the API level and not by a human hand.
+- **A private repository with a real read-only token.** Anonymous https cloning
+  is proven end to end; the token path is proven only by the credential helper
+  being in argv and the token never reaching a message. A real 401-then-token
+  round trip against GitHub/GitLab/Gitea has not been done.
+- **TLS through a proxy.** This box reaches GitHub directly. `https_proxy` from
+  `proxy.ini` is inherited by the child only if `PATH`-level git reads it, which
+  was not exercised.
+- **A repository with a default branch other than `main`/`master`**, and a
+  sub-folder that does not exist (the `NOT_FOUND` path).
+- **Whether `/tmp` is tmpfs on other Unraid versions.** On 7.4.1 it is `rootfs`,
+  so a large clone consumes RAM-backed space. The 2 h TTL bounds how long, but
+  not how much.
+- **The plugin-data purge of a stale `repository.json`** left over from the
+  withdrawn 4.2 work. The constant is still cleaned, but no round has been run
+  against a box that actually had that file.
+
+---
+
+## Round 5 — the five UI requests, on the box (2026-12-07, evening)
+
+Server: `192.168.2.6` (`Tower`), Unraid `7.4.1`, PHP `8.4.28` (cli), 46 user
+templates before and after. Plugin `2026.12.07.203000`.
+
+This round verified the five UI changes the user asked for. Three of them were
+things only a browser on the box could settle: whether a long XML line can be
+scrolled to its end, whether the rightmost control in the import table is
+reachable, and whether a panel edit actually becomes the document that gets
+saved.
+
+### Two harness failures first, and neither was the product
+
+Both are worth writing down because they look exactly like defects.
+
+1. **The `.plg` was 50 seconds older than `app.js`.** `plugin install` of that
+   package installed the *previous* JavaScript, so the box kept offering
+   "Apply fields" while the working tree had removed it. Two of the failures
+   were real, and they were real about an old file. `md5sum` of
+   `assets/js/app.js` against the working tree is the cheap check that catches
+   this; do it before believing any UI failure on the device.
+2. **`plugin install` refuses the same version.** After repacking, the install
+   was a no-op with `not reinstalling same version`, and the files stayed stale.
+   `rm /boot/config/plugins/template-studio.plg` first, or bump the version.
+
+A third one is a property of this box, not of the plugin:
+
+3. **`auto_prepend_file=/usr/local/emhttp/webGui/include/local_prepend.php`**
+   runs for CLI PHP too, and it `chdir`s to `/usr/local/emhttp`. Any harness
+   using a path relative to the repository root then reads nothing. Run the
+   suites as `php -d auto_prepend_file= tests/run.php`; without that, `package`
+   and `community_apps` fail for reasons unrelated to the code (they were 0/7
+   and 0/29 respectively until the flag was added).
+
+### The round
+
+| Run | Assertions | Failures |
+| --- | --- | --- |
+| offline suite on the device (`php -d auto_prepend_file= tests/run.php`) | 1179 | 0 |
+| CLI harnesses (`ts-devtest`, `ts-webgui`, `ts-webgui-json`, `ts-csrf`, `ts-phase2`) | 69 + 30 + 5 + 14 + 52 | 0 |
+| live browser (`tests/browser/live-uipolish.js`) | 67 | 0 |
+
+What the browser run measured, per request:
+
+1. **The chooser** leads with Create Manually, "Import an existing template"
+   is second, and its title no longer repeats the format. Five cards, one row,
+   no sideways scroll.
+2. **The editor** has exactly one `Save`, no `Apply fields`, no second field
+   preview and no `Add an entry`; the editor row reads Save / Format / Preview.
+   The create page's buttons are `Format` and `Preview`, not "Format XML"
+   /"Preview XML".
+3. **A panel edit becomes the document.** Typing a Name writes
+   `<Name>…</Name>` into the textarea; editing a Config Target writes
+   `Target="…"`; the badge moves to "Unsaved changes"; Save returns to the list
+   and re-opening the template shows the saved values. The panel keeps its
+   fields across the sync (no re-render that throws the reader out of the card
+   being edited).
+4. **The list sorts** by Template and by Modified, both as links, with Modified
+   descending by default; clicking a heading reverses it; name order was checked
+   against a sorted copy of the rendered labels.
+5. **A 494-character XML line** in the editor: `scrollWidth 3388` against
+   `clientWidth 1178`, `scrollLeft` reaches 2210, the end of the line
+   (`end-of-a-very-long-line`) is on screen, the gutter stays `sticky` and the
+   page does not scroll sideways.
+6. **The import table's Decision column** — measured on a *conflicting* row,
+   which is the only class that renders both a select and a Compare button — is
+   fully inside its scroll box, the button is 86 × 24 px and inside the box, and
+   clicking it opens a real diff with added/removed lines.
+7. **A finished import** returns to `?view=list&notice=imported&count=N` and the
+   reopened panel has no plan and an empty picker.
+
+### Two defects this round found, both in the ZIP panel
+
+Both passed every structural assertion first, and both are the same shape: a
+control that is correct and does nothing.
+
+1. **Ticking a row left its Decision at `Skip`.** A conflicting row defaults to
+   Skip (overwriting is not something to do by accident), but the tick is the
+   instruction: the row now promotes Skip to its writable action
+   (`Replace`/`Import`) when it is ticked. Before that, "tick the row, press
+   Import" wrote nothing, and the button was blamed.
+2. **The zero-write refusal was one sentence for two situations.** "Select at
+   least one template to import" was shown to a user who had one selected and
+   set to Skip — an instruction that cannot be followed. The two causes now get
+   their own message, and the Skip one names the Decision column. The Git panel
+   had the same code and the same fix.
+
+Neither is reachable from a captured page: in both cases the row, the select and
+the button are all rendered correctly, and only pressing them shows the fault.
+
+### What this round did not verify
+
+- **No human clicked through it.** Every step is scripted. Whether the wording
+  reads well to a person is not something 67 assertions can say.
+- **ZIP import of a `new` row through the browser.** The browser round used a
+  conflicting archive (that is the only way to get a Compare button), and the
+  new-row write path stayed with `ts-import-http.sh` and the `new` case in the
+  API suite.
+- **Very large archives in the browser.** The 4 MiB cap and the entry count are
+  checked at the API level; a 4 MiB base64 upload through the real file input
+  was not timed.
+- **Docker → Add Container.** The Config order in the file is verified; that
+  dockerMan draws it in that order is still inferred, not observed.

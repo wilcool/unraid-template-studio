@@ -33,7 +33,10 @@ plugin/
     src/Service/RecoveryIndex.php  deleted-but-restorable templates
     src/Service/SettingsStore.php  local settings (appdata prefix, backup location, strictness)
     src/Service/BackupRelocator.php  verified copy/move of the backup history
-    src/Ui/PageView.php         list / editor / new / diagnostics views
+    src/Import/                  the import layer: ZipCodec, PathScanner, GitUrlPolicy,
+                                 GitCli, ImportWorkspace, TemplateImportPipeline,
+                                 GitImportService
+    src/Ui/PageView.php         list / editor / Add Template / diagnostics views
     src/Factory.php             per-request composition root
     src/DiagnosticsView.php     Phase 0 page (presentation only)
     assets/css|js/              same-origin static assets with content-hash cache keys
@@ -41,8 +44,11 @@ tests/
   run.php                       test entry point (runs every suite)
   support.php                   assertion harness (no PHPUnit)
   suites/                       phase0, filesystem, parser, catalog, writer, api,
-                                diff, editor, compose, phase4, phase4ui, package,
-                                community_apps
+                                diff, editor, compose, phase4, phase4ui,
+                                phase4import, package, community_apps
+  dev-harness/                  on-device only: PHP compatibility, CSRF, WebGUI JSON,
+                                the import layer (ts-import.php), the same actions
+                                over HTTP (ts-import-http.sh)
   fixtures/xml/                 corpus (synthetic + real-world), stored as *.xml.fixture
 ```
 
@@ -125,6 +131,14 @@ passed. `tests/suites/package.php` guards them.
    answered `401 UNAUTHORIZED` — while CLI harnesses, which never go through
    the prepend, passed. Send the field (Unraid requires it) plus `X-TS-CSRF`
    (the plugin's copy, read by `Csrf::provided()`).
+   **A native `<form>` submit cannot set a header**, so anything delivered that
+   way (the bundle export is) must send the second copy as
+   `Csrf::FIELD_ALT` (`ts_csrf_token`) — a field name the prepend does not
+   match, so it survives to be verified. Do not instead skip verification on
+   the grounds that the prepend "must have" checked: `function_exists`
+   (`csrf_terminate`) only proves the prepend was *loaded*, and under CLI it is
+   loaded and never runs. That shortcut passed a token-less POST and turned 7
+   green on-device assertions red.
 9. Store timestamps as UTC ISO-8601 (audit log, revisions) and **render** them
    with `date()`. Unraid's prepend calls
    `date_default_timezone_set(substr(readlink('/etc/localtime'), 20))`, so
@@ -182,17 +196,92 @@ Uninstall removes plugin code only. Data under
 ``` bash
 php -l plugin/source/usr/local/emhttp/plugins/template-studio/src/Diagnostics.php
 find plugin/source -name '*.php' -print0 | xargs -0 -n1 php -l
-php tests/run.php                  # 689 assertions; exit 1 on any failure
+
+# 1050 assertions without the zip extension; ~1063 with it, because the
+# archive half adds its own checks instead of replacing them. The archive half
+# skips itself when ZipArchive is missing, which is the honest outcome rather
+# than a fake pass.
+# Unraid ships --enable-zip, so the full run is the one that matters; a stock
+# Windows PHP build has php_zip.dll present but disabled:
+php -d extension_dir=<php-dir>/ext -d extension=php_zip.dll tests/run.php
+php tests/run.php                  # exit 1 on any failure
+
 bash plugin/make-plg.sh
 php -r '$d=new DOMDocument(); exit($d->load("plugin/template-studio.plg") ? 0 : 1);'
 bash plugin/build.sh               # verifies the archive really is xz
 ```
 
 `tests/run.php` covers the fixture corpus, XXE non-resolution, the Phase 0
-edge cases, and the Phase 1 write path (revision conflicts, backup-before-write,
-atomic replace, restore, unknown-node preservation, log redaction). Extend a
-suite whenever parser, serializer, validator, catalog or filesystem behaviour
-changes (`AGENTS.md` rule 15).
+edge cases, the Phase 1 write path (revision conflicts, backup-before-write,
+atomic replace, restore, unknown-node preservation, log redaction) and the
+Phase 4 import suite (hostile archives built byte by byte, Zip Slip reduction,
+path scanning, URL policy, workspace hygiene, import classification and
+per-entry decisions).
+
+Phase 4 note: the archive half **skips rather than fails** when `ZipArchive` is
+absent, because a crash there would take every later suite with it. A skip is
+printed as `SKIP`, so a run that quietly lost assertions is visible — but it is
+not an error, so check the assertion count before concluding the tree is sound.
+
+The Git half builds a real local repository and clones it through the same
+`GitCli` pipeline production uses, so argv construction, the environment
+allowlist, the shallow flag and the cleanup are all exercised. It skips when
+`git` is not on `PATH`. Note the guard in that test: every git command must run
+inside the fixture directory, because a cwd that resolved to the project would
+let a stray `git add -A` stage the working tree.
+
+Extend a suite whenever parser, serializer, validator, catalog, filesystem or
+archive behaviour changes (`AGENTS.md` rule 15).
+
+### On-device harnesses
+
+The CLI suites cannot answer questions about TLS, DNS, a real Git host, a real
+session cookie or a rendered browser layout. Those live in `tests/dev-harness/`,
+are copied to the device and run there:
+
+| File | Proves | Assertions |
+| --- | --- | --- |
+| `ts-csrf.php` | the CSRF contract against the real WebGUI session | 14 |
+| `ts-webgui.php` / `ts-webgui-json.php` | the page and the JSON endpoint through nginx and PHP-FPM | 30 / 5 |
+| `ts-phase2.php` | the field editor against a real template directory | 52 |
+| `ts-devtest.php` | environment facts: extensions, `git`, temp dir, `/boot` | 69 |
+| `ts-import.php` | the import layer against the real template folder: ZIP round trip, hostile archives, the pipeline, workspace hygiene, a **real https clone** | 126 |
+| `ts-import-http.sh` | the same actions through nginx → `auth_request` → php-fpm → `local_prepend` | 48 |
+| `ts-zip-leak.sh` | which export action leaves a staged archive behind (a diagnosis script, not a pass/fail run) | — |
+
+Two browser runs complete the picture, and they answer different questions:
+
+- `.workbuddy/tools/probe.js` drives the **captured** `#ts-app` fragment with the
+  device's own `app.css`/`app.js`/`black.css` and measures computed geometry. 84
+  assertions. The full WebGUI document cannot be loaded headlessly — its own
+  bundle scripts terminate the renderer.
+- `.workbuddy/tools/browser-live.js` drives the **live** page over http with a
+  real session cookie and a real file input, which is the only way to exercise
+  the JavaScript. 33 assertions. It uploads an archive, clicks Analyse and
+  asserts that exactly one request reached `api.php` and that no import request
+  was sent.
+
+Running the HTTP harnesses needs two facts that are easy to get wrong and look
+like product failures when you do:
+
+- `curl` to `127.0.0.1` needs `-H "Host: <real host>"`, or nginx selects the
+  unix-socket server block, `auth_request` never runs, and everything is a `302`
+  to `/login`.
+- The session cookie name is `md5(strstr($host.':', ':', true))` — the host
+  *including* the colon. Hard-coding `md5($host.':')` yields a cookie the prepend
+  never sees.
+
+What remains **not** verified, and is therefore not claimed:
+
+- a private repository with a real read-only token (the anonymous https path is
+  proven end to end; the token path is proven only up to the credential helper
+  being in argv and the token never reaching a message);
+- TLS through a proxy (`https_proxy` from `proxy.ini`);
+- a repository whose default branch is neither `main` nor `master`, and a
+  sub-folder that does not exist;
+- whether `/tmp` is tmpfs on Unraid versions other than 7.4.1 — on 7.4.1 it is
+  `rootfs`, so a large clone occupies RAM-backed space;
+- a human click-through: every run above is scripted.
 
 ### Phase 1 invariants enforced by tests
 
@@ -272,6 +361,10 @@ A green `verify` alone does not mean the plugin installs.
 - Validate all input server-side; escape all output.
 - Every modifying operation: backup → temp file → reparse → atomic rename.
 - Tests accompany every parser, serializer, validator and filesystem change.
+- A subprocess is an argument-array call, never a shell string
+  (`Import/GitCli.php`); its environment is allowlisted, not inherited.
+- A temporary directory lives under the system temp dir, is created `0700`,
+  and is removed in a `finally` or by a sweep — never under `/boot`.
 
 ## Local test data
 
@@ -288,3 +381,56 @@ Adding a fixture means adding `my-case.xml.fixture`; reference it in tests by it
 logical name (`TsTest::fixture('my-case.xml')`), which resolves the suffix. The
 `community_apps` suite fails if any bare `*.xml` appears outside
 `ca_profile.xml` and `plugins/*.xml` — details in `docs/COMMUNITY_APPS.md` §1a.
+
+### Browser probes
+
+`tests/browser/` holds the two scripts that need a browser (see its own README
+for the capture procedure):
+
+| Script | Needs | Assertions |
+| --- | --- | --- |
+| `probe.js` | headless Chrome + the captured `#ts-app` fragment and the device's CSS/JS | 84 |
+| `browser-live.js` | headless Chrome + a live session on the device | 33 |
+
+`puppeteer-core` is **not** a project dependency and is not committed: the
+scripts drive the Chrome already installed on the machine, and
+`node_modules/` stays out of the tree. Install it where you run the probe
+(`npm i puppeteer-core` in a scratch directory) and point `CHROME` in the script
+at the browser binary.
+
+The split is deliberate. `probe.js` measures computed geometry, which is how the
+4+1 chooser and the 84 px filter box were found. `browser-live.js` exercises the
+JavaScript, which is how the `data-import-name`/`data-import-file` confusion
+surfaced. A structural assertion cannot find either class of defect, and a
+browser cannot be the only place they are checked, so `tests/suites/phase4ui.php`
+also pins the CSS selectors and script calls the browser run depends on.
+
+### Why the suite's temp directories carry a random suffix
+
+`TsTest::tempDir()` used to name directories `ts-tests-<pid>-<counter>-<label>`.
+On Windows that failed about **one run in eight**, and the failure looked like a
+product bug: `create my-alpha.xml` in the `api` suite returned "a template with
+that filename already exists", in a suite that had just made an empty directory.
+
+The cause was not in the plugin. PIDs are reused, so a run could land on a
+directory left behind by an earlier run that had crashed before `summary()` ran
+its cleanup — and inherit that run's files. 385 such directories had accumulated.
+
+Three changes, each closing one part of it:
+
+1. The name now ends in `bin2hex(random_bytes(4))`, so a run cannot collide with
+   anything.
+2. `tempDir()` clears the directory if it somehow exists. A test may assume an
+   empty start; inheriting files is never acceptable.
+3. Cleanup is real on Windows. Git writes loose objects read-only and `unlink()`
+   refuses them, so the `phase4git` directory survived **every** run while
+   everything else was removed. `removeTree()` now retries after `chmod`.
+
+Plus a maintenance sweep at the end of a run: directories whose pid is no longer
+alive are removed. The age check is on the **pid**, not on `mtime` — a
+directory's mtime follows its children, so a suite that wrote into it just before
+crashing leaves a "fresh" mtime, which is why an mtime-based sweep removed
+nothing (measured: 250 stale directories survived it).
+
+If a suite ever fails only sometimes, run it in a loop before assuming a product
+bug; `for i in $(seq 1 12); do php tests/run.php; done` is what found this one.

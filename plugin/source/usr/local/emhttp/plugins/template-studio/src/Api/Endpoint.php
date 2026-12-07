@@ -41,6 +41,19 @@ final class Endpoint
                 JsonResponse::sendXml((string)$data['filename'], (string)$data['xml']);
                 return;
             }
+
+            // An archive is streamed from a temporary file that must not
+            // outlive the request, whether the client reads the whole body or
+            // not.
+            if ($action === 'zip-export' && isset($data['zipPath'], $data['filename'])) {
+                try {
+                    JsonResponse::sendZip((string)$data['zipPath'], (string)$data['filename']);
+                } finally {
+                    @unlink((string)$data['zipPath']);
+                }
+                return;
+            }
+
             JsonResponse::send(JsonResponse::ok($data, $requestId));
         } catch (TemplateStudioException $e) {
             JsonResponse::send(
@@ -63,6 +76,11 @@ final class Endpoint
         if ($length > Config::MAX_REQUEST_BYTES) {
             throw new TemplateStudioException('INVALID_REQUEST', 'The request body is too large.', ['reason' => 'too-large']);
         }
+        // Strict: our own comparison, against our own copy. Callers that can
+        // set headers send X-TS-CSRF; a native form submit sends the same token
+        // as `ts_csrf_token`, a field name the prepend does not consume. Either
+        // way this class reads a token *it* can still see, so the check never
+        // depends on inferring that someone else already checked.
         if (!Csrf::verify(Csrf::provided($_POST), Csrf::expected($GLOBALS['var'] ?? null))) {
             throw new TemplateStudioException('UNAUTHORIZED', 'Invalid or missing CSRF token.');
         }

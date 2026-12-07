@@ -88,23 +88,31 @@ ok('an unknown field is refused', ($badField['code'] ?? '') === 'INVALID_REQUEST
 
 $page = PageView::render(['view' => 'edit', 'id' => $id], 'CSRF-DEVICE-TEST');
 ok('the edit page renders the field editor', str_contains($page, 'id="ts-fields"'));
-ok('the edit page offers Apply fields', str_contains($page, 'data-action="apply"'));
-ok('the edit page offers Preview', str_contains($page, 'data-action="preview"'));
+// One write action for the document, not two. The panel sends each change to
+// `fields-sync`, which writes it into the source XML, so "Apply fields" and
+// "Preview fields" would only offer the same write twice.
+ok('the edit page offers exactly one write action', str_contains($page, 'data-action="save"')
+    && !str_contains($page, 'data-action="apply"')
+    && !str_contains($page, 'data-action="preview"'));
+ok('the edit page still offers a read-only preview', str_contains($page, 'data-action="source-preview"'));
 ok('config inputs carry their ids', str_contains($page, 'data-attribute="Target"'));
 ok('every config can be reordered', str_contains($page, 'data-move="up"') && str_contains($page, 'data-move="down"'));
-ok('every config carries its entry id for ordering', str_contains($page, 'data-config-entry="cfg-'));
+// Position, not the parser's derived id: that id covers Name, Target and order,
+// so renaming one entry changed the id of every entry after it — which is why a
+// Name could not be edited in the panel at all.
+ok('every config carries its position for ordering', str_contains($page, 'data-config-entry="#0"')
+    && !preg_match('/data-config-entry="cfg-[a-f0-9]{12}"/', $page));
 ok('all documented attributes are exposed', str_contains($page, 'data-attribute="Type"')
     && str_contains($page, 'data-attribute="Display"')
     && str_contains($page, 'data-attribute="Mask"')
     && str_contains($page, 'data-attribute="Mode"'));
-ok('the page offers adding an entry', str_contains($page, 'data-action="add-entry"'));
-// A new entry is cloned from a <template> that is already an ordinary Config
-// card, so it cannot be sized differently from the entries around it and it
-// lands after the last one instead of in a separate "add" panel.
-ok('the new-entry skeleton is a Config card', str_contains($page, 'id="ts-add-template"')
-    && str_contains($page, 'class="ts-config ts-config-added"'));
-ok('the skeleton carries the addable attributes', str_contains($page, 'data-new="Name"')
-    && str_contains($page, 'data-new="Target"'));
+ok('the Name of an entry is editable', str_contains($page, 'data-attribute="Name"'));
+// There is no "Add an entry" button and no skeleton card: a new entry is a copy
+// of an existing one, which the server writes and the panel re-renders from.
+ok('there is no add-entry skeleton any more', !str_contains($page, 'data-action="add-entry"')
+    && !str_contains($page, 'id="ts-add-template"')
+    && !str_contains($page, 'data-new='));
+ok('an entry can be copied instead', str_contains($page, 'data-duplicate-entry'));
 ok('the separate add-form grid is gone', !str_contains($page, 'ts-add-form'));
 ok('the script is told where the API lives', str_contains($page, 'data-api="/plugins/template-studio/api.php"'));
 // Duplicate/Download live on the list page only; the editor keeps a focused
@@ -173,14 +181,18 @@ $noConfirm = tries(fn() => $router->handle('POST', 'deletebackup', ['id' => $id,
 ok('deleting a backup needs confirmation', ($noConfirm['code'] ?? '') === 'INVALID_REQUEST', (string)($noConfirm['code'] ?? 'none'));
 $dropped = tries(fn() => $router->handle('POST', 'deletebackup', ['id' => $id, 'backup' => $victim, 'confirmed' => '1']));
 ok('a backup can be deleted on device', $dropped['ok'] === true, (string)($dropped['code'] ?? ''));
-ok('the backup file is gone', !is_file(Config::PLUGIN_DIR . '/backups/' . $id . '/' . $victim));
+ok('the backup file is gone', !is_file(\TemplateStudio\Fs\BackupManager::configuredRoot() . '/' . $id . '/' . $victim));
 ok('the template file survived the backup deletion', is_file($path));
 
 /* cleanup: delete through the API, then drop the backup directory */
 $rev = (string)$router->handle('GET', 'get', ['id' => $id])['template']['revision'];
 $router->handle('POST', 'delete', ['id' => $id, 'revision' => $rev, 'confirmed' => '1']);
 ok('the test template was deleted', !is_file($path));
-$bkDir = Config::PLUGIN_DIR . '/backups/' . $id;
+// The root comes from the saved backupLocation setting, not from a constant.
+// Cleaning the flash path while BackupManager writes to appdata left test
+// versions in the user's real store on every run (measured, same defect the
+// devtest harness had).
+$bkDir = \TemplateStudio\Fs\BackupManager::configuredRoot() . '/' . $id;
 foreach (glob($bkDir . '/*') ?: [] as $f) { @unlink($f); }
 @rmdir($bkDir);
 

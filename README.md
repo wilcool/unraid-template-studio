@@ -37,11 +37,23 @@ files.
   deletion, restore, manual snapshots, integrity checks and keep locks. Count,
   age, mixed and keep-forever retention policies protect the newest recovery
   version and locked backups.
+- **Add Template asks how first.** Five ways in — Docker Compose, an existing
+  `.xml`, a ZIP archive, a Git repository, or manual creation — each on its own
+  page with a way back. The old page showed every input at once, which made the
+  actual choice invisible.
+- **Import from ZIP.** An archive is read for its `.xml` files and nothing else.
+  Every entry is analysed before anything is written: new, identical, conflict,
+  invalid, duplicate name, or refused as unsafe. Only a new file defaults to
+  importing; an existing one needs Replace, and Replace keeps a backup.
+- **Import from Git.** A repository is cloned read-only over https into a
+  temporary folder, scanned three levels deep, and deleted once you have chosen.
+  Nothing is pushed, no configuration is saved, and no token is stored.
+- **Bulk export.** Select templates in the list and download them as one ZIP of
+  XML files — no manifest, no README, nothing to read but the templates.
 - **Validation** at three levels — syntax, basic semantics, and compatibility —
   with clear error and warning reporting, plus a four-layer advanced view
   (syntax, schema, compatibility, best practices).
-- **Import / export** single `.xml` files, with an operation log that redacts
-  masked values.
+- An **operation log** that redacts masked values, secrets and tokens.
 - **Settings** for backup retention, the default appdata prefix a new template
   starts from, validation strictness, and where backups are stored (flash or
   appdata, with a verified move of the existing history).
@@ -110,19 +122,21 @@ committed manifest is stale.
 | 1 | Template manager (list, create, edit, duplicate, delete, backup, restore, import/export) | ✅ done |
 | 2 | Field editor (metadata + Config entries, preview/apply, undo/redo, type-specific controls) | ✅ done |
 | 3 | Advanced workflows (Compose import, diff, batch operations, validation and retention settings) | ✅ done |
-| 4 | Ecosystem (Git integration, update checks, share bundles, Community Apps publishing) | 🚧 CA metadata ready, submission pending |
+| 4 | Import and export (Add Template chooser: Compose, `.xml`, ZIP, Git clone; bulk export from the list) | ✅ done |
 
 All functional requirements in the PRD (§7 FR-001 … FR-018) are implemented;
 `docs/PRD.md` §10.1 maps each one to where it lives.
 
 Verified on Unraid 7.4.1: install, upgrade, uninstall, page rendering through
 Unraid's own pipeline, the JSON API, and CSRF against the live WebGUI token.
-See [`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance criteria and the full
-test matrix, and [`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for
-the on-device verification record.
+The Phase 4 import workflow was verified end to end on the same box: a real
+`git clone` over https, a real ZIP streamed through nginx, and the chooser
+measured in a browser. See [`docs/ROADMAP.md`](docs/ROADMAP.md) for acceptance
+criteria and the full test matrix, and
+[`docs/DEVICE_TEST_7.4.1.md`](docs/DEVICE_TEST_7.4.1.md) for the on-device
+verification record, which separates what was run from what still needs a human.
 
-Still **not** implemented: drag-and-drop ordering. Archive (ZIP) import and
-export are out of scope: a template moves as one `.xml` file.
+Still **not** implemented: drag-and-drop ordering.
 
 ## License
 

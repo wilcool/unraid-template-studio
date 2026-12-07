@@ -141,8 +141,10 @@ directory.
 ### FR-013 Export XML
 
 Users shall be able to download an individual template as a single `.xml`
-file. XML is the only export format: there is no archive/bundle export, so
-a download is always one template and never a package of several.
+file. Within the MVP, XML is the only export format: a download is always one
+template and never a package of several. (Phase 4 adds a separate ZIP bundle
+feature for moving *sets* of templates; it does not change FR-013. See
+`docs/PHASE4_REQUIREMENTS.md` §10.)
 
 ### FR-014 Backup
 
@@ -201,10 +203,20 @@ builder for Path, Port, Variable and Device - XML source editor - XML
 syntax and baseline semantic validation - Import/export XML - Automatic
 and manual backups - Restore and basic diff - Settings
 
-Excluded: - Compose conversion - GitHub synchronization - Community Apps
-publishing - Container lifecycle operations - Remote multi-host
-management - Archive (ZIP) import or export: XML is the only template
-format and it moves one file at a time
+Excluded: - Compose conversion - Community Apps publishing - Container
+lifecycle operations - Remote multi-host management
+
+Two exclusions from the MVP list have since been taken up in Phase 4, and the
+reasons are recorded here so this list is not read as still current:
+
+- **GitHub synchronization** is Phase 4 scope, not out of scope. See
+  `docs/PHASE4_REQUIREMENTS.md`.
+- **Archive (ZIP) import or export** was excluded because the MVP requirement
+  was "export *this* template", where an archive around one file adds a format
+  and a step for no benefit. Phase 4's requirement is different: move *a set*
+  of templates between servers. That is the one case where an archive pays
+  off, so Phase 4 adds it back, narrowed to a plain ZIP of XML files with no
+  manifest and no network. The MVP itself still exports one file at a time.
 
 ### 10.1 Requirement status (2026-12-06)
 
