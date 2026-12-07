@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name       "template-studio">
 <!ENTITY author     "Fengyu.Wang">
-<!ENTITY version    "2026.12.07.084757">
+<!ENTITY version    "2026.12.07.091721">
 <!ENTITY launch     "Tools/TemplateStudio">
 ]>
 
@@ -15,111 +15,40 @@
         pluginURL="https://raw.githubusercontent.com/wilcool/unraid-template-studio/main/plugin/template-studio.plg">
 
 <CHANGES>
-### 2026.12.07.084757
+### 2026.12.07.091721
+Fixed — the Actions column was clipped on the template list
+- The right edge of the list was cut off, so the Actions buttons were only
+  half visible. Under `table-layout: fixed` a cell's `width` is its *content*
+  width, and the cells were content-box, so the 20 px of horizontal padding was
+  added on top of every declared column width. Eight columns summed to
+  1222 px inside a 1180 px panel; the table overflowed its own scroll box and
+  the last column fell outside it. Cells are now `box-sizing: border-box`, so
+  the declared widths are the real footprint, and the widths were re-budgeted
+  to 1092 px — Actions grows from 170 px to 190 px because "Duplicate" is the
+  widest label and two of them plus the grid gap and padding need it.
+- The list cannot silently overflow again. `tests/suites/phase4ui.php` now
+  asserts both halves of the contract: that table cells are border-box, and
+  that the declared widths plus the select and actions columns stay within the
+  1180 px panel.
+- The status and origin filters were still 333 px wide. The previous round
+  gave them a content-sized width via `.ts-filter`, but those selects also
+  carry `.ts-input`, and `.ts-input` is declared later in the file with
+  `flex: 1 1 320px` and `max-width: 520px`. Both selectors are a single class,
+  so the later one won: the selects reverted to 333 px each and squeezed the
+  search box down to 273 px. The override is now scoped to
+  `.ts-toolbar .ts-filter` — two classes beat one regardless of source order —
+  and the measured result is Status 212 px, Origin 118 px, search 420 px.
+Tests: 848 assertions, 0 failures. Verified on a 7.4.1 device: the table
+measures 1180 px inside a 1180 px panel with no horizontal scroll and no
+clipped button, and all 170 on-device harness assertions pass.
+
 Added
-- settings: let the user clear the flash state uninstall keeps
+- implement the last PRD requirements and withdraw ZIP export
 
 Fixed
-- ca: keep test fixtures out of the submission scan
-
-Documentation
-- readme: drop compatibility, testing, docs index and layout sections
-
-### 2026.12.06.202955
-Changed — the last PRD requirements are implemented, ZIP export withdrawn
-- ZIP export and import are withdrawn from the spec, not postponed. A
-  template is a single `.xml` file and the plugin now says so everywhere:
-  PRD FR-013, `API_SPEC` (the `POST /export/zip` endpoint is gone),
-  `SECURITY.md` §6, `ROADMAP`, `UI_SPEC` and the README. Archive handling
-  only exists to defend against archive path traversal, so removing the
-  feature removes that whole threat surface rather than leaving a control
-  documented for code that was never written.
-- `list` accepts `status` and `origin` filters (FR-002). The dashboard
-  cards are now links to the list they count, and the toolbar has real
-  select fields. Both the catalog and the router validate against an enum:
-  an unknown value widens the list instead of reaching the filter, so a
-  crafted `status=…` cannot become a second behaviour to reason about.
-  Filters are preserved across pagination — page 2 used to silently widen
-  back to the whole catalog.
-- A Config entry can be copied (FR-007). The copy button clones the card
-  in the browser and sends it through the same `add` path "Add an entry"
-  uses, so there is one write path, not two. The copy gets a `-copy` Name
-  because two entries with the same Name make the derived ids ambiguous.
-  A saved card has no Name control (its Name is in the summary), so the copy
-  synthesises one — without it the server refused the add.
-- The source editor has line numbers and XML highlighting (FR-009). A
-  gutter and a painted `&lt;pre&gt;` sit behind an unchanged `&lt;textarea&gt;`, which
-  keeps the caret, selection, undo stack, form submission and screen-reader
-  behaviour; the textarea's own glyphs are transparent so the painted copy is
-  what is seen. Highlighting escapes the whole document before adding spans,
-  so template content can never inject elements. Without JavaScript the
-  textarea is still the complete editor.
-- Validation findings carry a source line. `DOMNode::getLineNo()` gives
-  the real position libxml recorded during the parse, exposed as
-  `TemplateDocument::lineFor()` and attached to every profile and layer
-  finding. A finding that cannot be located reports `null` rather than a
-  guessed line, and the issue list renders a button that puts the caret on
-  that line.
-- The list shows Category and Configs again (FR-001). The column was
-  removed earlier for layout reasons; it is back with explicit widths and the
-  table's minimum width raised, so Actions cannot be pushed off screen.
-- Save state is visible (UX §8). clean → dirty → saving → saved →
-  failed → conflict, rendered as a badge beside the file metadata. Unsaved
-  edits arm `beforeunload`. `REVISION_CONFLICT` is handled on its own: the
-  draft is kept, nothing is retried, and one explicit action reloads the
-  current file — a generic "save failed" invite a blind retry that would
-  overwrite somebody else's change.
-- Config entries can be dragged to reorder. The up/down buttons stay and
-  are the documented fallback (UI_SPEC §10 forbids drag-only ordering, and it
-  is unusable by keyboard or touch). Only saved entries are draggable: a new
-  card is appended by the server, so dragging one into the middle would show
-  an order the write cannot honour.
-
-### 2026.12.06.214213
-Fixed — the editor, previews, the list and the settings page
-- The source editor looked empty while being edited. Unraid's theme paints
-  a focused `textarea` with the focus colour, and that rule is more specific
-  than the plugin's transparent background, so the textarea's own fill covered
-  the painted text behind it. The transparency is now re-asserted with the
-  specificity to win, and the focus ring moved to the frame.
-- Format XML appeared to do nothing. The formatted text was assigned to the
-  textarea's `value`, which fires no `input` event, so the painted layer kept
-  the old text — and because the textarea's glyphs are transparent, the editor
-  showed no change. Programmatic writes now go through the editor so the layer
-  and the gutter are repainted, and the message says what changed.
-- Previews had no line numbers. The field preview and the source preview
-  showed raw XML in a `&lt;pre&gt;`; a finding like "duplicate-config-name on line 7"
-  had to be counted by hand. Both now render a gutter, and a finding inside a
-  preview jumps to its line in the dialog.
-- A copied Config entry moved to the end of the file. The browser placed the
-  copy below its source, but the payload could only describe existing entries,
-  so the server appended it and the preview disagreed with the screen. The
-  order list now carries `new:&lt;n&gt;` tokens, and one token addresses each entry
-  the same payload adds.
-- The list was visually broken. `.ts-ellipsis` was applied directly to
-  `&lt;td&gt;` elements, and its `display: block` took those cells out of the table
-  box — the rows lost their top border and the Repository and Category cells
-  drifted out of their columns. The clamp now wraps the content instead. The
-  Configs column is removed by request, and the toolbar's status and origin
-  selects size to their content instead of a shared 170px track.
-- The settings page was eight flat sections. It is now four titled groups
-  (Validation, Templates, Backups, Plugin data) with one-line purposes, and the
-  fields inside each group state their role.
-- "Validation strictness" and "Advanced validation" read as a duplicate.
-  They were two sections, two stores and two save buttons with no stated
-  relationship: one picks how strict the main pass is, the other which extra
-  passes run. They are one group with one save. The profile no longer appears
-  under the template defaults.
-- Every profile error was reported twice. The compatibility layer called
-  `validate()` again, so a finding appeared once from the profile and once
-  restated under "Unraid Compatibility" — and with a strict profile it was
-  judged by compatibility rules. The layer now adds only the checks the profile
-  does not make.
-
-Tests: 842 assertions, 0 failures. The new ones pin the copy's position
-(`order` with `new:&lt;n&gt;`), the single-report rule for validation, the absence of
-a Configs column, the ellipsis never sitting on a `&lt;td&gt;`, and the settings
-grouping.
+- repair the editor, previews, list layout and settings hierarchy
+- ui: stop the list table from overflowing its panel
+- ui: make Compare dialog scrollable with line numbers and keep Source XML caret visible
 </CHANGES>
 
 <!--
@@ -370,16 +299,22 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 /* Toolbar selects size to their content, not to a shared 170px track: Origin
    offers three short options and looked absurdly wide next to Status, which
-   needs room for "Needs attention (any problem)". */
-.ts-filter {
+   needs room for "Needs attention (any problem)".
+   These selects also carry `.ts-input`, and `.ts-input` is declared further
+   down this file — so at equal specificity (one class each) its
+   `flex: 1 1 320px` / `max-width: 520px` / `min-width: 220px` won and the
+   selects rendered 333px wide, squeezing the search box to 273px. That is
+   why the rules below are scoped to the toolbar: two classes beat one
+   regardless of order, so the intent survives any future reshuffle. */
+.ts-toolbar .ts-filter {
   flex: 0 0 auto;
   width: auto;
   min-width: 104px;
   max-width: 240px;
 }
 
-.ts-filter-status { min-width: 210px; }
-.ts-filter-origin { min-width: 118px; }
+.ts-toolbar .ts-filter-status { min-width: 196px; }
+.ts-toolbar .ts-filter-origin { min-width: 118px; }
 
 .ts-toolbar {
   display: flex;
@@ -668,8 +603,16 @@ require_once __DIR__ . '/src/bootstrap.php';
 
 .ts-table-list { min-width: 1040px; table-layout: fixed; }
 
+/* Cells must be border-box, not content-box. Under `table-layout: fixed` the
+   `width` on a column is the cell's content width, so the 20 px of horizontal
+   padding per column was added ON TOP of the declared widths: eight columns
+   summed to 1062 px of content plus 160 px of padding = 1222 px inside a
+   1180 px panel. The table overflowed its own scroll box, which clipped the
+   right edge and cut the Actions buttons in half. With border-box the padding
+   is part of the declared width, so the widths below are the real footprint. */
 .ts-table th,
 .ts-table td {
+  box-sizing: border-box;
   border-bottom: 1px solid rgba(128, 128, 128, .22);
   padding: 8px 10px;
   text-align: left;
@@ -693,8 +636,11 @@ require_once __DIR__ . '/src/bootstrap.php';
 .ts-actions-col { text-align: right; white-space: nowrap; }
 
 /* The list's action cell holds a 2x2 grid of buttons; reserve enough room so
-   it never collapses under `table-layout: fixed`. */
-.ts-table-list .ts-actions-col { width: 170px; }
+   it never collapses under `table-layout: fixed`. Measured: the widest label
+   ("Duplicate", 12 px, nowrap, 11 px side padding) needs 80 px, so two of
+   them plus the 6 px grid gap is 166 px of content, plus the cell's 20 px of
+   border-box padding = 190 px. Anything less and the labels are clipped. */
+.ts-table-list .ts-actions-col { width: 190px; }
 
 .ts-name { font-weight: 600; }
 .ts-muted { opacity: .65; font-size: 12px; }
@@ -718,14 +664,21 @@ require_once __DIR__ . '/src/bootstrap.php';
 /* Fixed widths keep the list columns stable regardless of content length.
    `table-layout: fixed` (on .ts-table-list) makes these widths binding, so a
    very long repository string truncates instead of stretching its column.
-   The sum leaves a flexible remainder for Template, so the table fits the
-   panel instead of overflowing and pushing Actions out of view. */
-.ts-col-template { width: 190px; }
-.ts-col-repository { width: 210px; }
-.ts-col-category { width: 190px; }
-.ts-col-origin { width: 78px; }
-.ts-col-status { width: 86px; }
-.ts-col-modified { width: 104px; }
+   Because cells are border-box, each number below is the column's real
+   footprint: content + 20 px of padding. The eight add up to 1090 px inside a
+   1180 px panel, so the table fits without overflowing and `width: 100%`
+   hands the spare room back to every column instead of pushing Actions out
+   of view. Each value is sized to its widest real content:
+     Origin      52 + 20 — the "USER"/"SYSTEM" badge
+     Status      82 + 20 — "OK" plus the "N warn" badge
+     Modified   112 + 20 — "YYYY-MM-DD HH:MM" is 16 monospace characters
+   Shrinking those below their content makes the cell wrap and blinds the row. */
+.ts-col-template { width: 180px; }
+.ts-col-repository { width: 200px; }
+.ts-col-category { width: 180px; }
+.ts-col-origin { width: 72px; }
+.ts-col-status { width: 102px; }
+.ts-col-modified { width: 132px; }
 
 .ts-badge {
   display: inline-block;
@@ -1044,12 +997,25 @@ require_once __DIR__ . '/src/bootstrap.php';
   background-color: transparent !important;
   box-shadow: none;
   color: transparent;
-  caret-color: currentColor;
+  /* The caret must stay visible even when the glyphs are painted by the
+     highlight layer behind it. `currentColor` resolved to transparent here
+     and made the caret invisible, which looked like the field was read-only. */
+  caret-color: #2f7fd1;
   min-height: 240px;
   height: 100%;
   overflow: auto;
   white-space: pre;
   overflow-wrap: normal;
+}
+
+/* No-JS / degraded fallback: when the highlight layer did not initialise
+   (wrap, gutter or highlight missing), the transparent text below would make
+   the textarea look empty and read-only. The codeEditorInit() adds this class
+   to the wrapper on success; when it is absent we restore visible text. */
+.ts-code:not([data-code-ready]) .ts-code-input,
+.ts-code-input.ts-code-input-degraded {
+  color: CanvasText;
+  caret-color: auto;
 }
 
 /* The focus ring belongs to the frame, not to the transparent textarea, or the
@@ -1477,11 +1443,32 @@ require_once __DIR__ . '/src/bootstrap.php';
   box-shadow: inset 2px 0 0 #2f7fd1;
 }
 
+.ts-diff-body {
+  /* The diff rows paint their own background; reset the shared preview
+     padding so green/red fills run edge-to-edge and long lines scroll. */
+  padding: 4px 0;
+}
+
 .ts-diff-line {
   display: block;
   min-height: 1.5em;
-  padding: 0 6px;
+  padding: 0 10px;
   border-left: 3px solid transparent;
+}
+
+/* Diff gutter: one row per diff line, aligned to the same line-height as
+   .ts-diff-line so numbers and text never drift apart. The gutter itself is
+   inside the shared scroll container (.ts-preview-code), so it scrolls with
+   the body vertically but stays fixed horizontally via sticky positioning. */
+.ts-diff-gutter-row {
+  display: block;
+  min-height: 1.5em;
+  padding: 0 6px;
+  text-align: right;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: .55;
+  user-select: none;
 }
 
 .ts-diff-line-added {
@@ -1754,8 +1741,13 @@ require_once __DIR__ . '/src/bootstrap.php';
     var highlight = wrap && wrap.querySelector('[data-code-highlight]');
     var gutter = wrap && wrap.querySelector('[data-code-gutter]');
     if (!wrap || !input || !highlight || !gutter) {
+      // Degraded mode: the highlight layer is missing, so keep the textarea's
+      // own glyphs visible. Without this, the CSS transparent text made the
+      // editor look empty / read-only even though it was editable.
+      if (input) { input.classList.add('ts-code-input-degraded'); }
       return null;
     }
+    wrap.setAttribute('data-code-ready', '1');
 
     var lineCount = 0;
 
@@ -2467,13 +2459,25 @@ require_once __DIR__ . '/src/bootstrap.php';
         + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
         + (data.truncated ? ' The displayed diff is truncated.' : '');
       var diffLines = dlg.querySelector('[data-diff-lines]');
+      var gutter = dlg.querySelector('[data-diff-gutter]');
       var prefixes = { added: '+ ', removed: '- ', same: '  ' };
       diffLines.replaceChildren();
+      if (gutter) { gutter.textContent = ''; }
+      // Both sides (left = backup, right = current) are unfolded into a single
+      // stream; we number each displayed row so the user can reference it.
+      var rowNo = 0;
       (data.lines || []).forEach(function (line) {
+        rowNo++;
         var row = document.createElement('span');
         row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
         row.textContent = (prefixes[line.type] || '  ') + line.text;
         diffLines.appendChild(row);
+        if (gutter) {
+          var g = document.createElement('span');
+          g.className = 'ts-diff-gutter-row';
+          g.textContent = String(rowNo);
+          gutter.appendChild(g);
+        }
       });
       dlg.showModal();
       setFlash('Comparison ready.', 'ok');
@@ -2498,13 +2502,23 @@ require_once __DIR__ . '/src/bootstrap.php';
       + (data.redacted ? ' Config defaults and values are redacted because a masked entry exists.' : '')
       + (data.truncated ? ' The displayed diff is truncated.' : '');
     var diffLines = dlg.querySelector('[data-diff-lines]');
+    var gutter = dlg.querySelector('[data-diff-gutter]');
     var prefixes = { added: '+ ', removed: '- ', same: '  ' };
     diffLines.replaceChildren();
+    if (gutter) { gutter.replaceChildren(); }
+    var rowNo = 0;
     (data.lines || []).forEach(function (line) {
+      rowNo++;
       var row = document.createElement('span');
       row.className = 'ts-diff-line ts-diff-line-' + (prefixes[line.type] ? line.type : 'same');
       row.textContent = (prefixes[line.type] || '  ') + line.text;
       diffLines.appendChild(row);
+      if (gutter) {
+        var g = document.createElement('span');
+        g.className = 'ts-diff-gutter-row';
+        g.textContent = String(rowNo);
+        gutter.appendChild(g);
+      }
     });
   }
 
@@ -12205,7 +12219,13 @@ final class PageView
             . '<form method="dialog" class="ts-dialog-form ts-preview-form">'
             . '<h3 class="ts-dialog-title" data-diff-title>Compare</h3>'
             . '<p class="ts-dialog-body" data-diff-status></p>'
-            . '<pre class="ts-preview-xml" data-diff-lines></pre>'
+            // A scrollable wrapper with a gutter, mirroring the preview dialog:
+            // without it long lines were clipped by dialog overflow:hidden and
+            // the user could not tell which XML line a change touched.
+            . '<div class="ts-preview-code ts-diff-code">'
+            . '<div class="ts-preview-gutter" aria-hidden="true" data-diff-gutter></div>'
+            . '<pre class="ts-preview-xml ts-diff-body" data-diff-lines></pre>'
+            . '</div>'
             . '<div class="ts-actions"><button class="ts-btn" value="close">Close</button></div>'
             . '</form></dialog>';
     }

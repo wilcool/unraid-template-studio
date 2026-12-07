@@ -4,6 +4,8 @@ All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
 ## [Unreleased]
+
+## [2026.12.07.091721]
 ### Fixed — the Actions column was clipped on the template list
 - **The right edge of the list was cut off, so the Actions buttons were only
   half visible.** Under `table-layout: fixed` a cell's `width` is its *content*
@@ -26,10 +28,17 @@ All notable changes are documented here. Versions are the build time in
   search box down to 273 px. The override is now scoped to
   `.ts-toolbar .ts-filter` — two classes beat one regardless of source order —
   and the measured result is Status 212 px, Origin 118 px, search 420 px.
-
 Tests: 848 assertions, 0 failures. Verified on a 7.4.1 device: the table
 measures 1180 px inside a 1180 px panel with no horizontal scroll and no
 clipped button, and all 170 on-device harness assertions pass.
+
+### Added
+- implement the last PRD requirements and withdraw ZIP export
+
+### Fixed
+- repair the editor, previews, list layout and settings hierarchy
+- **ui:** stop the list table from overflowing its panel
+- **ui:** make Compare dialog scrollable with line numbers and keep Source XML caret visible
 
 ## [2026.12.07.084757]
 ### Added
