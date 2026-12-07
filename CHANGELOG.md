@@ -3,6 +3,14 @@
 All notable changes are documented here. Versions are the build time in
 `Asia/Shanghai`: `YYYY.MM.DD.HHMMSS`, e.g. `2026.12.06.142629`.
 
+## [2026.12.07.205607]
+### Added
+- **phase4:** share bundles, GitHub repositories and one import pipeline
+- **ui:** one page, one save, one XML display
+
+### CI
+- **release:** generate the CHANGELOG section from commits, drop [Unreleased]
+
 ## [2026.12.07.203000]
 ### Changed — the release notes are generated, not curated
 `CHANGELOG.md` no longer carries a `## [Unreleased]` staging section. A release
